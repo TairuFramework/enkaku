@@ -100,6 +100,9 @@ export function handleChannel<
     }),
   )
 
+  // Observe teardown immediately; drain still awaits the original promise.
+  void Promise.allSettled([pipePromise])
+
   const readable = sendStream.readable.pipeThrough(
     tap((value) => {
       if (activeSpan != null) {
