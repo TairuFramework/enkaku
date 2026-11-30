@@ -85,6 +85,9 @@ export function handleStream<
     }),
   )
 
+  // Observe teardown immediately; drain still awaits the original promise.
+  void Promise.allSettled([pipePromise])
+
   const handlerContext = {
     message: msg,
     param: msg.payload.prm,
