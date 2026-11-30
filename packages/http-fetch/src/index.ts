@@ -29,6 +29,26 @@ import { createRuntime, type Runtime } from '@sozai/runtime'
 import { createReadable, writeTo } from '@sozai/stream'
 import { createParser } from 'eventsource-parser'
 
+import {
+  createEventDecoder,
+  ResponseDecodingError,
+  ResponseLimitError,
+  readResponseJSON,
+  UnreadableResponseError,
+} from './response.js'
+
+export {
+  ResponseDecodingError,
+  type ResponseDecodingErrorParams,
+  ResponseLimitError,
+  type ResponseLimitErrorParams,
+  UnreadableResponseError,
+  type UnreadableResponseErrorParams,
+} from './response.js'
+
+const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const DEFAULT_MAX_EVENT_BYTES = 16 * 1024 * 1024
+
 const tracer = createTracer('transport.http')
 
 const HEADERS = { accept: 'application/json', 'content-type': 'application/json' }
@@ -72,6 +92,12 @@ export type TransportStreamParams = {
   fetch?: FetchFunction
   runtime?: Runtime
   maxBufferSize?: number
+  /** Maximum JSON response body bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number
+  /** Maximum SSE event wire bytes, including delimiters. Defaults to 16 MiB. */
+  maxEventBytes?: number
+  /** Fetch redirect policy. Defaults to 'error'. */
+  redirect?: RequestRedirect
   cancelOnAbort?: boolean
 }
 
@@ -94,6 +120,16 @@ export type TransportStream<Protocol extends ProtocolDefinition> = ReadableWrita
 export function createTransportStream<Protocol extends ProtocolDefinition>(
   params: TransportStreamParams,
 ): TransportStream<Protocol> {
+  const maxResponseBytes = params.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
+  const maxEventBytes = params.maxEventBytes ?? DEFAULT_MAX_EVENT_BYTES
+  for (const [name, value] of [
+    ['maxResponseBytes', maxResponseBytes],
+    ['maxEventBytes', maxEventBytes],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new RangeError(`${name} must be a positive safe integer`)
+    }
+  }
   const runtime = params.runtime ?? createRuntime({ fetch: params.fetch })
   const [readable, controller] = createReadable<AnyServerMessageOf<Protocol>>()
   let sessionState: SSESessionState = { status: 'idle' }
@@ -135,6 +171,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       }
       const init: RequestInit = {
         method: 'POST',
+        redirect: params.redirect ?? 'error',
         body: JSON.stringify(msg),
         headers: requestHeaders,
         signal,
@@ -150,6 +187,15 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         // same port) fails the next POST before it is sent. Retry once on a fresh connection.
         span.addEvent('retry', { 'error.message': (error as Error).message })
         res = await runtime.fetch(params.url, init)
+      }
+      if (
+        res.status === 0 ||
+        res.type === 'opaque' ||
+        res.type === 'opaqueredirect' ||
+        res.type === 'error'
+      ) {
+        void res.body?.cancel().catch(() => {})
+        throw new UnreadableResponseError({ response: res })
       }
       span.setAttribute(AttributeKeys.HTTP_STATUS_CODE, res.status)
       if (!res.ok) {
@@ -196,7 +242,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           const message = JSON.parse(event.data) as AnyServerMessageOf<Protocol>
           controller.enqueue(message)
         } catch (cause) {
-          controller.error(new Error('Failed to parse SSE event data', { cause }))
+          throw new Error('Failed to parse SSE event data', { cause })
         }
       },
       onError: (error) => {
@@ -221,20 +267,28 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       return
     }
     const reader = body.getReader()
-    const decoder = new TextDecoder()
+    const decoder = createEventDecoder(maxEventBytes, (text) => parser.feed(text))
 
     async function pump(): Promise<void> {
       try {
         while (true) {
           const { done, value } = await reader.read()
           if (done) {
+            decoder.finish()
             handleSSEDisconnect(new Error('SSE session ended by server'))
             return
           }
-          parser.feed(decoder.decode(value, { stream: true }))
+          decoder.feed(value)
         }
       } catch (cause) {
-        handleSSEDisconnect(new Error('SSE session disconnected', { cause }))
+        handleSSEDisconnect(
+          cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
+            ? cause
+            : new Error('SSE session disconnected', { cause }),
+        )
+      } finally {
+        void reader.cancel().catch(() => {})
+        reader.releaseLock()
       }
     }
 
@@ -330,15 +384,14 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       }
       if (res.status !== 204) {
         readingBody = true
-        res
-          .json()
+        readResponseJSON(res, maxResponseBytes)
           .then(
             (reply) => {
               if (cancel?.signal.aborted) {
                 return
               }
               try {
-                controller.enqueue(reply)
+                controller.enqueue(reply as AnyServerMessageOf<Protocol>)
               } catch {
                 // Readable already closed or errored (e.g. a concurrent SSE disconnect)
               }
@@ -352,7 +405,11 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
                 return
               }
               try {
-                controller.error(new Error('Failed to parse response', { cause }))
+                controller.error(
+                  cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
+                    ? cause
+                    : new Error('Failed to parse response', { cause }),
+                )
               } catch {
                 // Readable already closed or errored
               }
@@ -383,7 +440,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
               }
             })
             .catch((cause) => {
-              const error = new Error('Failed to connect SSE session', { cause })
+              const error =
+                cause instanceof UnreadableResponseError
+                  ? cause
+                  : new Error('Failed to connect SSE session', { cause })
               sessionState = { status: 'error', error }
               controller.error(error)
             })
@@ -410,7 +470,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         // alone: erroring the readable would tear the whole transport down.
         throw cause
       }
-      const error = new Error('Transport write failed', { cause })
+      const error =
+        cause instanceof UnreadableResponseError
+          ? cause
+          : new Error('Transport write failed', { cause })
       // Already-errored controllers ignore this, so the double call on the
       // SSE-connect path above is harmless.
       controller.error(error)
@@ -481,6 +544,12 @@ export type ClientTransportParams = {
   fetch?: FetchFunction
   runtime?: Runtime
   maxBufferSize?: number
+  /** Maximum JSON response body bytes. Defaults to 16 MiB. */
+  maxResponseBytes?: number
+  /** Maximum SSE event wire bytes, including delimiters. Defaults to 16 MiB. */
+  maxEventBytes?: number
+  /** Fetch redirect policy. Defaults to 'error'. */
+  redirect?: RequestRedirect
   cancelOnAbort?: boolean
 }
 

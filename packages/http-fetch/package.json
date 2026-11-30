@@ -39,6 +39,7 @@
     "@enkaku/otel": "workspace:^",
     "@enkaku/protocol": "workspace:^",
     "@enkaku/transport": "workspace:^",
+    "@sozai/http-client": "catalog:",
     "@sozai/otel": "catalog:",
     "@sozai/runtime": "catalog:",
     "@sozai/stream": "catalog:",

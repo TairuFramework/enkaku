@@ -26,3 +26,42 @@ A POST that fails with a peer reset (`ECONNRESET`, `EPIPE` or undici's `UND_ERR_
 This recovers from a pooled keep-alive socket the server already closed, for example after it restarted on the same port.
 A second failure, or any other network error, errors the transport as before.
 A request the server processed and then reset before replying would run twice.
+
+## Response limits
+
+`ClientTransport` and `createTransportStream` accept these options:
+
+| Option | Default | Scope |
+| --- | --- | --- |
+| `maxResponseBytes` | 16 MiB (16,777,216 bytes) | Each JSON response body |
+| `maxEventBytes` | 16 MiB (16,777,216 bytes) | Each SSE event on the shared session |
+| `redirect` | `'error'` | Every transport POST, including SSE connections and retries |
+
+The 16 MiB defaults accommodate batch replies and snapshots while bounding buffering before JSON parsing.
+Applications exchanging larger messages can raise either limit explicitly.
+Both limits require positive safe integers. They cannot be disabled with `Infinity`.
+These are byte limits, not total JavaScript heap limits or limits on queued decoded messages.
+Collection lengths and nesting depth remain the consumer schema's responsibility.
+
+JSON bodies are bounded by `readResponseBytes` from `@sozai/http-client`, then decoded once with fatal UTF-8 validation before `JSON.parse`.
+An oversized `content-length` rejects before reading. Missing or understated lengths cannot bypass the body bound.
+The body limit counts bytes supplied by Fetch, after any content decoding.
+
+SSE uses one continuous fatal UTF-8 decoder, including line delimiters.
+The event bound includes all wire bytes between blank lines: fields, comments, BOM bytes, and line delimiters.
+CRLF counts as two bytes, including when split across chunks. Each event resets the bound, permitting long-lived sessions.
+A CR waits for the next byte or EOF, so an optional LF is checked before event dispatch.
+A leading BOM-only line is conservatively counted towards the following event.
+The existing `maxBufferSize` parser option remains an additional character-based bound.
+
+An oversized JSON body or SSE event errors the readable with `ResponseLimitError` (`kind` and `maxBytes` getters).
+For JSON, its `cause` is the original Sozai `HTTPClientError` with code `RESPONSE_TOO_LARGE`.
+Limit rejection initiates cancellation without awaiting it.
+Malformed UTF-8 errors it with `ResponseDecodingError`, preserving the decoder error as `cause`.
+SSE failures cancel the response reader and follow the existing disconnect path.
+Both errors and their `ClassNameParams` constructor types are exported.
+
+Set `redirect: 'follow'` or `redirect: 'manual'` explicitly to override the default redirect policy.
+Opaque, opaqueredirect, error-type, and status-0 responses reject before parsing with `UnreadableResponseError`.
+This exported error accepts `UnreadableResponseErrorParams` and exposes the original `response`.
+Both the send and the readable fail with this typed error.
