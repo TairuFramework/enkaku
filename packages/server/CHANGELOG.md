@@ -1,5 +1,11 @@
 # @enkaku/server
 
+## 0.23.5
+
+### Patch Changes
+
+- Observe channel and stream receive pipe rejections while handlers are running, preventing unhandled rejections on writable teardown. Preserve final drain behaviour.
+
 ## 0.23.4
 
 ### Patch Changes

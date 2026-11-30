@@ -29,7 +29,7 @@ catalog:
   '@electron-forge/plugin-vite': ^8.0.1
   '@hono/node-server': ^2.1.11
   '@kigu/dev': ^0.3.5
-  '@kokuin/capability': ^0.7.1
+  '@kokuin/capability': ^0.7.2
   '@kokuin/controller': ^0.7.1
   '@kokuin/crypto': ^0.7.1
   '@kokuin/crypto-napi': ^0.7.4
@@ -40,15 +40,15 @@ catalog:
   '@opentelemetry/sdk-trace': ^3.1.1
   '@orama/plugin-docusaurus-v3': ^3.1.18
   '@playwright/test': 1.65.1
-  '@sozai/async': ^0.4.3
-  '@sozai/codec': ^0.4.4
-  '@sozai/event': ^0.1.6
+  '@sozai/async': ^0.4.4
+  '@sozai/codec': ^0.4.5
+  '@sozai/event': ^0.1.7
   '@sozai/execution': ^0.2.3
   '@sozai/http-client': ^0.1.1
   '@sozai/json': ^0.3.0
   '@sozai/log': ^0.4.0
   '@sozai/otel': ^0.4.0
-  '@sozai/runtime': ^0.1.0
+  '@sozai/runtime': ^0.1.1
   '@sozai/schema': ^0.1.6
   '@sozai/stream': ^0.2.2
   '@swc/cli': ^0.8.1
@@ -56,13 +56,13 @@ catalog:
   '@testing-library/dom': ^10.4.2
   '@testing-library/jest-dom': ^8.0.0
   '@testing-library/react': ^16.3.3
-  '@types/node': ^26.6.6
+  '@types/node': ^26.6.11
   '@types/react': ^19.3.0
   '@vitejs/plugin-react': ^6.3.0
   '@vitest/ui': ^4.1.9
   del-cli: ^7.0.0
   docusaurus-plugin-typedoc: ^1.4.3
-  electron: ^45.4.1
+  electron: ^45.5.0
   eventsource-parser: ^4.1.3
   get-port: ^7.2.0
   happy-dom: ^21.0.4
@@ -75,8 +75,8 @@ catalog:
   typedoc: ^0.28.20
   typedoc-plugin-markdown: ^4.14.1
   typescript: ^6.0.3
-  vite: ^8.3.8
-  vitest: ^5.1.1
+  vite: ^8.4.0
+  vitest: ^5.1.2
 
 catalogMode: prefer
 
