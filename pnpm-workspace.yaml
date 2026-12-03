@@ -41,11 +41,11 @@ catalog:
   '@orama/plugin-docusaurus-v3': ^3.1.18
   '@playwright/test': 1.65.1
   '@sozai/async': ^0.4.4
-  '@sozai/codec': ^0.4.5
+  '@sozai/codec': ^0.5.0
   '@sozai/event': ^0.1.7
   '@sozai/execution': ^0.2.3
   '@sozai/http-client': ^0.1.1
-  '@sozai/json': ^0.3.0
+  '@sozai/json': ^0.4.0
   '@sozai/log': ^0.4.0
   '@sozai/otel': ^0.4.0
   '@sozai/runtime': ^0.1.1
