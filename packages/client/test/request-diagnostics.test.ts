@@ -1,9 +1,9 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
+import { serve } from '@enkaku/server'
 import { DirectTransports, Transport } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { serve } from '../../server/lib/index.js'
 import type { ClientEvents } from '../src/events.js'
 import { Client, RequestTimeoutError } from '../src/index.js'
 
