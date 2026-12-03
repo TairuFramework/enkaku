@@ -42,6 +42,10 @@
   dir: packages/client
   intents:
     - client-request-arguments
+"@enkaku/client@0.23.8":
+  dir: packages/client
+  intents:
+    - sozai-package-split
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -101,6 +105,10 @@
   dir: packages/http-serve
   intents:
     - http-message-context
+"@enkaku/http-serve@0.23.4":
+  dir: packages/http-serve
+  intents:
+    - sozai-package-split
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -142,6 +150,10 @@
   dir: packages/protocol
   intents:
     - dynamic-protocol-types
+"@enkaku/protocol@0.23.5":
+  dir: packages/protocol
+  intents:
+    - sozai-package-split
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -158,6 +170,10 @@
   dir: packages/react
   intents:
     - client-request-diagnostics-events
+"@enkaku/react@0.23.5":
+  dir: packages/react
+  intents:
+    - sozai-package-split
 "@enkaku/server@0.21.0":
   dir: packages/server
   intents:
@@ -208,6 +224,10 @@
   dir: packages/server
   intents:
     - observe-receive-pipe-teardown
+"@enkaku/server@0.23.6":
+  dir: packages/server
+  intents:
+    - sozai-package-split
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:

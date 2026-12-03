@@ -1,5 +1,11 @@
 # @enkaku/react
 
+## 0.23.5
+
+### Patch Changes
+
+- Move to @sozai/codec 0.5, @sozai/json 0.4 and @kokuin/token 0.8.
+
 ## 0.23.4
 
 ### Patch Changes
