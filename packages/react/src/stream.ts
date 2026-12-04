@@ -36,12 +36,16 @@ export function useCreateStream<
         StreamCall<Receive, Result>
       >
       const call = ref[0]
+      if (activeCallRef.current?.[0] !== call) {
+        activeCallRef.current?.[1]()
+      }
       activeCallRef.current = ref
       call
         .catch(() => {})
         .finally(() => {
           if (activeCallRef.current === ref) {
             activeCallRef.current = null
+            ref[1]()
           }
         })
       setCurrentCall(ref)
@@ -52,11 +56,56 @@ export function useCreateStream<
 
   useEffect(() => {
     return () => {
-      activeCallRef.current?.[1]()
+      const ref = activeCallRef.current
+      activeCallRef.current = null
+      ref?.[1]()
     }
   }, [])
 
   return [createStream, currentCall?.[0] ?? null] as const
+}
+
+type StreamReading = {
+  done: Promise<void>
+  isStopped: () => boolean
+  stop: () => void
+}
+
+function readStream<T>(readable: ReadableStream<T>, onValue: (value: T) => void): StreamReading {
+  const reader = readable.getReader()
+  let stopped = false
+  let released = false
+  const release = () => {
+    if (!released) {
+      released = true
+      reader.releaseLock()
+    }
+  }
+  const read = async (): Promise<void> => {
+    try {
+      while (true) {
+        const result = await reader.read()
+        if (stopped || result.done) {
+          return
+        }
+        onValue(result.value)
+      }
+    } catch (error) {
+      if (!stopped) {
+        throw error
+      }
+    } finally {
+      release()
+    }
+  }
+  return {
+    done: read(),
+    isStopped: () => stopped,
+    stop: () => {
+      stopped = true
+      release()
+    },
+  }
 }
 
 export function useReceiveLatest<
@@ -66,20 +115,16 @@ export function useReceiveLatest<
   Receive = Definitions['Streams'][Procedure]['Receive'],
   Result = Definitions['Streams'][Procedure]['Result'],
 >(call: StreamCall<Receive, Result> | null): Receive | null {
-  const callRef = useRef(call)
-  const writerRef = useRef<WritableStream<Receive> | null>(null)
   const [latest, setLatest] = useState<Receive | null>(null)
 
   useEffect(() => {
-    if (callRef.current !== call) {
-      callRef.current = call
-      setLatest(null)
-      writerRef.current = null
-      if (call != null) {
-        writerRef.current = new WritableStream({ write: setLatest })
-        call.readable.pipeTo(writerRef.current)
-      }
+    setLatest(null)
+    if (call == null) {
+      return
     }
+    const reading = readStream(call.readable, setLatest)
+    reading.done.catch(() => {})
+    return reading.stop
   }, [call])
 
   return latest
@@ -92,33 +137,30 @@ export function useReceiveAll<
   Receive = Definitions['Streams'][Procedure]['Receive'],
   Result = Definitions['Streams'][Procedure]['Result'],
 >(call: StreamCall<Receive, Result> | null): [Array<Receive>, boolean, Promise<void> | null] {
-  const callRef = useRef(call)
-  const writerRef = useRef<WritableStream<Receive> | null>(null)
   const [values, setValues] = useState<Array<Receive>>([])
   const [done, setDone] = useState(false)
   const [donePromise, setDonePromise] = useState<Promise<void> | null>(null)
 
   useEffect(() => {
-    if (callRef.current !== call) {
-      callRef.current = call
-      setDone(false)
-      setValues([])
-      writerRef.current = null
-      if (call == null) {
-        setDonePromise(null)
-      } else {
-        writerRef.current = new WritableStream({
-          write: (value) => {
-            setValues((values) => [...values, value])
-          },
-        })
-        const promise = call.readable.pipeTo(writerRef.current)
-        promise.then(() => {
-          setDone(true)
-        })
-        setDonePromise(promise)
-      }
+    setDone(false)
+    setValues([])
+    if (call == null) {
+      setDonePromise(null)
+      return
     }
+    const reading = readStream(call.readable, (value) => {
+      setValues((values) => [...values, value])
+    })
+    reading.done.then(
+      () => {
+        if (!reading.isStopped()) {
+          setDone(true)
+        }
+      },
+      () => {},
+    )
+    setDonePromise(reading.done)
+    return reading.stop
   }, [call])
 
   return [values, done, donePromise] as const

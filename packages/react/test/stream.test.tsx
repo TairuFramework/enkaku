@@ -544,6 +544,12 @@ describe('Stream caching and reference counting', () => {
 
     await act(() => {
       call1 = result.current.createStream({ count: 3 })
+      return Promise.resolve()
+    })
+
+    await vi.waitFor(() => expect(numbersHandler).toHaveBeenCalledTimes(1))
+
+    await act(() => {
       call2 = result.current.createStream({ count: 5 })
       return Promise.resolve()
     })
