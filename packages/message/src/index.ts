@@ -1,15 +1,3 @@
-/**
- * MessagePort transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/message
- * ```
- *
- * @module message
- */
-
 import { Transport } from '@enkaku/transport'
 
 export type PortOrPromise = MessagePort | Promise<MessagePort>

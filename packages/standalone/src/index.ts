@@ -1,15 +1,3 @@
-/**
- * Standalone client and server for Enkaku RPC.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/standalone
- * ```
- *
- * @module standalone
- */
-
 import { Client } from '@enkaku/client'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { type ProcedureHandlers, type ServerAccessOptions, serve } from '@enkaku/server'

@@ -1,15 +1,3 @@
-/**
- * HTTP transport for Enkaku RPC servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/http-serve
- * ```
- *
- * @module http-serve
- */
-
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { Transport, type TransportEvents } from '@enkaku/transport'

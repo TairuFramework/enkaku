@@ -1,15 +1,3 @@
-/**
- * HTTP transport for Enkaku RPC clients.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/http-fetch
- * ```
- *
- * @module http-fetch
- */
-
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type {
   AnyClientMessageOf,

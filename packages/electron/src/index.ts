@@ -1,15 +1,3 @@
-/**
- * Enkaku RPC using Electron IPC.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/electron
- * ```
- *
- * @module electron
- */
-
 export { isAllowedSenderURL, type SenderURLAllowlist } from './allowlist.js'
 export type { PortHandler, PortInput, PortOrPromise, ServeProcessParams } from './main.js'
 export {

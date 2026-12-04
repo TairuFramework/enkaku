@@ -1,15 +1,3 @@
-/**
- * Socket transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/socket
- * ```
- *
- * @module socket
- */
-
 import { createConnection, type Socket } from 'node:net'
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import { Transport } from '@enkaku/transport'

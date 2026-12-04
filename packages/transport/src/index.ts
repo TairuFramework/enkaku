@@ -1,15 +1,3 @@
-/**
- * Generic transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/transport
- * ```
- *
- * @module transport
- */
-
 import { Disposer } from '@sozai/async'
 import { EventEmitter } from '@sozai/event'
 import { createConnection, writeTo } from '@sozai/stream'
