@@ -63,16 +63,20 @@ export class ReactClient<
     }
 
     const key = createRequestKey(procedure, param)
-    const release = () => this.#release(key, cacheID)
-
     const existing = this.#cache.get(key)
+    const call = existing == null ? executeCall() : (existing.call as Call)
+    let released = false
+    const release = () => {
+      if (!released && this.#cache.get(key)?.call === call) {
+        released = true
+        this.#release(key, cacheID)
+      }
+    }
     if (existing != null) {
       existing.references.add(cacheID)
-      return [existing.call as Call, release]
+    } else {
+      this.#cache.set(key, { call, references: new Set([cacheID]) })
     }
-
-    const call = executeCall()
-    this.#cache.set(key, { call, references: new Set([cacheID]) })
     return [call, release]
   }
 

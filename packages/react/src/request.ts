@@ -29,12 +29,16 @@ export function useSendRequest<
         RequestCall<Result>
       >
       const call = ref[0]
+      if (activeCallRef.current?.[0] !== call) {
+        activeCallRef.current?.[1]()
+      }
       activeCallRef.current = ref
       call
         .catch(() => {})
         .finally(() => {
           if (activeCallRef.current === ref) {
             activeCallRef.current = null
+            ref[1]()
           }
         })
       setCurrentCall(ref)
@@ -45,7 +49,9 @@ export function useSendRequest<
 
   useEffect(() => {
     return () => {
-      activeCallRef.current?.[1]()
+      const ref = activeCallRef.current
+      activeCallRef.current = null
+      ref?.[1]()
     }
   }, [])
 
@@ -73,13 +79,17 @@ export function useRequest<
     const ref = client.request(procedure, { ...config, cacheID }) as ReferencedCall<
       RequestCall<Result>
     >
-    activeCallRef.current = ref
     const call = ref[0]
+    if (activeCallRef.current?.[0] !== call) {
+      activeCallRef.current?.[1]()
+    }
+    activeCallRef.current = ref
     call
       .catch(() => {})
       .finally(() => {
         if (activeCallRef.current === ref) {
           activeCallRef.current = null
+          ref[1]()
         }
       })
     return call
@@ -87,7 +97,9 @@ export function useRequest<
 
   useEffect(() => {
     return () => {
-      activeCallRef.current?.[1]()
+      const ref = activeCallRef.current
+      activeCallRef.current = null
+      ref?.[1]()
     }
   }, [])
 
