@@ -12,8 +12,6 @@ import {
   resolveReplay,
 } from '../src/replay.js'
 
-// Test helper: resolveReplay returns `ResolvedReplay | null`; every call below
-// requires auth and leaves replay enabled, so the result is never null.
 function resolveOrThrow(options: ReplayOptions): ResolvedReplay {
   const resolved = resolveReplay(options, true)
   if (resolved == null) {
@@ -33,7 +31,7 @@ describe('MemoryReplayCache', () => {
     let now = 1_000
     const cache = new MemoryReplayCache({ now: () => now })
     expect(cache.checkAndRecord('k1', 5_000)).toBe(true)
-    now = 5_001 // past expiresAt
+    now = 5_001
     expect(cache.checkAndRecord('k1', 9_000)).toBe(true)
   })
 
@@ -41,24 +39,18 @@ describe('MemoryReplayCache', () => {
     const cache = new MemoryReplayCache({ maxEntries: 2, now: () => 1_000 })
     expect(cache.checkAndRecord('a', 100_000)).toBe(true)
     expect(cache.checkAndRecord('b', 100_000)).toBe(true)
-    expect(cache.checkAndRecord('b', 100_000)).toBe(false) // 'b' present -> replay
-    expect(cache.checkAndRecord('c', 100_000)).toBe(true) // over cap -> evicts oldest 'a'
-    expect(cache.checkAndRecord('a', 100_000)).toBe(true) // 'a' was evicted -> fresh
+    expect(cache.checkAndRecord('b', 100_000)).toBe(false)
+    expect(cache.checkAndRecord('c', 100_000)).toBe(true)
+    expect(cache.checkAndRecord('a', 100_000)).toBe(true)
   })
 })
 
-// Signatures are canonical base64url: the dedup key uses the string verbatim, so a placeholder
-// like `'sig-A'` still works, but real spellings keep the test honest. 64 bytes matches Ed25519,
-// the length whose final base64url chunk carries the spare bits that make the string malleable.
 function signatureBytes(fill: number): Uint8Array {
   return new Uint8Array(64).fill(fill)
 }
 
 const urlAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
-// The last character of a 64-byte encoding carries 2 meaningful bits and 4 spare ones, so the
-// canonical spelling sits at an index that is a multiple of 16 and the next 15 characters are
-// the alternative spellings of the same byte.
 function nextInAlphabet(char: string): string {
   return urlAlphabet[urlAlphabet.indexOf(char) + 1] as string
 }
@@ -109,7 +101,7 @@ describe('resolveReplay', () => {
 })
 
 describe('checkReplay', () => {
-  const base = { now: () => 1_000_000, exp: 1_200 } // exp seconds -> 1_200_000 ms > now
+  const base = { now: () => 1_000_000, exp: 1_200 }
 
   test('accepts a fresh message and rejects its replay', async () => {
     const resolved = resolveOrThrow({ now: base.now })
@@ -131,12 +123,6 @@ describe('checkReplay', () => {
   })
 
   test('keys on the received signature verbatim, trusting upstream canonicalization', async () => {
-    // The 16 spare-bit spellings and padded forms of a 64-byte signature all decode to the same
-    // bytes; keying on the received string would let one captured message be replayed once per
-    // spelling. checkReplay no longer collapses them itself -- `verifyToken` decodes with a strict
-    // base64url codec that rejects every non-canonical spelling, so only the canonical one reaches
-    // here. This test pins that precondition: a re-spelled string, were it to arrive, keys
-    // distinctly, which is exactly why the codec must refuse it before this point.
     const resolved = resolveOrThrow({ now: base.now })
     const canonical = toB64U(signatureBytes(3))
     const respelled = `${canonical.slice(0, -1)}${nextInAlphabet(canonical.at(-1) as string)}`
@@ -150,7 +136,7 @@ describe('checkReplay', () => {
 
   test('rejects a message whose exp is in the past', async () => {
     const resolved = resolveOrThrow({ now: () => 5_000_000 })
-    const message = makeMessage({ jti: 'j2', exp: 2_000 }) // 2_000_000 ms < now
+    const message = makeMessage({ jti: 'j2', exp: 2_000 })
     expect(await checkReplay(message, resolved)).toEqual({
       ok: false,
       reason: 'replay_stale',
@@ -159,7 +145,7 @@ describe('checkReplay', () => {
 
   test('rejects a message older than maxAge when it has no exp', async () => {
     const resolved = resolveOrThrow({ now: () => 1_000_000, maxAge: 60_000 })
-    const message = makeMessage({ jti: 'j3', iat: 900 }) // 900_000 ms; +60s = 960_000 < now
+    const message = makeMessage({ jti: 'j3', iat: 900 })
     expect(await checkReplay(message, resolved)).toEqual({
       ok: false,
       reason: 'replay_stale',
@@ -244,9 +230,9 @@ describe('checkReplay', () => {
   test('accepts again once the cache entry has expired', async () => {
     let now = 1_000_000
     const resolved = resolveOrThrow({ now: () => now })
-    const message = makeMessage({ jti: 'j5', exp: 1_200 }) // expiresAt 1_200_000 ms
+    const message = makeMessage({ jti: 'j5', exp: 1_200 })
     expect(await checkReplay(message, resolved)).toEqual({ ok: true })
-    now = 1_300_000 // past expiresAt; also past exp, but rejectStale default would block — disable
+    now = 1_300_000
     const resolvedNoStale = resolveOrThrow({
       now: () => now,
       rejectStale: false,
@@ -268,7 +254,6 @@ describe('clock-skew leeway', () => {
   test('iat within maxAge + leeway passes', async () => {
     const now = 100_000
     const resolved = resolveOrThrow({ maxAge: 10_000, leeway: 5_000, now: () => now })
-    // iat 12s ago: past maxAge (10s) but within maxAge + leeway (15s)
     const result = await checkReplay(signed({ jti: 'a', iat: (now - 12_000) / 1000 }), resolved)
     expect(result).toEqual({ ok: true })
   })
@@ -293,8 +278,7 @@ describe('clock-skew leeway', () => {
     const resolved = resolveOrThrow({ maxAge: 10_000, leeway: 5_000, cache, now: () => now })
     const msg = signed({ jti: 'd', iat: now / 1000 })
     expect(await checkReplay(msg, resolved)).toEqual({ ok: true })
-    now = 100_000 + 12_000 // past maxAge, within maxAge + leeway
-    // staleness still accepts it, and the cache must still hold the key -> replay
+    now = 100_000 + 12_000
     expect(await checkReplay(msg, resolved)).toEqual({ ok: false, reason: 'replay_detected' })
   })
 

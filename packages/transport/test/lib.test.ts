@@ -12,12 +12,10 @@ describe('Transport', () => {
     await transport.write(3)
 
     const results: Array<number> = []
-    // Use read() method directly
     const first = await transport.read()
     if (first.value != null) {
       results.push(first.value)
     }
-    // Use iterator to read
     for await (const value of transport) {
       results.push(value)
       if (results.length === 3) {
@@ -73,7 +71,6 @@ describe('TransportEvents lifecycle', () => {
 
     expect(disposing).toHaveBeenCalledWith({ reason: 'test-reason' })
     expect(disposed).toHaveBeenCalledWith({ reason: 'test-reason' })
-    // disposing must fire before disposed
     expect(disposing.mock.invocationCallOrder[0]).toBeLessThan(
       disposed.mock.invocationCallOrder[0] as number,
     )
@@ -113,16 +110,11 @@ describe('TransportEvents lifecycle', () => {
       const disposed = vi.fn()
       transport.events.on('disposed', disposed)
 
-      // Materializes `_stream` as a rejected promise -- the shape a failed
-      // connect leaves behind.
       await expect(transport.read()).rejects.toThrow('connect ENOENT')
 
       await transport.dispose()
 
       expect(disposed).toHaveBeenCalledTimes(1)
-      // A rejected `_getWriter()` must not escape as a warned, swallowed
-      // dispose-callback failure -- 'disposed' is the only signal a caller
-      // that owns a socket has that it is safe to release it.
       expect(warnSpy).not.toHaveBeenCalled()
     } finally {
       warnSpy.mockRestore()

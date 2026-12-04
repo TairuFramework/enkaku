@@ -78,11 +78,9 @@ describe.each(['stream', 'channel'] as const)('%s handler backpressure', (type) 
         )
         const writer = await writerStarted.promise
         await sending.promise
-        // Allow every runnable awaited write to settle while transport capacity stays unavailable.
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
         expect.soft(completed).toBeLessThan(2001)
         expect.soft(writer.desiredSize).toBe(0)
-        // One value is in the stalled transport send, the rest fill the readable queue.
         expect(completed).toBe((highWaterMark ?? 1) + 1)
         expect(received).toEqual([])
 

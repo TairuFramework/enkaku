@@ -84,7 +84,6 @@ describe('Event auth error', () => {
     })
     server.events.on('handlerError', handlerErrorHandler)
 
-    // Send valid signed event
     const message = await signer.signToken({
       payload: {
         typ: 'event',
@@ -99,10 +98,8 @@ describe('Event auth error', () => {
     await server.dispose()
     await transports.dispose()
 
-    // Handler should have been called
     expect(handler).toHaveBeenCalled()
 
-    // No handlerError should have been emitted
     expect(handlerErrorHandler).not.toHaveBeenCalled()
   })
 })

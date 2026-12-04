@@ -89,7 +89,6 @@ async function checkCancellation(typ: 'request' | 'stream', auth: boolean) {
       }),
     )
     expect((await response.json()).payload).toMatchObject({ typ: 'result', val: 'ready' })
-    // Check before disposal, which also aborts pending hooks.
     expect(handler).not.toHaveBeenCalled()
   } finally {
     gate.resolve()

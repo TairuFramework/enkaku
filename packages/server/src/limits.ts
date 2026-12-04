@@ -1,19 +1,9 @@
 export type ResourceLimits = {
-  /** Maximum number of concurrent controllers (in-flight requests). Default: 10000 */
   maxControllers: number
-  /** Maximum number of concurrent handler executions. Default: 100 */
   maxConcurrentHandlers: number
-  /** Controller timeout in milliseconds. Default: 300000 (5 min) */
   controllerTimeoutMs: number
-  /** Cleanup timeout in milliseconds when disposing. Default: 30000 (30 sec) */
   cleanupTimeoutMs: number
-  /** Maximum size in bytes for any individual message payload. Default: 10485760 (10 MB) */
   maxMessageSize: number
-  /**
-   * Procedures treated as long-lived: exempt from controllerTimeoutMs and
-   * counted separately from maxConcurrentHandlers (bounded by maxControllers).
-   * Default: []
-   */
   longLivedProcedures: Array<string>
 }
 
@@ -86,8 +76,6 @@ export function createResourceLimiter(options?: Partial<ResourceLimits>): Resour
     },
     acquireHandler(longLived = false) {
       if (longLived) {
-        // Long-lived handlers (e.g. persistent channels) bypass the
-        // concurrency cap; they remain bounded by maxControllers.
         longLivedHandlerCount++
         return true
       }

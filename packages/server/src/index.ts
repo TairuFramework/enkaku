@@ -1,15 +1,3 @@
-/**
- * Server logic for Enkaku RPC.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/server
- * ```
- *
- * @module server
- */
-
 export type {
   AccessDecision,
   AccessRule,

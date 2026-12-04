@@ -9,7 +9,6 @@ const protocol = {
 } as const satisfies ProtocolDefinition
 type Protocol = typeof protocol
 
-/** A transport whose readable closes cleanly on the next microtask. */
 function createClosingTransport(): Transport<
   AnyServerMessageOf<Protocol>,
   AnyClientMessageOf<Protocol>
@@ -61,15 +60,8 @@ describe('graceful remote close', () => {
     const call = client.request('test/request', { id: 'r1' })
     await transports.server.read()
 
-    // Server closes its writable — the client's readable ends cleanly.
     await transports.server.dispose()
 
-    // No `withTimeout` here: if the client hangs, vitest's own per-test
-    // timeout fails the test, which is the correct signal. No handler was
-    // supplied, so `#setupTransport` takes the `this.abort('TransportDisposed')`
-    // path, and the per-rid controller is aborted with that same bare string
-    // reason (confirmed empirically — the rejection value is the string
-    // `'TransportDisposed'`, not an `Error`/`RequestError`).
     await expect(call).rejects.toBe('TransportDisposed')
     expect(client.signal.aborted).toBe(true)
 

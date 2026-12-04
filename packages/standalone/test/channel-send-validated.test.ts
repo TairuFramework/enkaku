@@ -27,7 +27,6 @@ describe('channel send with validation enabled', () => {
       return 'END'
     })
 
-    // Passing `protocol` makes the server build a validator.
     const client = standalone<Protocol>({ test: handler }, { requireAuth: false, protocol })
 
     const channel = client.createChannel('test', { param: 5 })

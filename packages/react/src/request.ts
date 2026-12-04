@@ -31,9 +31,7 @@ export function useSendRequest<
       const call = ref[0]
       activeCallRef.current = ref
       call
-        .catch(() => {
-          // Suppress the error to avoid uncaught exception
-        })
+        .catch(() => {})
         .finally(() => {
           if (activeCallRef.current === ref) {
             activeCallRef.current = null
@@ -78,9 +76,7 @@ export function useRequest<
     activeCallRef.current = ref
     const call = ref[0]
     call
-      .catch(() => {
-        // Suppress the error to avoid uncaught exception
-      })
+      .catch(() => {})
       .finally(() => {
         if (activeCallRef.current === ref) {
           activeCallRef.current = null

@@ -42,8 +42,6 @@ describe('ClientParams.embedLongForm', () => {
     await client.sendEvent('test/event')
     await client.sendEvent('test/event')
 
-    // Without the flag, only the first token to a given audience is long-form
-    // (see the control test below) — with it, the second is long-form too.
     expect(await readIssuer(transports)).toBe(clientIdentity.longForm)
     expect(await readIssuer(transports)).toBe(clientIdentity.longForm)
 

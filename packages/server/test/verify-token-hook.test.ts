@@ -32,7 +32,6 @@ describe('Server verifyToken hook', () => {
       AnyClientMessageOf<Protocol>
     >()
 
-    // Allow the delegator's DID so that the client must prove delegation
     const server = serve<Protocol>({
       handlers,
       identity: serverSigner,
@@ -41,7 +40,6 @@ describe('Server verifyToken hook', () => {
       transport: transports.server,
     })
 
-    // Delegator creates a capability for the client
     const capability = await createCapability({
       signer: delegatorSigner,
       payload: {
@@ -52,7 +50,6 @@ describe('Server verifyToken hook', () => {
       },
     })
 
-    // Client sends a request using the delegated capability
     const msg = await clientSigner.signToken({
       payload: {
         typ: 'request',
@@ -67,7 +64,6 @@ describe('Server verifyToken hook', () => {
     })
     await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Wait for response
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('result')
 
@@ -102,7 +98,6 @@ describe('Server verifyToken hook', () => {
       transport: transports.server,
     })
 
-    // Delegator creates a capability for the client
     const capability = await createCapability({
       signer: delegatorSigner,
       payload: {
@@ -127,11 +122,9 @@ describe('Server verifyToken hook', () => {
     })
     await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Should get error response
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
 
-    // Handler should not have been called
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()

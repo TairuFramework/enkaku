@@ -30,7 +30,6 @@ describe('Server message validator', () => {
 
     expect(createValidatorSpy).toHaveBeenCalledTimes(2)
     const [firstSchema, secondSchema] = createValidatorSpy.mock.calls.map((call) => call[0])
-    // Same schema object means the @sozai/schema WeakMap cache skips recompilation
     expect(secondSchema).toBe(firstSchema)
     expect(createValidatorSpy.mock.results[1]?.value).toBe(
       createValidatorSpy.mock.results[0]?.value,

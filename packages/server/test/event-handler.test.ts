@@ -51,7 +51,6 @@ describe('handleEvent()', () => {
     } as unknown as Logger
     const handlerError = events.once('handlerError')
 
-    // Handler promise should always resolve
     await expect(
       handleEvent(
         {
@@ -67,7 +66,6 @@ describe('handleEvent()', () => {
       data: { test: true },
     })
 
-    // Handler failure should emit an handlerError
     const emittedError = await handlerError
     expect(emittedError.error.message).toBe('Failed!')
     expect(emittedError.payload).toEqual(clientToken.payload)

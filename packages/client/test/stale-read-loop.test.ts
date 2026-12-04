@@ -42,8 +42,6 @@ describe('stale read loop', () => {
       transport: a.transport,
       handleTransportDisposed: () => {
         disposedHandlerCalls += 1
-        // Provide the replacement once; a second call means the client is being
-        // told the replacement itself died, which must not happen here.
         return disposedHandlerCalls === 1 ? b.transport : undefined
       },
     })
@@ -52,14 +50,9 @@ describe('stale read loop', () => {
       client.events.on('transportReplaced', () => resolve())
     })
 
-    // Dispose transport A externally — the reconnect trigger handleTransportDisposed
-    // exists for. `Transport.dispose` only closes the writable, so A's readable
-    // stays open and the read loop started for A is still parked on its reader.
     await a.transport.dispose()
     await replaced
 
-    // A's readable now ends (peer EOF). The loop that owns it is stale: the
-    // client has been on transport B since the replacement.
     a.endReadable()
     await new Promise((resolve) => setTimeout(resolve, 20))
 

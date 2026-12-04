@@ -1,15 +1,3 @@
-/**
- * Generic transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/transport
- * ```
- *
- * @module transport
- */
-
 import { Disposer } from '@sozai/async'
 import { EventEmitter } from '@sozai/event'
 import { createConnection, writeTo } from '@sozai/stream'
@@ -23,18 +11,9 @@ export type TransportEvents = {
   readFailed: { error: Error }
   disposing: { reason?: unknown }
   disposed: { reason?: unknown }
-  /**
-   * Emitted by a transport implementation when the peer for a specific
-   * request goes away — an HTTP client disconnecting, an SSE session being
-   * dropped. Trusted by the server because it originates in-process and
-   * cannot arrive over the wire.
-   */
   requestAborted: { rid: string; reason?: unknown }
 }
 
-/**
- * Generic Transport object type implementing read and write functions.
- */
 export type TransportType<R, W> = Disposer & {
   [Symbol.asyncIterator](): AsyncIterator<R, R | null>
   get events(): EventEmitter<TransportEvents>
@@ -49,9 +28,6 @@ export type TransportParams<R, W> = {
   stream: TransportInput<R, W>
 }
 
-/**
- * Base Transport class implementing TransportType.
- */
 export class Transport<R, W> extends Disposer implements TransportType<R, W> {
   #events: EventEmitter<TransportEvents>
   #params: TransportParams<R, W>
@@ -70,18 +46,10 @@ export class Transport<R, W> extends Disposer implements TransportType<R, W> {
           try {
             const writer = await this._getWriter()
             await writer.close()
-          } catch {
-            // Ignore error getting the writer (e.g. the stream itself
-            // rejected -- a failed connect) or closing it (e.g. already
-            // closed). Either way 'disposed' below must still fire: it is
-            // the only signal a caller that owns a resource behind this
-            // transport gets that it is safe to release it.
-          }
+          } catch {}
         }
         await this.#events.emit('disposed', { reason })
       },
-      // Disposer wires this to dispose(). Dropping it silently makes every
-      // subclass's `signal` a no-op: aborting tears nothing down.
       signal: params.signal,
     })
     this.#events = new EventEmitter<TransportEvents>()
@@ -154,9 +122,6 @@ export type DirectTransportsOptions = {
   signal?: AbortSignal
 }
 
-/**
- * Create direct Transports for communication between a client and server in the same process.
- */
 export class DirectTransports<ToClient, ToServer> extends Disposer {
   #client: TransportType<ToClient, ToServer>
   #server: TransportType<ToServer, ToClient>

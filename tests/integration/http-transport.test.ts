@@ -336,13 +336,11 @@ describe('HTTP transports', () => {
       const { client, dispose } = await createContext<Protocol>({ test: handler })
 
       const stream = client.createStream('test')
-      // Catch the expected rejection when we abort
       stream.then(
         () => {},
         () => {},
       )
       const reader = stream.readable.getReader()
-      // Read a couple of events then abort
       await reader.read()
       await reader.read()
       stream.abort('test abort')
@@ -394,15 +392,12 @@ describe('HTTP transports', () => {
         count: countHandler,
       })
 
-      // Send event
       await client.sendEvent('greet', { data: { name: 'world' } })
       await setTimeout(50)
       expect(greetHandler).toHaveBeenCalled()
 
-      // Make request
       await expect(client.request('add', { param: 5 })).resolves.toBe(15)
 
-      // Create stream (triggers SSE session)
       const stream = client.createStream('count', { param: 3 })
       const reader = stream.readable.getReader()
       const received: Array<number> = []
@@ -414,7 +409,6 @@ describe('HTTP transports', () => {
       expect(received).toEqual([0, 1, 2])
       await expect(stream).resolves.toBe('DONE')
 
-      // Request still works after stream completes
       await expect(client.request('add', { param: 20 })).resolves.toBe(30)
 
       await dispose()
@@ -454,7 +448,6 @@ describe('HTTP transports', () => {
       const { client, dispose } = await createContext<Protocol>({ test: handler })
 
       const channel = client.createChannel('test')
-      // Catch the expected rejection when we abort
       channel.then(
         () => {},
         () => {},

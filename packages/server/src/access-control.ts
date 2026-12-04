@@ -63,14 +63,6 @@ export type AccessRule = {
   encryption?: EncryptionPolicy
 }
 
-/**
- * Maps procedure-name patterns to access rules for a server.
- *
- * Security note: access checks admit on the verified issuer (`payload.iss`).
- * `payload.sub` is caller-asserted and is NOT validated as a delegation unless
- * a delegation rule explicitly triggers that branch. Do not treat `sub` as a
- * verified identity in handlers.
- */
 export type AccessRules = Record<string, AccessRule>
 
 export function resolveEncryptionPolicy(
@@ -136,8 +128,6 @@ async function evaluateProcedureAccess(
       continue
     }
 
-    // allow is AllowPredicate. A thrown error or rejected promise propagates
-    // to the caller — only `false` falls through to the next pattern.
     const ctx: AllowContext = {
       pattern,
       procedure,
@@ -167,7 +157,6 @@ export async function checkClientToken(
   const normalizedServerID = normalizeDID(serverID)
 
   if (normalizeDID(payload.iss) === normalizedServerID) {
-    // If issuer uses the server's signer, only check audience and expiration if provided
     if (payload.aud != null && normalizeDID(payload.aud) !== normalizedServerID) {
       throw new Error('Invalid audience')
     }
@@ -178,7 +167,6 @@ export async function checkClientToken(
   }
 
   if (payload.sub != null && normalizeDID(payload.sub) === normalizedServerID) {
-    // If subject is the server, check capability directly
     await checkCapability({
       ...options,
       permission: { act: procedure, res: serverID },

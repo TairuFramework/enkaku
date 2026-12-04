@@ -24,7 +24,6 @@ describe('request timeout', () => {
 
   test('expiry rejects with a RequestTimeoutError naming the procedure', async () => {
     const { transports, client } = setup(1000)
-    // Consume the outgoing request so the write settles; never reply.
     const reading = transports.server.read()
     const call = client.request('ping')
     await reading
@@ -97,7 +96,6 @@ describe('request timeout', () => {
     const rid = (read.value as { payload: { rid: string } }).payload.rid
     await transports.server.write(unsignedToken({ payload: { typ: 'result', rid, val: 'ok' } }))
     await expect(call).resolves.toBe('ok')
-    // Advancing past the deadline produces no late rejection.
     await vi.advanceTimersByTimeAsync(5000)
   })
 

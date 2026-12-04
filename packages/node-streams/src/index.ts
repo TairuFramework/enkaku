@@ -1,15 +1,3 @@
-/**
- * Node streams transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/node-streams
- * ```
- *
- * @module node-streams
- */
-
 import { Readable, Writable } from 'node:stream'
 import { Transport } from '@enkaku/transport'
 import { createPipe, type FromJSONLinesOptions, fromJSONLines, toJSONLines } from '@sozai/stream'

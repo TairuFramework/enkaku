@@ -8,8 +8,6 @@ import {
   type ProtocolDefinition,
 } from '../src/index.js'
 
-// Procedure schemas with root-local definitions are embedded inside message envelopes.
-// Their `#/definitions/...` and `#/$defs/...` references must keep resolving once nested.
 const jsonDefinitions = {
   json: {
     anyOf: [

@@ -22,7 +22,6 @@ type Protocol = typeof protocol
 
 const expiresAt = Math.floor(Date.now() / 1000) + 300
 
-/** base64url-encode a Uint8Array without padding */
 function toB64U(bytes: Uint8Array): string {
   const bin = Array.from(bytes, (b) => String.fromCodePoint(b)).join('')
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
@@ -49,7 +48,6 @@ describe('outer-message signature verification', () => {
       transport: transports.server,
     })
 
-    // Get a real valid token to steal header/payload/data from, then replace signature
     const realToken = await clientSigner.signToken({
       payload: {
         typ: 'request',
@@ -61,7 +59,6 @@ describe('outer-message signature verification', () => {
       } as unknown as Record<string, unknown>,
     })
 
-    // Replace the real signature with 64 random bytes — NOT a valid ed25519 signature
     const fakeSignature = toB64U(crypto.getRandomValues(new Uint8Array(64)))
 
     const forgedMessage = {
@@ -106,9 +103,6 @@ describe('outer-message signature verification', () => {
       transport: transports.server,
     })
 
-    // Get a real signed token, then strip the data field.
-    // verifyToken now recomputes data from canonical-JSON header+payload when data is absent,
-    // so the signature still verifies and the handler runs successfully.
     const realToken = await clientSigner.signToken({
       payload: {
         iss: clientSigner.id,
@@ -124,7 +118,6 @@ describe('outer-message signature verification', () => {
       header: realToken.header,
       payload: realToken.payload,
       signature: realToken.signature,
-      // data intentionally omitted — verifyToken recomputes it from header+payload
     }
 
     await transports.client.write(messageWithoutData as unknown as AnyClientMessageOf<Protocol>)
@@ -178,7 +171,6 @@ describe('outer-message signature verification', () => {
   test('did:peer:4 long-form message is accepted and short form is cached', async () => {
     const serverSigner = randomIdentity()
 
-    // Create a did:peer:4 identity
     const peer4Identity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
@@ -205,7 +197,6 @@ describe('outer-message signature verification', () => {
       transport: transports.server,
     })
 
-    // Use embedLongForm: true so the long form (self-contained) is included in iss
     const msg = await peer4Identity.signToken({
       payload: {
         typ: 'request',
@@ -223,7 +214,6 @@ describe('outer-message signature verification', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('result')
 
-    // After successful verification, the short form should be in the cache
     const shortForm = getPeer4ShortForm(peer4Identity.id)
     const cached = await cache.get(shortForm)
     expect(cached).toBeDefined()

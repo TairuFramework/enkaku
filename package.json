@@ -8,6 +8,7 @@
     "build": "pnpm run build:types && pnpm run build:js",
     "build:js": "turbo run build:js",
     "build:types": "turbo run build:types",
+    "check:comments": "kigu-check-comments check",
     "format": "biome format --write .",
     "lint": "biome check --write ./packages ./tests ./website",
     "prepare": "git config core.hooksPath .githooks",

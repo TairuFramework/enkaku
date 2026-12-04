@@ -27,8 +27,6 @@ describe('handling list cleanup', () => {
     })
     expect(server.activeTransportsCount).toBe(1)
 
-    // Send a message to initialize the client transport stream, then close it.
-    // Closing the client side ends the server read loop (done: true).
     await transports.client.write(
       createUnsignedToken({
         payload: { typ: 'event', prc: 'test', data: {} },

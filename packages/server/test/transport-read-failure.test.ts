@@ -30,7 +30,6 @@ describe('Transport read failure', () => {
     const transportError = vi.fn()
     server.events.on('transportError', transportError)
 
-    // Pre-fix this promise never settles (test times out)
     await expect(server.handle(failingTransport)).resolves.toBeUndefined()
 
     expect(transportError).toHaveBeenCalledWith(

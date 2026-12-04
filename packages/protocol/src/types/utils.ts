@@ -1,6 +1,5 @@
 import type { FromSchema, Schema } from '@sozai/schema'
 
-// Open runtime schemas cannot retain literal keyword inference.
 export type DataOf<S> = S extends Schema
   ? string extends keyof S
     ? S extends { type: 'object' }

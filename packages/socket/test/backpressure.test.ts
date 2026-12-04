@@ -27,12 +27,6 @@ describe('socket backpressure', () => {
     const socket = fakeSocket()
     await createTransportStream<unknown, unknown>(socket, { highWaterMark: 64 })
 
-    // Nobody reads the readable. Two things matter here:
-    //  - the chunks must be *complete* JSON lines, or fromJSONLines buffers them
-    //    as a partial line, emits nothing, and never signals backpressure;
-    //  - `pipeThrough` drains the source readable eagerly into the transform, so
-    //    the source queue only grows once the transform's own queues are full.
-    // Hence: feed lines until the socket is paused, with a bounded loop.
     const line = `${JSON.stringify({ v: 'x'.repeat(100) })}\n`
     for (let i = 0; i < 50 && !socket.paused; i++) {
       socket.emit('data', Buffer.from(line))
@@ -45,7 +39,6 @@ describe('socket backpressure', () => {
   test('awaits drain when the socket write buffer is full', async () => {
     const socket = fakeSocket()
     let drainPending = false
-    // Simulate a full kernel buffer: write() returns false until 'drain' fires.
     socket.write = vi.fn(() => {
       drainPending = true
       return false

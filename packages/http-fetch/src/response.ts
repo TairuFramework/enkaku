@@ -79,7 +79,6 @@ export async function readResponseJSON(response: Response, maxBytes: number): Pr
   return JSON.parse(text)
 }
 
-/** Feeds only bounded, continuously decoded UTF-8 to the SSE parser. */
 export function createEventDecoder(maxBytes: number, feed: (text: string) => void) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let bytes = 0
@@ -123,8 +122,6 @@ export function createEventDecoder(maxBytes: number, feed: (text: string) => voi
         }
         countByte()
         if (byte === 10 || byte === 13) {
-          // Hold CR until its optional LF is counted, before the parser can dispatch.
-          // Decode the delimiter too: malformed UTF-8 must fail before any reset.
           decode(chunk.subarray(start, byte === 13 ? index : index + 1))
           const empty = lineBytes === 0
           lineBytes = 0

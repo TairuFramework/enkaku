@@ -30,7 +30,6 @@ describe('Per-message size limits', () => {
       limits: { maxMessageSize: 50 },
     })
 
-    // Send a request with a large param that exceeds the limit
     await transports.client.write(
       createUnsignedToken({
         payload: { typ: 'request', prc: 'echo', rid: 'r1', prm: 'x'.repeat(200) },
@@ -172,7 +171,6 @@ describe('Per-message size limits', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Wait for the message to be processed
     await new Promise((resolve) => setTimeout(resolve, 100))
 
     expect(handler).not.toHaveBeenCalled()

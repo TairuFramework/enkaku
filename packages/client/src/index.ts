@@ -1,15 +1,3 @@
-/**
- * Enkaku RPC client.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/client
- * ```
- *
- * @module client
- */
-
 export type {
   AnyRequestArguments,
   ChannelCall,

@@ -26,7 +26,6 @@ describe('duplicate request IDs', () => {
   test('a second in-flight request with the same rid gets 409', async () => {
     const bridge = createServerBridge()
 
-    // First request never gets a reply — it stays in flight.
     void bridge.handleRequest(createRequestPost('r1'))
     await new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -50,8 +49,6 @@ describe('duplicate request IDs', () => {
   test('a released rid can be reused', async () => {
     const bridge = createServerBridge()
 
-    // First request, replied to with a 'first' result — this must delete the
-    // inflight entry for 'r1', releasing it for reuse.
     const firstCall = bridge.handleRequest(createRequestPost('r1'))
     await new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -64,8 +61,6 @@ describe('duplicate request IDs', () => {
     const firstBody = await firstRes.json()
     expect(firstBody.payload.val).toBe('first')
 
-    // Second request reusing the now-released rid must be ACCEPTED (not 409)
-    // and must receive its own distinct reply, not the first call's stale one.
     const secondCall = bridge.handleRequest(createRequestPost('r1'))
     await new Promise((resolve) => setTimeout(resolve, 10))
 

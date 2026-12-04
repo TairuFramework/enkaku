@@ -17,10 +17,6 @@ describe('transport requestAborted', () => {
       (ctx: { signal: AbortSignal }) =>
         new Promise((resolve) => {
           handlerSignal = ctx.signal
-          // Mirrors the well-behaved-handler convention used in
-          // lifecycle-events.test.ts: settle when the signal aborts, instead of
-          // an unconditional timer that would leave server.dispose() waiting
-          // out the full delay regardless of the abort.
           ctx.signal.addEventListener('abort', () => resolve('aborted'), { once: true })
         }),
     )

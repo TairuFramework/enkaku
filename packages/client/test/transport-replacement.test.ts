@@ -35,13 +35,10 @@ describe('transport replacement', () => {
       handleTransportError: () => replacement.client,
     })
 
-    // Wait for the failing read to trigger replacement
     await new Promise<void>((resolve) => {
       client.events.on('transportReplaced', () => resolve())
     })
 
-    // Now dispose the OLD transport — its stale disposed handler must not
-    // abort the client, which is happily using the replacement transport
     await failing.dispose()
     await new Promise((resolve) => setTimeout(resolve, 20))
 

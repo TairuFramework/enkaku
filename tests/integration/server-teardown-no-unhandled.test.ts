@@ -56,7 +56,6 @@ describe('teardown produces no unhandled rejections', () => {
     await client.dispose()
     await server.dispose()
 
-    // Allow any queued microtasks to flush
     await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(

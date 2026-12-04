@@ -1,15 +1,3 @@
-/**
- * MessagePort transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/message
- * ```
- *
- * @module message
- */
-
 import { Transport } from '@enkaku/transport'
 
 export type PortOrPromise = MessagePort | Promise<MessagePort>
@@ -22,13 +10,10 @@ export async function createTransportStream<R, W>(
 
   let readableController: ReadableStreamDefaultController<R> | undefined
   function shutdown(): void {
-    // Detach the message handler first so no enqueue races a closed controller
     port.onmessage = null
     try {
       readableController?.close()
-    } catch {
-      // Readable already closed or errored
-    }
+    } catch {}
     port.close()
   }
 

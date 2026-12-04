@@ -17,8 +17,6 @@ import type {
 } from './calls.js'
 import type { DataOf } from './utils.js'
 
-// Client payloads
-
 export type EventPayloadOf<
   Procedure extends string,
   Definition,
@@ -70,8 +68,6 @@ export type ClientPayloadOf<
 export type ClientPayloadRecordsOf<Protocol extends ProtocolDefinition> = {
   [Procedure in keyof Protocol & string]: ClientPayloadOf<Procedure, Protocol[Procedure]>
 }
-
-// Server payloads
 
 export type ErrorPayloadOf<Definition> = Definition extends AnyRequestProcedureDefinition
   ? ErrorReplyPayloadOf<DataOf<Definition['error']>>

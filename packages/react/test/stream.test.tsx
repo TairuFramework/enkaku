@@ -50,7 +50,6 @@ type Protocol = {
   }
 }
 
-// Mock handler that emits a sequence of numbers
 const numbersHandler = vi.fn(
   (ctx: {
     param: { count: number }
@@ -89,7 +88,6 @@ const numbersHandler = vi.fn(
   },
 )
 
-// Mock handler that emits messages without parameters
 const messagesHandler = vi.fn(
   (ctx: { signal: AbortSignal; writable: WritableStream<{ message: string }> }) => {
     return new Promise((resolve, reject) => {
@@ -158,10 +156,8 @@ describe('useCreateStream', () => {
       return Promise.resolve()
     })
 
-    // Wait for React state to update
     await waitFor(() => {
       const [, currentCall] = result.current
-      // Both currentCall and the rawCall should be arrays containing the same stream call
       expect(currentCall).toBe(streamCall)
     })
 
@@ -190,7 +186,6 @@ describe('useCreateStream', () => {
     const { result } = renderHook(() => useCreateStream<Protocol>('numbers'), { wrapper })
     const [createStream] = result.current
 
-    // Create first stream
     let firstCall!: AnyStreamCall
     await act(() => {
       firstCall = createStream({ count: 2 })
@@ -202,7 +197,6 @@ describe('useCreateStream', () => {
       expect(currentCall).toBe(firstCall)
     })
 
-    // Create second stream
     let secondCall!: AnyStreamCall
     await act(() => {
       secondCall = createStream({ count: 5 })
@@ -217,7 +211,6 @@ describe('useCreateStream', () => {
   })
 
   test('can abort a stream', async () => {
-    // Handler that listens for abort signal
     const abortableHandler = vi.fn(
       (ctx: {
         param: { count: number }
@@ -236,7 +229,6 @@ describe('useCreateStream', () => {
             reject(ctx.signal)
           })
 
-          // Simulate some work
           setTimeout(() => {
             if (!closed) {
               closed = true
@@ -268,7 +260,6 @@ describe('useCreateStream', () => {
 
     await vi.waitFor(() => expect(abortableHandler).toHaveBeenCalled())
 
-    // Abort the stream
     act(() => {
       streamCall.abort()
     })
@@ -303,7 +294,6 @@ describe('useReceiveLatest', () => {
       return Promise.resolve()
     })
 
-    // Wait for values to be received
     await waitFor(
       () => {
         expect(result.current.latest).toEqual({ value: 3 })
@@ -324,13 +314,11 @@ describe('useReceiveLatest', () => {
       { wrapper },
     )
 
-    // Create first stream
     await act(() => {
       result.current.createStream({ count: 2 })
       return Promise.resolve()
     })
 
-    // Wait for first stream values
     await waitFor(
       () => {
         expect(result.current.latest).toEqual({ value: 2 })
@@ -338,13 +326,11 @@ describe('useReceiveLatest', () => {
       { timeout: 1000 },
     )
 
-    // Create second stream (this will change the currentCall)
     await act(() => {
       result.current.createStream({ count: 1 })
       return Promise.resolve()
     })
 
-    // Should reset and receive new values
     await waitFor(
       () => {
         expect(result.current.latest).toEqual({ value: 1 })
@@ -363,13 +349,11 @@ describe('useReceiveLatest', () => {
       { wrapper },
     )
 
-    // Create a stream
     await act(() => {
       result.current.createStream({ count: 2 })
       return Promise.resolve()
     })
 
-    // Wait for values
     await waitFor(
       () => {
         expect(result.current.latest).toEqual({ value: 2 })
@@ -377,9 +361,6 @@ describe('useReceiveLatest', () => {
       { timeout: 1000 },
     )
 
-    // Note: In practice, currentCall becomes null when component unmounts
-    // or when the stream is explicitly cleared. For this test, we verify
-    // that the hook handles the received values correctly.
     expect(result.current.latest).toEqual({ value: 2 })
   })
 })
@@ -413,7 +394,6 @@ describe('useReceiveAll', () => {
       return Promise.resolve()
     })
 
-    // Wait for all values to be collected
     await waitFor(
       () => {
         expect(result.current.values).toEqual([{ value: 1 }, { value: 2 }, { value: 3 }])
@@ -444,10 +424,8 @@ describe('useReceiveAll', () => {
       expect(result.current.donePromise).not.toBeNull()
     })
 
-    // Wait for the promise to resolve
     await expect(result.current.donePromise).resolves.toBeUndefined()
 
-    // Check final state
     await waitFor(() => {
       expect(result.current.values).toEqual([
         { message: 'Hello' },
@@ -469,13 +447,11 @@ describe('useReceiveAll', () => {
       { wrapper },
     )
 
-    // Create first stream
     await act(() => {
       result.current.createStream({ count: 2 })
       return Promise.resolve()
     })
 
-    // Wait for first stream to complete
     await waitFor(
       () => {
         expect(result.current.values).toEqual([{ value: 1 }, { value: 2 }])
@@ -484,13 +460,11 @@ describe('useReceiveAll', () => {
       { timeout: 1000 },
     )
 
-    // Create second stream (this will change the currentCall and reset)
     await act(() => {
       result.current.createStream({ count: 1 })
       return Promise.resolve()
     })
 
-    // Should reset and collect new values
     await waitFor(
       () => {
         expect(result.current.values).toEqual([{ value: 1 }])
@@ -510,13 +484,11 @@ describe('useReceiveAll', () => {
       { wrapper },
     )
 
-    // Create a stream
     await act(() => {
       result.current.createStream({ count: 2 })
       return Promise.resolve()
     })
 
-    // Wait for values
     await waitFor(
       () => {
         expect(result.current.values).toEqual([{ value: 1 }, { value: 2 }])
@@ -525,9 +497,6 @@ describe('useReceiveAll', () => {
       { timeout: 1000 },
     )
 
-    // Note: In practice, currentCall becomes null when component unmounts
-    // or when the stream is explicitly cleared. For this test, we verify
-    // that the hook handles the received values correctly.
     expect(result.current.values).toEqual([{ value: 1 }, { value: 2 }])
     expect(result.current.done).toBe(true)
     expect(result.current.donePromise).not.toBeNull()
@@ -548,7 +517,6 @@ describe('Stream caching and reference counting', () => {
       { wrapper },
     )
 
-    // Create two streams with identical parameters from the same hook
     let call1!: AnyStreamCall
     let call2!: AnyStreamCall
 
@@ -558,9 +526,7 @@ describe('Stream caching and reference counting', () => {
       return Promise.resolve()
     })
 
-    // Should be the same cached call when using the same hook instance
     expect(call1).toBe(call2)
-    // Handler should only be called once due to caching
     expect(numbersHandler).toHaveBeenCalledTimes(1)
   })
 
@@ -582,7 +548,6 @@ describe('Stream caching and reference counting', () => {
       return Promise.resolve()
     })
 
-    // Should be different calls for different parameters
     expect(call1).not.toBe(call2)
     expect(numbersHandler).toHaveBeenCalledTimes(2)
   })
@@ -604,11 +569,8 @@ describe('Stream caching and reference counting', () => {
 
     expect(streamCall.signal.aborted).toBe(false)
 
-    // Unmounting should trigger cleanup
     unmount()
 
-    // Note: The exact cleanup behavior depends on reference counting
-    // This test verifies the cleanup function is called without error
     expect(numbersHandler).toHaveBeenCalled()
   })
 })
@@ -635,7 +597,6 @@ describe('Stream hooks integration', () => {
       return Promise.resolve()
     })
 
-    // Wait for the latest value to be received
     await waitFor(
       () => {
         expect(result.current.latest).toEqual({ value: 4 })
@@ -661,7 +622,6 @@ describe('Stream hooks integration', () => {
       return Promise.resolve()
     })
 
-    // Wait for all values to be collected
     await waitFor(
       () => {
         expect(result.current.values).toEqual([

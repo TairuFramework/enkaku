@@ -1,15 +1,3 @@
-/**
- * Enkaku RPC protocol.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/protocol
- * ```
- *
- * @module protocol
- */
-
 export * from './error-codes.js'
 export * from './schemas/client.js'
 export * from './schemas/error.js'

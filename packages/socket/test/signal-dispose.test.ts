@@ -42,7 +42,6 @@ describe('SocketTransport external signal', () => {
     const disposed = vi.fn()
     transport.events.on('disposed', disposed)
 
-    // Force the lazy connect so there is a real socket to release.
     await transport.write({ ping: true })
     const serverSocket = await connectionPromise
     serverSocket.resume()
@@ -51,8 +50,6 @@ describe('SocketTransport external signal', () => {
     controller.abort()
     await transport.disposed
 
-    // The whole chain: signal -> dispose() -> 'disposed' -> socket released.
-    // Before this branch the abort did nothing at all: no dispose, no destroy.
     expect(disposed).toHaveBeenCalledTimes(1)
     expect(clientSocket?.destroyed).toBe(true)
 
@@ -61,9 +58,6 @@ describe('SocketTransport external signal', () => {
   }, 10_000)
 
   test('aborting during a pending connect rejects the connect and still disposes cleanly', async () => {
-    // A path that never resolves a socket: nothing is listening, and the connect
-    // is abandoned mid-flight. The transport must still dispose -- the 'disposed'
-    // hook awaits the socket promise, which rejects, and must swallow it.
     const socketPath = join(
       tmpdir(),
       `enkaku-nothing-listening-${Date.now()}-${Math.random().toString(36).slice(2)}.sock`,
@@ -78,7 +72,6 @@ describe('SocketTransport external signal', () => {
     const disposed = vi.fn()
     transport.events.on('disposed', disposed)
 
-    // Kick off the lazy connect, then abort it before it can settle.
     const write = transport.write({ ping: true })
     write.catch(() => {})
     controller.abort()

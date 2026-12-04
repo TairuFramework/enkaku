@@ -1,15 +1,3 @@
-/**
- * Standalone client and server for Enkaku RPC.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/standalone
- * ```
- *
- * @module standalone
- */
-
 import { Client } from '@enkaku/client'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { type ProcedureHandlers, type ServerAccessOptions, serve } from '@enkaku/server'
@@ -18,9 +6,7 @@ import type { CryptoProvider } from '@kokuin/crypto'
 import { createRuntime, type Runtime } from '@sozai/runtime'
 
 export type StandaloneOptions<Protocol extends ProtocolDefinition> = {
-  /** Defaults to `createRuntime()`. Shared by the client and the server. */
   runtime?: Runtime
-  /** Forwarded to the server. Defaults to strict `nobleCrypto`. */
   crypto?: CryptoProvider
   protocol?: Protocol
   signal?: AbortSignal

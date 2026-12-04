@@ -135,7 +135,6 @@ describe('http-fetch stale pooled connections', () => {
     const transport = new ClientTransport<Protocol>({ url })
     let second: Server | undefined
     try {
-      // Two sequential requests leave a keep-alive socket in the global pool.
       for (let i = 0; i < 2; i++) {
         await transport.write(request)
         await transport.read()

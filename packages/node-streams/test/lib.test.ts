@@ -90,7 +90,6 @@ describe('createTransportStream()', () => {
 
     const reader = stream.readable.getReader()
     const read = reader.read()
-    // One oversized line — the framer must error the readable rather than emit it.
     source.push(`${JSON.stringify({ data: 'x'.repeat(100) })}\n`)
 
     await expect(read).rejects.toThrow('exceeds maximum message size')

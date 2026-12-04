@@ -19,8 +19,6 @@ describe('Transport external signal', () => {
     controller.abort()
     await transport.disposed
 
-    // The whole point: an abort on the caller's signal must run the transport's
-    // own teardown, not just sit there.
     expect(transport.signal.aborted).toBe(true)
     expect(disposing).toHaveBeenCalledTimes(1)
     expect(disposed).toHaveBeenCalledTimes(1)
@@ -53,13 +51,6 @@ describe('Transport external signal', () => {
     transport.events.on('disposing', disposing)
     transport.events.on('disposed', disposed)
 
-    // The dispose callback runs synchronously inside the Disposer base
-    // constructor when the signal is already aborted -- before Transport's
-    // own constructor body (and therefore `this`) has finished initializing.
-    // If that callback touches `this` too early it throws, Disposer swallows
-    // the rejection, and `disposed` resolves without `disposing`/`disposed`
-    // ever having fired or the writer ever having been closed. Assert on the
-    // actual teardown, not on the absence of a console warning.
     await transport.disposed
 
     expect(disposing).toHaveBeenCalledTimes(1)
@@ -85,10 +76,6 @@ describe('DirectTransports external signal', () => {
 
     await transports.disposed
 
-    // DirectTransports.dispose() awaits both inner transports' own dispose(),
-    // so this also proves each inner Transport actually tore down (emitted
-    // both events) rather than DirectTransports' outer dispose merely
-    // resolving while the inner transports silently failed to dispose.
     expect(clientDisposing).toHaveBeenCalledTimes(1)
     expect(clientDisposed).toHaveBeenCalledTimes(1)
     expect(serverDisposing).toHaveBeenCalledTimes(1)

@@ -61,7 +61,6 @@ function handlersFor(): ProcedureHandlers<Protocol> {
     test: vi.fn(async () => 'ok'),
     chat: vi.fn(async ({ readable }: { readable: ReadableStream<string> }) => {
       for await (const _ of readable) {
-        // drain
       }
       return 'done'
     }),
@@ -304,7 +303,6 @@ describe('Server crypto provider', () => {
 
   test('the default provider refuses a small-order signature a permissive one accepts', async () => {
     const serverIdentity = randomIdentity()
-    // The Ed25519 identity point as A and R with s = 0 satisfies the cofactored ZIP-215 equation.
     const smallOrder = new Uint8Array(32)
     smallOrder[0] = 1
     const signature = new Uint8Array(64)

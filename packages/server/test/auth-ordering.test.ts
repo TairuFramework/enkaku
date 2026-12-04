@@ -27,8 +27,6 @@ describe('auth-mode message ordering', () => {
     const clientSigner = randomIdentity()
 
     const receivedValues: Array<unknown> = []
-    // ctx.readable is a ReadableStream (server/src/types.ts:98), so read it with
-    // a reader rather than for-await — the DOM lib type has no asyncIterator.
     const handler = vi.fn(async (ctx: { readable: ReadableStream<unknown> }) => {
       const reader = ctx.readable.getReader()
       while (true) {
@@ -42,8 +40,6 @@ describe('auth-mode message ordering', () => {
     })
     const handlers = { chat: handler } as unknown as ProcedureHandlers<Protocol>
 
-    // Blocks the channel's access check — and only the channel's, because the
-    // send/abort paths never reach checkProcedureAccess.
     const gate = defer<void>()
     const transports = new DirectTransports<
       AnyServerMessageOf<Protocol>,
@@ -86,7 +82,6 @@ describe('auth-mode message ordering', () => {
     await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
     await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // The send has raced ahead while the channel is stuck in its access check.
     await new Promise((resolve) => setTimeout(resolve, 20))
     gate.resolve()
 
@@ -101,8 +96,6 @@ describe('auth-mode message ordering', () => {
     const clientSigner = randomIdentity()
 
     const received: Array<unknown> = []
-    // ctx.readable is a ReadableStream (server/src/types.ts:98), so read it with
-    // a reader rather than for-await — the DOM lib type has no asyncIterator.
     const handler = vi.fn(async (ctx: { readable: ReadableStream<unknown> }) => {
       const reader = ctx.readable.getReader()
       while (true) {
@@ -116,8 +109,6 @@ describe('auth-mode message ordering', () => {
     })
     const handlers = { chat: handler } as unknown as ProcedureHandlers<Protocol>
 
-    // Blocks the channel's access check — and only the channel's, because the
-    // send/abort paths never reach checkProcedureAccess.
     const gate = defer<void>()
     const transports = new DirectTransports<
       AnyServerMessageOf<Protocol>,
@@ -166,16 +157,11 @@ describe('auth-mode message ordering', () => {
       await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
     }
 
-    // All three sends have raced ahead while the channel is stuck in its access
-    // check, so none of them can have been delivered yet.
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(received).toEqual([])
 
     gate.resolve()
 
-    // Arrival order must be preserved: this is the property `deliverInOrder`
-    // exists for, and it only shows up with more than one queued message per rid.
-    // Poll rather than sleep: each send verifies a signature, slow on CI runners.
     await vi.waitFor(() => expect(received).toEqual(['one', 'two', 'three']), { timeout: 2000 })
 
     await server.dispose()
@@ -203,9 +189,6 @@ describe('auth-mode message ordering', () => {
     )
     const handlers = { chat: handler } as unknown as ProcedureHandlers<Protocol>
 
-    // Only c1's access check is gated: c2 must not have to wait behind it. An
-    // `await pending[rid]` in the send case would block the transport read loop
-    // and c2's channel open would never even be read.
     const gate = defer<void>()
     const transports = new DirectTransports<
       AnyServerMessageOf<Protocol>,
@@ -217,7 +200,6 @@ describe('auth-mode message ordering', () => {
       accessRules: {
         '*': {
           allow: async ({ payload }: AllowContext) => {
-            // `rid` is on the signed token payload but not in ProcedureAccessPayload.
             if ((payload as { rid?: string }).rid === 'c1') {
               await gate.promise
             }
@@ -248,7 +230,6 @@ describe('auth-mode message ordering', () => {
     await write({ typ: 'channel', prc: 'chat', rid: 'c2' })
     await write({ typ: 'send', prc: 'chat', rid: 'c2', val: 'free' })
 
-    // c2 flows while c1 is still stuck in its access check.
     await vi.waitFor(() => expect(receivedByRID.c2).toEqual(['free']), { timeout: 2000 })
     expect(receivedByRID.c1).toEqual([])
 
@@ -264,8 +245,6 @@ describe('auth-mode message ordering', () => {
     const clientSigner = randomIdentity()
 
     const receivedValues: Array<unknown> = []
-    // ctx.readable is a ReadableStream (server/src/types.ts:98), so read it with
-    // a reader rather than for-await — the DOM lib type has no asyncIterator.
     const handler = vi.fn(async (ctx: { readable: ReadableStream<unknown> }) => {
       const reader = ctx.readable.getReader()
       while (true) {
@@ -317,9 +296,6 @@ describe('auth-mode message ordering', () => {
     expect(receivedValues).toEqual([])
     expect(handler).not.toHaveBeenCalled()
 
-    // Positive control: the two assertions above also hold if nothing reached the
-    // server at all, so check the channel open really arrived and was rejected for
-    // the expected reason.
     const reply = await transports.client.read()
     expect(reply.done).toBe(false)
     expect(reply.value?.payload).toMatchObject({
@@ -379,7 +355,6 @@ describe('auth-mode message ordering', () => {
       await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
     }
 
-    // Release before a failing expectation could leave three access checks hanging on the gate.
     try {
       await vi.waitFor(() => expect(maxConcurrent).toBe(3), { timeout: 2000 })
     } finally {

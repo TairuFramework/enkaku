@@ -50,7 +50,6 @@ function open(response: Response, params: Partial<TransportStreamParams> = {}) {
     ...params,
   })
   const reader = stream.readable.getReader()
-  // Observe errors immediately, even when a send fails before read().
   void reader.closed.catch(() => {})
   return {
     stream,

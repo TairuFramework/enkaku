@@ -32,7 +32,6 @@ export function isRedacted(
   return procedure != null && context.redact?.(procedure) === true
 }
 
-/** Error name only: message and cause may carry the payload. */
 export function getErrorName(cause: unknown): string | undefined {
   return cause instanceof Error ? cause.name : undefined
 }

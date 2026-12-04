@@ -4,9 +4,6 @@ import { describe, expect, test } from 'vitest'
 
 import { createSignedMessageSchema } from '../src/schemas/message.js'
 
-// A did:peer:4 long form inlines the DID document, so a signed frame's `iss`
-// runs well past the old 256 cap. These guard that the widened bound admits a
-// real peer:4 long-form token yet still rejects an oversized claim.
 describe('signed message DID claim length', () => {
   const payloadSchema = {
     type: 'object',
@@ -23,8 +20,6 @@ describe('signed message DID claim length', () => {
         { purpose: 'kem', alg: 'X25519' },
       ],
     })
-    // The long form is what embedLongForm puts on the wire; sanity-check it is
-    // the case this fix exists for (past 256, within the new bound).
     expect(identity.longForm.length).toBeGreaterThan(256)
     expect(identity.longForm.length).toBeLessThanOrEqual(1024)
 

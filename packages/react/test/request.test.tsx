@@ -58,7 +58,6 @@ describe('useSendRequest', () => {
       return callFromSend
     })
 
-    // Wait for React state to update
     await waitFor(() => {
       const [, currentCall] = result.current
       expect(currentCall).toBe(callFromSend)
@@ -66,7 +65,6 @@ describe('useSendRequest', () => {
   })
 
   test('can cancel the call', async () => {
-    // Handler that never resolves, but listens for abort
     type HandlerContext = { param: { message?: string }; signal: AbortSignal }
     const abortableHandler = vi.fn((ctx: HandlerContext) => {
       return new Promise<{ ok: boolean }>((_resolve, reject) => {
@@ -87,7 +85,6 @@ describe('useSendRequest', () => {
       call = sendRequest({ message: 'Cancel me' })
       return Promise.resolve()
     })
-    // Abort the request
     act(() => {
       call?.abort()
     })
@@ -199,7 +196,6 @@ describe('useRequest', () => {
 })
 
 describe('useResult', () => {
-  // TODO: this test fails because the DOM contains 2 <span data-testid="result">
   test.skip('suspends to return the result', async () => {
     // biome-ignore lint/correctness/noComponentHookFactories: test-local component
     const Result = () => {

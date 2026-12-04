@@ -1,15 +1,3 @@
-/**
- * Socket transport for Enkaku RPC clients and servers.
- *
- * ## Installation
- *
- * ```sh
- * npm install @enkaku/socket
- * ```
- *
- * @module socket
- */
-
 import { createConnection, type Socket } from 'node:net'
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import { Transport } from '@enkaku/transport'
@@ -24,9 +12,7 @@ export type SocketSource = SocketOrPromise | (() => SocketOrPromise)
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 
 export type ConnectSocketOptions = {
-  /** Milliseconds before the connect attempt is abandoned. Defaults to 10_000. `0` disables the timeout. */
   timeoutMs?: number
-  /** Aborts a pending connect attempt, destroying the socket. */
   signal?: AbortSignal
 }
 
@@ -68,8 +54,6 @@ export async function connectSocket(
         }
         function abandon(reason: unknown): void {
           cleanup()
-          // The abandoned attempt may still fail (a late ECONNREFUSED). With no
-          // 'error' listener at all, Node escalates that to an uncaught throw.
           socket.on('error', () => {})
           socket.destroy()
           reject(reason)
@@ -86,7 +70,6 @@ export async function connectSocket(
           timer = setTimeout(() => {
             abandon(new Error(`Socket connect timed out after ${timeoutMs}ms`))
           }, timeoutMs)
-          // The timer must not hold the event loop open on its own
           timer.unref()
         }
       })
@@ -94,35 +77,14 @@ export async function connectSocket(
   )
 }
 
-const DEFAULT_HIGH_WATER_MARK = 1_048_576 // 1 MiB
-const END_GRACE_MS = 2_000 // Max wait for a half-close to flush before giving up
+const DEFAULT_HIGH_WATER_MARK = 1_048_576
+const END_GRACE_MS = 2_000
 
 export type CreateTransportStreamOptions<R> = FromJSONLinesOptions<R> & {
-  /** Bytes to buffer before pausing the socket / awaiting drain. Defaults to 1 MiB. */
   highWaterMark?: number
-  /**
-   * Aborts a pending `write()` that is stuck awaiting 'drain' -- a peer that
-   * never reads gives no 'drain', 'close', or 'error', so without this a
-   * write (and anything awaiting the writer, including `Transport.dispose()`)
-   * can hang forever.
-   */
   signal?: AbortSignal
 }
 
-/**
- * Resolve when the socket drains. Reject if it closes or errors first.
- *
- * If `signal` aborts, do NOT reject immediately -- a peer that is merely
- * stalled (not dead) may resume reading and let the write drain normally, and
- * an instant rejection here would error the write sink, which errors the
- * WritableStream, which makes `writer.close()` reject *without ever running
- * its close callback* -- skipping the flush-on-close grace entirely and
- * letting `dispose()` destroy the socket with buffered bytes still queued.
- * Instead, on abort, give the drain up to `END_GRACE_MS` more to arrive: if
- * the peer recovers within that window, resolve as normal; only if the grace
- * itself elapses do we give up and reject, so a genuinely dead peer still
- * bounds the wait (and therefore `dispose()`) at ~`END_GRACE_MS`.
- */
 function waitForDrain(socket: Socket, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let graceTimer: ReturnType<typeof setTimeout> | undefined
@@ -150,8 +112,6 @@ function waitForDrain(socket: Socket, signal?: AbortSignal): Promise<void> {
       reject(err)
     }
     function onAbort(): void {
-      // Keep listening for 'drain'/'close'/'error' during the grace -- only
-      // start the countdown to giving up.
       graceTimer = setTimeout(() => {
         cleanup()
         reject(signal?.reason ?? new Error('Socket drain aborted'))
@@ -176,9 +136,6 @@ export async function createTransportStream<R, W>(
   const socket = await Promise.resolve(typeof source === 'function' ? source() : source)
   const { highWaterMark = DEFAULT_HIGH_WATER_MARK, signal, ...jsonOptions } = options ?? {}
 
-  // Attached once and never removed. A socket with zero 'error' listeners
-  // escalates any late error (a write on a destroyed socket, an EPIPE) to an
-  // uncaught exception, which takes the process down.
   let socketError: Error | null = null
   socket.on('error', (err: Error) => {
     socketError = err
@@ -205,9 +162,7 @@ export async function createTransportStream<R, W>(
           detach()
           try {
             controller.close()
-          } catch {
-            // Controller already closed or errored
-          }
+          } catch {}
         }
         function onError(err: Error): void {
           if (settled) {
@@ -227,15 +182,12 @@ export async function createTransportStream<R, W>(
         socket.on('error', onError)
       },
       pull() {
-        // The consumer drained below the high-water mark — let data flow again.
         socket.resume()
       },
     },
     new ByteLengthQueuingStrategy({ highWaterMark }),
   ).pipeThrough(fromJSONLines<R>(jsonOptions))
 
-  // Release means destroy(). `end()` only half-closes and `unref()` only drops the
-  // event-loop reference -- neither closes the socket. Idempotent.
   function releaseSocket(): void {
     if (!socket.destroyed) {
       socket.destroy()
@@ -252,25 +204,19 @@ export async function createTransportStream<R, W>(
           throw new Error('Socket is closed')
         }
         if (!socket.write(`${JSON.stringify(msg)}\n`)) {
-          // Returning a promise makes WritableStream apply backpressure upstream.
           await waitForDrain(socket, signal)
         }
       } catch (cause) {
-        // A rejecting write errors the stream, which runs NEITHER callback below.
-        // This is the only release point on the stalled-peer path.
         releaseSocket()
         throw cause
       }
     },
     async () => {
-      // Wait for queued writes to actually flush, so a caller that closes the
-      // writer (or disposes the transport) does not cut off its own last message.
       await new Promise<void>((resolve) => {
         if (socket.destroyed || socket.writableEnded || socketError != null) {
           resolve()
           return
         }
-        // A stalled peer must not hang the close
         const timer = setTimeout(resolve, END_GRACE_MS)
         timer.unref()
         socket.end(() => {
@@ -281,7 +227,6 @@ export async function createTransportStream<R, W>(
       releaseSocket()
     },
     async () => {
-      // abort(): caller gave up, nothing left to flush.
       releaseSocket()
     },
   )
@@ -292,7 +237,6 @@ export async function createTransportStream<R, W>(
 export type SocketTransportParams<R> = CreateTransportStreamOptions<R> & {
   socket: SocketSource | string
   signal?: AbortSignal
-  /** Connect timeout when `socket` is a path, in milliseconds. Defaults to 10_000. `0` disables it. */
   connectTimeoutMs?: number
 }
 
@@ -304,8 +248,6 @@ export class SocketTransport<R, W> extends Transport<R, W> {
         ? () => connectSocket(socket, { timeoutMs: connectTimeoutMs, signal })
         : socket
 
-    // Memoized so the socket this transport opened can be released on dispose.
-    // Transport caches the stream, so a function source is invoked at most once.
     let socketPromise: Promise<Socket> | undefined =
       typeof source === 'function' ? undefined : Promise.resolve(source)
     function getSocket(): Promise<Socket> {
@@ -315,15 +257,7 @@ export class SocketTransport<R, W> extends Transport<R, W> {
 
     super({
       stream: () => {
-        // The socket path/factory connects lazily on first read/write. Without this
-        // guard, a read() or write() called after dispose() would still run this
-        // thunk and open a fresh, live socket that the already-fired 'disposed'
-        // hook will never destroy -- an orphan connection nobody owns.
         this.signal.throwIfAborted()
-        // this.signal aborts synchronously when dispose() is called, before its
-        // dispose callback runs -- so a write parked on 'drain' against an
-        // unreading peer gets END_GRACE_MS to drain, then rejects. A peer that
-        // recovers still flushes; one that never reads cannot hang dispose().
         return createTransportStream(getSocket, { ...options, signal: this.signal })
       },
       signal,
@@ -331,17 +265,12 @@ export class SocketTransport<R, W> extends Transport<R, W> {
 
     this.events.on('disposed', async () => {
       if (socketPromise == null) {
-        // A function source that was never invoked opened no socket to release
         return
       }
       try {
         const sock = await socketPromise
-        // unref() only stops the socket holding the event loop open -- it stays
-        // open, and the peer's server keeps seeing a live connection.
         sock.destroy()
-      } catch {
-        // Socket failed to connect or is already gone; nothing to release
-      }
+      } catch {}
     })
   }
 }

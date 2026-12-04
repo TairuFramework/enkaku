@@ -1,8 +1,6 @@
 import type { ErrorObject } from '../schemas/error.js'
 import type { RequestType } from '../schemas/protocol.js'
 
-// Call payloads: from client to server
-
 export type AbortCallPayload = {
   typ: 'abort'
   rid: string
@@ -36,8 +34,6 @@ export type UnknownCallPayload =
   | EventCallPayload<string, Record<string, unknown> | undefined>
   | RequestCallPayload<RequestType, string, unknown>
   | SendCallPayload<string, unknown>
-
-// Reply payloads: from server to client
 
 export type ErrorReplyPayload<
   Code extends string,

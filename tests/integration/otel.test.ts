@@ -79,20 +79,15 @@ describe('end-to-end tracing', () => {
     await server.dispose()
     await transports.dispose()
 
-    // Flush to ensure all spans are exported
     await provider.forceFlush()
 
     const spans = exporter.getFinishedSpans()
     const spanNames = spans.map((s) => s.name)
 
-    // Should have client call span
     expect(spanNames).toContain('enkaku.client.call')
-    // Token signing happens in @kokuin/token and joins the same trace
     expect(spanNames).toContain('kokuin.token.sign')
-    // Should have server handle span
     expect(spanNames).toContain('enkaku.server.handle')
 
-    // Verify trace context propagation: client and server spans share the same trace ID
     const clientSpan = spans.find((s) => s.name === 'enkaku.client.call')
     const serverSpan = spans.find((s) => s.name === 'enkaku.server.handle')
     expect(clientSpan).toBeDefined()
@@ -118,7 +113,7 @@ describe('end-to-end tracing', () => {
       identity: serverIdentity,
       handlers,
       transport: transports.server,
-      accessRules: { '*': { allow: [] } }, // Empty access list - no one allowed
+      accessRules: { '*': { allow: [] } },
     })
 
     const client = new Client<Protocol>({
@@ -133,16 +128,13 @@ describe('end-to-end tracing', () => {
     await server.dispose()
     await transports.dispose()
 
-    // Flush to ensure all spans are exported
     await provider.forceFlush()
 
     const spans = exporter.getFinishedSpans()
 
-    // Find the server handle span
     const serverSpan = spans.find((s) => s.name === 'enkaku.server.handle')
     expect(serverSpan).toBeDefined()
 
-    // Verify it has the DID and error attributes
     const attrs = serverSpan?.attributes
     expect(attrs?.['enkaku.auth.did']).toBe(unknownClientIdentity.id)
     expect(attrs?.['enkaku.auth.allowed']).toBe(false)

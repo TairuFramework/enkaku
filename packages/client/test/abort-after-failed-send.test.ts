@@ -31,13 +31,10 @@ describe('abort after failed send', () => {
     >()
     const client = new Client<Protocol>({ transport: transports.client })
 
-    // Pre-aborted signal: the request is rejected before send and `sent` is a
-    // rejected promise
     const signal = AbortSignal.abort('AlreadyAborted')
     const request = client.request('test/request', { signal })
     await expect(request).rejects.toBeDefined()
 
-    // Pre-fix: this chains .then on the rejected `sent` promise → unhandled rejection
     request.abort('Cleanup')
     await new Promise((resolve) => setTimeout(resolve, 20))
 
