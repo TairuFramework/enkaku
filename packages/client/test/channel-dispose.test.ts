@@ -36,11 +36,11 @@ describe('channel dispose', () => {
   test('dispose() ends readable and resolves, with no unhandled rejection', async () => {
     const { transports, client } = setup()
     const channel = client.createChannel('echo', { param: {} })
-    await transports.server.read() // consume the open
+    await transports.server.read()
     const reader = channel.readable.getReader()
     const done = reader.read().then((r) => r.done)
     await expect(channel.dispose()).resolves.toBeUndefined()
-    await expect(done).resolves.toBe(true) // readable closed
+    await expect(done).resolves.toBe(true)
     await new Promise((r) => setTimeout(r, 0))
     expect(rejections).toEqual([])
     await client.dispose()
@@ -51,7 +51,7 @@ describe('channel dispose', () => {
     const { transports, client } = setup()
     const channel = client.createChannel('echo', { param: {} })
     await transports.server.read()
-    await client.dispose() // client-wide teardown first -> #abortControllers rejects the channel
+    await client.dispose()
     await new Promise((r) => setTimeout(r, 0))
     await expect(channel.dispose()).resolves.toBeUndefined()
     await new Promise((r) => setTimeout(r, 0))
@@ -101,7 +101,7 @@ describe('channel dispose', () => {
     const { transports, client } = setup()
     const channel = client.createChannel('echo', { param: {} })
     void channel.catch(() => {})
-    await transports.server.read() // consume the open
+    await transports.server.read()
     const requestEnds: Array<{ rid: string; procedure: string; status: string }> = []
     client.events.on('requestEnd', (data) => {
       requestEnds.push(data)

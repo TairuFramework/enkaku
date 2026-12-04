@@ -26,10 +26,6 @@ type Protocol = typeof protocol
 
 const expiresAt = () => Math.floor(Date.now() / 1000) + 300
 
-// Build a did:kokuin controller from a fixed seed: its inception log, the DID it names, and a signing
-// identity bound to that DID using the inception head's authority key. A did:kokuin issuer cannot be
-// resolved from the identifier alone -- only a MethodRegistry folding the log answers who its keys
-// are -- so it exercises the `methods` option end to end where did:key / did:peer:4 would not.
 async function makeController(seedFill: number) {
   const seed = new Uint8Array(32).fill(seedFill)
   const inception = await createInception({ seed, profile: 0 })

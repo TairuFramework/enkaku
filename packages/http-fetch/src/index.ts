@@ -92,11 +92,8 @@ export type TransportStreamParams = {
   fetch?: FetchFunction
   runtime?: Runtime
   maxBufferSize?: number
-  /** Maximum JSON response body bytes. Defaults to 16 MiB. */
   maxResponseBytes?: number
-  /** Maximum SSE event wire bytes, including delimiters. Defaults to 16 MiB. */
   maxEventBytes?: number
-  /** Fetch redirect policy. Defaults to 'error'. */
   redirect?: RequestRedirect
   cancelOnAbort?: boolean
 }
@@ -106,14 +103,6 @@ export type TransportStream<Protocol extends ProtocolDefinition> = ReadableWrita
   AnyClientMessageOf<Protocol>
 > & {
   controller: ReadableStreamDefaultController<AnyServerMessageOf<Protocol>>
-  /**
-   * Send a single client message, rejecting if it could not be delivered.
-   * `ClientTransport.write` calls this instead of writing to `writable`,
-   * because a rejecting WritableStream sink errors its stream permanently.
-   * Calls are serialized: a message issued while an earlier one is still in
-   * flight is only sent once that one settles, so a channel `send` cannot
-   * overtake the `channel` open it belongs to.
-   */
   send: (msg: AnyClientMessageOf<Protocol>) => Promise<void>
 }
 
@@ -183,8 +172,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         if (signal?.aborted || !isPeerReset(error)) {
           throw error
         }
-        // A pooled keep-alive socket the server already closed (e.g. after a restart on the
-        // same port) fails the next POST before it is sent. Retry once on a fresh connection.
         span.addEvent('retry', { 'error.message': (error as Error).message })
         res = await runtime.fetch(params.url, init)
       }
@@ -219,19 +206,14 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   function handleSSEDisconnect(error: Error): void {
     sessionState = { status: 'idle' }
     if (abortController.signal.aborted) {
-      // Intentional transport disposal — close the readable so pending reads settle
       try {
         controller.close()
-      } catch {
-        // Already closed or errored
-      }
+      } catch {}
       return
     }
     try {
       controller.error(error)
-    } catch {
-      // Already closed or errored
-    }
+    } catch {}
   }
 
   function consumeSSEStream(response: Response): void {
@@ -247,15 +229,11 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       },
       onError: (error) => {
         if (error.type === 'max-buffer-size-exceeded') {
-          // Reap the session instead of buffering an unbounded stream forever.
           try {
             controller.error(new Error('SSE buffer size exceeded', { cause: error }))
-          } catch {
-            // Readable already closed or errored
-          }
+          } catch {}
           abortController.abort()
         }
-        // Other ParseError types (unknown-field, invalid-retry) are non-fatal and ignored.
       },
     })
 
@@ -323,7 +301,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   function getSessionID(): string | Promise<string> {
     switch (sessionState.status) {
       case 'idle': {
-        // Should not be called directly — use ensureSession
         throw new Error('Session not initialized')
       }
       case 'connecting':
@@ -360,12 +337,8 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         }
         const rid = (msg.payload as { rid?: string }).rid
         if (rid == null) {
-          // No controller to route the failure to — the send itself must reject,
-          // or the caller (client.sendEvent) sees a silent success.
           throw new ResponseError(res)
         }
-        // Reject only this call: enqueue a synthetic error reply for its rid.
-        // Session-level failures keep using controller.error elsewhere.
         try {
           controller.enqueue({
             payload: {
@@ -376,10 +349,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
               data: { status: res.status },
             },
           } as unknown as AnyServerMessageOf<Protocol>)
-        } catch {
-          // Readable already closed or errored (e.g. a concurrent SSE disconnect) —
-          // there is no longer anywhere to deliver the per-rid error
-        }
+        } catch {}
         return
       }
       if (res.status !== 204) {
@@ -392,9 +362,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
               }
               try {
                 controller.enqueue(reply as AnyServerMessageOf<Protocol>)
-              } catch {
-                // Readable already closed or errored (e.g. a concurrent SSE disconnect)
-              }
+              } catch {}
             },
             (cause) => {
               if (
@@ -410,9 +378,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
                     ? cause
                     : new Error('Failed to parse response', { cause }),
                 )
-              } catch {
-                // Readable already closed or errored
-              }
+              } catch {}
             },
           )
           .finally(() => clearCancel(msg, cancel))
@@ -430,7 +396,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     try {
       if (msg.payload.typ === 'channel' || msg.payload.typ === 'stream') {
         if (sessionState.status === 'idle') {
-          // First stream/channel message — connect SSE session
           const promise = connectSSESession(msg)
           sessionState = { status: 'connecting', promise }
           promise
@@ -450,7 +415,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           await promise
           clearCancel(msg, cancel)
         } else {
-          // Subsequent stream/channel messages — wait for session and send with ID
           const sessionID = await getSessionID()
           await sendClientMessage(msg, sessionID, getSignal(), cancel)
         }
@@ -466,34 +430,17 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         throw cause
       }
       if (cause instanceof ResponseError) {
-        // The server answered and the connection is alive. Fail this message
-        // alone: erroring the readable would tear the whole transport down.
         throw cause
       }
       const error =
         cause instanceof UnreadableResponseError
           ? cause
           : new Error('Transport write failed', { cause })
-      // Already-errored controllers ignore this, so the double call on the
-      // SSE-connect path above is harmless.
       controller.error(error)
       throw error
     }
   }
 
-  /**
-   * Writing through a WritableStream implicitly serialized sends: per the Web
-   * Streams spec, the sink is only invoked for write N+1 once write N settles.
-   * `ClientTransport.write` bypasses the sink on purpose (a rejecting sink
-   * errors its stream permanently, so one failed event would kill the whole
-   * transport), which also made writes concurrent — letting a channel `send`
-   * POST land before the `channel` open it belongs to, which the server then
-   * drops as an unknown channel. Restore the ordering explicitly here, but only
-   * where it matters: messages belonging to a stream/channel `rid` follow that
-   * `rid`'s open. Requests, events and everything else are sent immediately, so
-   * a slow request never blocks unrelated messages, and an abort for an
-   * in-flight request reaches the server while the handler is still running.
-   */
   const ridChains = new Map<string, Promise<void>>()
   function sendSerial(msg: AnyClientMessageOf<Protocol>): Promise<void> {
     const typ = msg.payload.typ
@@ -508,7 +455,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         cancel = new AbortController()
         cancels.set(rid, cancel)
       } else if (typ === 'abort') {
-        // Cancel before waiting behind a stream/channel open.
         cancels.get(rid)?.abort()
       }
     }
@@ -517,7 +463,6 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       return send(msg, cancel)
     }
     const next = previous == null ? send(msg, cancel) : previous.then(() => send(msg, cancel))
-    // A rejected send must not poison the chain for the messages behind it.
     const tail = next.catch(() => {})
     ridChains.set(rid, tail)
     tail.then(() => {
@@ -528,13 +473,9 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     return next
   }
 
-  const writable = writeTo<AnyClientMessageOf<Protocol>>(
-    sendSerial,
-    // The transport will call this method when disposing
-    async () => {
-      abortController.abort()
-    },
-  )
+  const writable = writeTo<AnyClientMessageOf<Protocol>>(sendSerial, async () => {
+    abortController.abort()
+  })
 
   return { controller, readable, writable, send: sendSerial }
 }
@@ -544,11 +485,8 @@ export type ClientTransportParams = {
   fetch?: FetchFunction
   runtime?: Runtime
   maxBufferSize?: number
-  /** Maximum JSON response body bytes. Defaults to 16 MiB. */
   maxResponseBytes?: number
-  /** Maximum SSE event wire bytes, including delimiters. Defaults to 16 MiB. */
   maxEventBytes?: number
-  /** Fetch redirect policy. Defaults to 'error'. */
   redirect?: RequestRedirect
   cancelOnAbort?: boolean
 }
@@ -563,19 +501,9 @@ export class ClientTransport<Protocol extends ProtocolDefinition> extends Transp
     const stream = createTransportStream<Protocol>(params)
     super({ stream })
     this.#send = stream.send
-    // Materialise the stream so dispose() closes the writable — and so aborts
-    // the in-flight SSE fetch — even if nothing ever reads from this transport.
-    // `_getStream` is public-but-@internal by design: this repo does not use
-    // `protected` (TS-only, no runtime meaning), so that marker is how a base
-    // class exposes a member to its subclasses.
     void this._getStream()
   }
 
-  /**
-   * Bypass the WritableStream sink. A sink that rejects errors its stream
-   * permanently, so routing a failed message through it would let one rejected
-   * event kill every later write.
-   */
   override write(value: AnyClientMessageOf<Protocol>): Promise<void> {
     return this.#send(value)
   }

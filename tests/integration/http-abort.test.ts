@@ -77,7 +77,6 @@ describe('HTTP request cancellation', () => {
             ...(cancellation === 'timeout: 300' ? { timeout: 300 } : {}),
           })
         })
-        // Observe rejections before the timeout can fire during handler startup.
         const rejected = calls.map((call) => {
           return cancellation === 'timeout: 300'
             ? expect(call).rejects.toMatchObject({

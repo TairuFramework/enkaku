@@ -58,9 +58,7 @@ export function handleChannel<
     { issuer, procedure: msg.payload.prc, writer: sendStream.writable.getWriter() },
   )
   controller.signal.addEventListener('abort', () => {
-    controller.writer.close().catch(() => {
-      // Writer already closed or the pipe errored — nothing left to flush
-    })
+    controller.writer.close().catch(() => {})
   })
   ctx.controllers[msg.payload.rid] = controller
 
@@ -100,7 +98,6 @@ export function handleChannel<
     }),
   )
 
-  // Observe teardown immediately; drain still awaits the original promise.
   void Promise.allSettled([pipePromise])
 
   const readable = sendStream.readable.pipeThrough(

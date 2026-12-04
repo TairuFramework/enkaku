@@ -312,29 +312,24 @@ describe('POST-based SSE sessions', () => {
     const response = await postMessage(bridge.handleRequest, message)
     expect(response.status).toBe(200)
 
-    // Read the client message from the bridge's readable stream
     const reader = bridge.stream.readable.getReader()
     const { value: clientMessage } = await reader.read()
     expect(clientMessage).toEqual(message)
     reader.releaseLock()
 
-    // Write a response through the bridge's writable stream
     const writer = bridge.stream.writable.getWriter()
     const serverResponse = createUnsignedToken({ payload: { typ: 'receive', rid: 'r1', val: 42 } })
     await writer.write(serverResponse as never)
     writer.releaseLock()
 
-    // Read SSE data from the response body
     const body = response.body as ReadableStream<Uint8Array>
     const textReader = body
       .pipeThrough(new TextDecoderStream() as ReadableWritablePair<string, Uint8Array>)
       .getReader()
 
-    // First chunk is the SSE comment flush
     const { value: firstChunk } = await textReader.read()
     expect(firstChunk).toBe(':\n\n')
 
-    // Second chunk should be the data event
     const { value: dataChunk } = await textReader.read()
     expect(dataChunk).toBe(`data: ${JSON.stringify(serverResponse)}\n\n`)
     textReader.releaseLock()

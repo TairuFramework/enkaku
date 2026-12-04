@@ -33,7 +33,6 @@ describe('channel writer promises are not left floating', () => {
 
   test('send to a channel whose handler cancelled the readable', async () => {
     const handler: ChannelHandler<Protocol, 'echo'> = (async (ctx) => {
-      // Handler stops consuming inbound values immediately
       await ctx.readable.cancel()
       await new Promise<void>((resolve) => {
         ctx.signal.addEventListener('abort', () => resolve(), { once: true })
@@ -64,7 +63,6 @@ describe('channel writer promises are not left floating', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 20))
 
-    // Pre-fix: this write rejects on the cancelled pipe → unhandled rejection
     await transports.client.write(
       createUnsignedToken({
         payload: {

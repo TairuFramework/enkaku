@@ -1,11 +1,6 @@
 import { normalizeDID, type SignedToken } from '@kokuin/token'
 
 export type ReplayCache = {
-  /**
-   * Atomically check whether `key` was already recorded, and record it.
-   * Returns `true` if fresh (first sight), `false` if a replay.
-   * `expiresAt` is the epoch-millisecond time after which the entry may be evicted.
-   */
   checkAndRecord(key: string, expiresAt: number): boolean | Promise<boolean>
 }
 
@@ -17,7 +12,7 @@ export type MemoryReplayCacheParams = {
 const DEFAULT_MAX_ENTRIES = 10_000
 
 export class MemoryReplayCache implements ReplayCache {
-  #entries = new Map<string, number>() // key -> expiresAt (epoch ms)
+  #entries = new Map<string, number>()
   #maxEntries: number
   #now: () => number
 
@@ -32,7 +27,6 @@ export class MemoryReplayCache implements ReplayCache {
     if (existing != null && existing > now) {
       return false
     }
-    // Delete-then-set keeps Map insertion order newest-last (insertion-order / FIFO eviction).
     this.#entries.delete(key)
     this.#entries.set(key, expiresAt)
     this.#evict(now)
@@ -41,12 +35,10 @@ export class MemoryReplayCache implements ReplayCache {
 
   #evict(now: number): void {
     if (this.#entries.size <= this.#maxEntries) return
-    // First drop expired entries.
     for (const [key, exp] of this.#entries) {
       if (exp <= now) this.#entries.delete(key)
       if (this.#entries.size <= this.#maxEntries) return
     }
-    // Still over cap: evict oldest insertion-order entries.
     while (this.#entries.size > this.#maxEntries) {
       const oldest = this.#entries.keys().next().value as string
       this.#entries.delete(oldest)
@@ -57,10 +49,10 @@ export class MemoryReplayCache implements ReplayCache {
 export type ReplayOptions = {
   enabled?: boolean
   cache?: ReplayCache
-  maxAge?: number // milliseconds; window for messages without exp
-  maxLifetime?: number // milliseconds; maximum remaining validity (default 5 minutes; Infinity disables)
-  leeway?: number // milliseconds; clock-skew tolerance for staleness
-  rejectStale?: boolean // default true; also refuses messages without exp or iat
+  maxAge?: number
+  maxLifetime?: number
+  leeway?: number
+  rejectStale?: boolean
   maxEntries?: number
   now?: () => number
 }
@@ -102,20 +94,8 @@ export function resolveReplay(
 
 export type ReplayCheckResult =
   | { ok: true }
-  /** `replay_unbounded`: no signed time bound, or one further ahead than maxLifetime. */
   | { ok: false; reason: 'replay_detected' | 'replay_stale' | 'replay_unbounded' }
 
-/**
- * Precondition: must only be called on messages that have already passed signature
- * verification -- the dedup key falls back to the signature when `jti` is absent, and an
- * unverified signature is attacker-chosen.
- *
- * The received signature string is safe to key on directly: `verifyToken` decodes it with a
- * strict base64url codec that rejects non-canonical spellings (the 16 spare-bit variants and
- * padded forms of a 64-byte signature), so every message reaching this point already carries
- * the one canonical spelling. A re-spelled signature is refused at verification and never
- * arrives here.
- */
 export async function checkReplay(
   message: SignedToken,
   resolved: ResolvedReplay,
@@ -127,7 +107,6 @@ export async function checkReplay(
     iat?: number
   }
   const now = resolved.now()
-  // Token exp/iat claims are seconds; convert to milliseconds for comparison.
   const expMs = payload.exp != null ? payload.exp * 1000 : undefined
   const iatMs = payload.iat != null ? payload.iat * 1000 : undefined
   const validUntil = expMs ?? (iatMs ?? now) + resolved.maxAge

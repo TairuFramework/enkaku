@@ -36,11 +36,6 @@ export type HTTPMessageContext = {
 }
 
 export type ServerBridge<Protocol extends ProtocolDefinition> = {
-  /**
-   * Shut the bridge down: end every open SSE session, answer every pending
-   * request with a 503 and reject new requests from then on. Runs on its own
-   * when the bridge's writable is closed or aborted. Idempotent.
-   */
   dispose: () => void
   handleRequest: RequestHandler
   getMessageContext: (message: unknown) => HTTPMessageContext | undefined
@@ -74,7 +69,6 @@ export type FrameWrittenInfo = {
 }
 
 export type ServerBridgeOptions = {
-  /** Defaults to true. */
   enforceSessionOwner?: boolean
   onSessionDrop?: (info: SessionDropInfo) => void
   onFrameWritten?: (info: FrameWrittenInfo) => void
@@ -88,11 +82,6 @@ export type ServerBridgeOptions = {
   requestTimeoutMs?: number
   maxRequestBodySize?: number
   maxSessionBufferBytes?: number
-  /**
-   * Interval between SSE comment lines written to every open stream, so proxies
-   * and clients with body or idle timeouts don't drop a quiet stream. Defaults
-   * to 15 seconds; 0 disables it.
-   */
   heartbeatIntervalMs?: number
 }
 
@@ -155,11 +144,11 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       ? [options.allowedOrigin]
       : []
   const maxSessions = options.maxSessions ?? 1000
-  const sessionTimeoutMs = options.sessionTimeoutMs ?? 300_000 // 5 minutes
+  const sessionTimeoutMs = options.sessionTimeoutMs ?? 300_000
   const maxInflightRequests = options.maxInflightRequests ?? 10_000
-  const requestTimeoutMs = options.requestTimeoutMs ?? 30_000 // 30 seconds
-  const maxRequestBodySize = options.maxRequestBodySize ?? 1_048_576 // 1 MiB
-  const maxSessionBufferBytes = options.maxSessionBufferBytes ?? 1_048_576 // 1 MiB
+  const requestTimeoutMs = options.requestTimeoutMs ?? 30_000
+  const maxRequestBodySize = options.maxRequestBodySize ?? 1_048_576
+  const maxSessionBufferBytes = options.maxSessionBufferBytes ?? 1_048_576
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
   const sessions: Map<string, ActiveSession> = new Map()
   const inflight: Map<string, InflightRequest> = new Map()
@@ -189,44 +178,18 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     }
   }
 
-  /**
-   * Report a write failure to the consumer-supplied callback. Every call to
-   * this helper happens inside (or reachable from) the shared `writeTo(...)`
-   * sink below: per the Web Streams spec, a synchronous throw from a sink's
-   * write callback errors the whole WritableStream, breaking every session
-   * sharing it. `onWriteError` is user-supplied and must never be allowed to
-   * do that, so a throwing callback is swallowed here rather than propagated.
-   */
   function reportWriteError(error: Error, rid?: string): void {
     try {
       options.onWriteError?.({ error, rid })
-    } catch {
-      // A throwing consumer callback must not error the shared writable and
-      // break every other session.
-    }
+    } catch {}
   }
 
-  /**
-   * Report an aborted request to the consumer-supplied callback. Same hazard as
-   * `reportWriteError`: `clearSessionInflight` is reachable from the shared
-   * `writeTo(...)` sink (via `dropSession`), from the session sweep interval
-   * (where a throw becomes an uncaught exception) and from the SSE abort
-   * listener, so a throwing `onRequestAborted` must never propagate.
-   */
   function reportRequestAborted(rid: string, reason: unknown): void {
     try {
       options.onRequestAborted?.({ rid, reason })
-    } catch {
-      // A throwing consumer callback must not error the shared writable and
-      // break every other session, nor crash the process from the sweep timer.
-    }
+    } catch {}
   }
 
-  /**
-   * Tear down a session that can no longer be written to. Isolated per session
-   * on purpose: the bridge's writable sink is shared by every session, so
-   * blocking on one slow consumer would stall all the others.
-   */
   function dropSession(info: SessionDropInfo): void {
     const { sessionID, rid, error } = info
     if (!sessions.has(sessionID)) return
@@ -234,22 +197,16 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     if (session?.controller != null) {
       try {
         session.controller.close()
-      } catch {
-        // Already closed or errored
-      }
+      } catch {}
     }
     sessions.delete(sessionID)
     clearSessionInflight(sessionID)
     try {
-      // An enqueue error's cause may contain payloads; diagnostics only receive our message.
       options.onSessionDrop?.(error == null ? info : { ...info, error: new Error(error.message) })
-    } catch {
-      // Diagnostics must never break the shared writable or sweep timer.
-    }
+    } catch {}
     if (error != null) reportWriteError(error, rid)
   }
 
-  // Periodic cleanup of expired sessions
   const cleanupInterval = setInterval(
     () => {
       const now = Date.now()
@@ -265,8 +222,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     cleanupInterval.unref()
   }
 
-  // Keep quiet streams alive. A comment is skipped when the stream's buffer is
-  // full: the consumer is not reading, and the buffer bound must stay a bound.
   const heartbeatInterval =
     heartbeatIntervalMs > 0
       ? setInterval(() => {
@@ -277,9 +232,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
               const frame = ':\n\n'
               sse.enqueue(frame)
               reportFrameWritten(frame, { kind: 'heartbeat', sessionID: session.handle.id })
-            } catch {
-              // Closed or errored; the session's own cleanup removes it.
-            }
+            } catch {}
           }
         }, heartbeatIntervalMs)
       : null
@@ -293,13 +246,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
 
   const [readable, controller] = createReadable<Incoming>()
 
-  /**
-   * Settle everything the bridge holds open. Reached from the writable's
-   * `close`, which per the Web Streams spec runs only after every queued write
-   * has been processed, so frames already written are delivered: unary
-   * responses resolved and SSE chunks enqueued, which the client still drains
-   * before its body ends.
-   */
   function dispose(): void {
     if (disposed) {
       return
@@ -322,16 +268,12 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     for (const session of sessions.values()) {
       try {
         session.controller?.close()
-      } catch {
-        // Already closed or errored
-      }
+      } catch {}
     }
     sessions.clear()
     try {
       controller.close()
-    } catch {
-      // Already closed or errored
-    }
+    } catch {}
   }
 
   const writable = writeTo<Outgoing>(
@@ -357,7 +299,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         inflight.delete(msg.payload.rid)
         reportFrameWritten(body, { kind: 'response', rid })
       } else {
-        // Terminal payloads end the stream/channel call — release the inflight slot
         if (msg.payload.typ === 'result' || msg.payload.typ === 'error') {
           inflight.delete(rid)
         }
@@ -375,8 +316,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         try {
           frame = `data: ${JSON.stringify(msg)}\n\n`
           session.controller.enqueue(frame)
-          // Outbound traffic keeps the session alive: a stream whose consumer only
-          // reads would otherwise be reaped at sessionTimeoutMs.
           session.lastAccess = Date.now()
         } catch (cause) {
           const error = new Error(`Error writing to SSE feed for session: ${request.sessionID}`, {
@@ -387,8 +326,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         }
         reportFrameWritten(frame, { kind: 'sse', rid, sessionID: request.sessionID })
         if ((session.controller.desiredSize ?? 0) <= 0) {
-          // The consumer has fallen maxSessionBufferBytes behind. Drop this session
-          // alone rather than growing its queue without bound.
           dropSession({
             sessionID: request.sessionID,
             rid,
@@ -432,7 +369,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, enkaku-session-id',
       'Access-Control-Expose-Headers': 'enkaku-session-id',
-      'Access-Control-Max-Age': '86400', // 24 hours
+      'Access-Control-Max-Age': '86400',
     }
   }
 
@@ -460,7 +397,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       if (raw == null) {
         return Response.json({ error: 'Request body too large' }, { headers, status: 413 })
       }
-      // Reading the body yields, so the bridge may have been disposed meanwhile.
       if (disposed) {
         return Response.json({ error: 'Server shutting down' }, { headers, status: 503 })
       }
@@ -483,7 +419,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         ...(session == null ? {} : { sessionID: session.handle.id, session: session.handle }),
       }
       switch (message.payload.typ) {
-        // Fire and forget messages
         case 'abort':
         case 'event':
         case 'send':
@@ -495,7 +430,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           })
           controller.enqueue(message)
           return new Response(null, { headers, status: 204 })
-        // Immediate response message
         case 'request': {
           if (inflight.size >= maxInflightRequests) {
             return Response.json(
@@ -510,7 +444,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           const response = defer<Response>()
           inflight.set(rid, { type: 'request', headers, ...response })
 
-          // Set timeout for this request
           const timer = setTimeout(() => {
             const entry = inflight.get(rid)
             if (entry != null && entry.type === 'request') {
@@ -534,7 +467,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             () => {
               const entry = inflight.get(rid)
               if (entry == null || entry.type !== 'request') {
-                // Already answered — nothing in flight to abort.
                 return
               }
               const pendingTimer = inflightTimers.get(rid)
@@ -543,8 +475,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
                 inflightTimers.delete(rid)
               }
               inflight.delete(rid)
-              // The client is gone, but the deferred Response must still settle
-              // or its promise leaks.
               entry.resolve(new Response(null, { status: 499 }))
               reportRequestAborted(rid, 'ClientDisconnected')
             },
@@ -553,10 +483,8 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
 
           contexts.set(message, context)
           controller.enqueue(message)
-          // Wait for reply from message handler
           return response.promise
         }
-        // Stateful response message
         case 'channel':
         case 'stream': {
           if (inflight.has(message.payload.rid)) {
@@ -564,7 +492,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           }
           const sid = request.headers.get('enkaku-session-id')
           if (sid != null) {
-            // Existing session — validate and route through it
             const session = sessions.get(sid)
             if (session == null) {
               return Response.json({ error: 'Invalid session ID' }, { headers, status: 400 })
@@ -579,7 +506,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             return new Response(null, { headers, status: 204 })
           }
 
-          // No session — create one and return SSE stream
           if (sessions.size >= maxSessions) {
             return Response.json({ error: 'Session limit reached' }, { headers, status: 503 })
           }
@@ -591,15 +517,9 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
                 sseController = ctrl
               },
             },
-            // A byte-denominated strategy makes `desiredSize` a live budget:
-            // decremented on enqueue, restored as the consumer pulls. `length`
-            // counts UTF-16 code units rather than the bytes TextEncoderStream
-            // will emit — proportional, cheap, and this is a safety bound rather
-            // than an accounting guarantee.
             { highWaterMark: maxSessionBufferBytes, size: (chunk) => chunk.length },
           )
           const controllerRef = sseController as ReadableStreamDefaultController<string>
-          // Send an SSE comment to flush response headers immediately.
           controllerRef.enqueue(':\n\n')
           reportFrameWritten(':\n\n', { kind: 'heartbeat', sessionID })
           let owner: string | undefined
@@ -704,7 +624,6 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
 }
 
 export type ServerTransportOptions = {
-  /** Defaults to true. */
   enforceSessionOwner?: boolean
   onSessionDrop?: (info: SessionDropInfo) => void
   onFrameWritten?: (info: FrameWrittenInfo) => void

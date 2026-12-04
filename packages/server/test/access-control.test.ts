@@ -143,7 +143,6 @@ describe('access control', () => {
       const serverSigner = randomIdentity()
       const delegationSigner = randomIdentity()
       const clientSigner = randomIdentity()
-      // Delegation signer is subject, audience is client to grant access to and resource is server
       const delegation = await createCapability({
         signer: delegationSigner,
         payload: {

@@ -21,7 +21,6 @@ describe('SSE buffer limits', () => {
 
     const res = await bridge.handleRequest(createStreamPost('r1'))
     expect(res.status).toBe(200)
-    // Deliberately never read res.body — the consumer is stalled.
 
     const writer = bridge.stream.writable.getWriter()
     const big = 'x'.repeat(200)
@@ -52,7 +51,6 @@ describe('SSE buffer limits', () => {
     }
     writer.releaseLock()
 
-    // The overflowing session was deleted, so a new one is accepted despite maxSessions: 1.
     const res2 = await bridge.handleRequest(createStreamPost('r2'))
     expect(res2.status).toBe(200)
   })
@@ -62,7 +60,7 @@ describe('SSE buffer limits', () => {
 
     const res = await bridge.handleRequest(createStreamPost('r1'))
     const reader = (res.body as ReadableStream<Uint8Array>).getReader()
-    await reader.read() // consume the priming ':\n\n' comment
+    await reader.read()
 
     const writer = bridge.stream.writable.getWriter()
     for (let i = 0; i < 20; i++) {
@@ -71,7 +69,6 @@ describe('SSE buffer limits', () => {
     }
     writer.releaseLock()
 
-    // Still occupied: a second session is refused.
     const res2 = await bridge.handleRequest(createStreamPost('r2'))
     expect(res2.status).toBe(503)
 
@@ -88,8 +85,6 @@ describe('SSE buffer limits', () => {
       onWriteError,
     })
 
-    // Session A: open it but never read its body, then overflow its buffer so
-    // dropSession fires and invokes the throwing onWriteError.
     const resA = await bridge.handleRequest(createStreamPost('a1'))
     expect(resA.status).toBe(200)
 
@@ -102,8 +97,6 @@ describe('SSE buffer limits', () => {
 
     expect(onWriteError).toHaveBeenCalled()
 
-    // Session B: a fresh, healthy session. If session A's throwing callback
-    // errored the shared writable, this write would reject instead of resolving.
     const resB = await bridge.handleRequest(createStreamPost('b1'))
     expect(resB.status).toBe(200)
 
@@ -124,9 +117,6 @@ describe('SSE buffer limits', () => {
       onRequestAborted,
     })
 
-    // Session A: open it but never read its body, then overflow its buffer so
-    // dropSession fires and invokes the throwing onRequestAborted (via
-    // clearSessionInflight, which runs before reportWriteError).
     const resA = await bridge.handleRequest(createStreamPost('a1'))
     expect(resA.status).toBe(200)
 
@@ -139,8 +129,6 @@ describe('SSE buffer limits', () => {
 
     expect(onRequestAborted).toHaveBeenCalledWith({ rid: 'a1', reason: 'SessionClosed' })
 
-    // Session B: a fresh, healthy session. If session A's throwing callback
-    // errored the shared writable, this write would reject instead of resolving.
     const resB = await bridge.handleRequest(createStreamPost('b1'))
     expect(resB.status).toBe(200)
 

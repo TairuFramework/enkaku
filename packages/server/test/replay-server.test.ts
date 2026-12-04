@@ -235,7 +235,7 @@ test('rejects a stale message (no exp, old iat) when rejectStale is on', async (
       prc: 'notify',
       data: 'hello',
       jti: 'evt-stale',
-      iat: nowSeconds() - 300, // 300s old, far beyond 1s maxAge; no exp
+      iat: nowSeconds() - 300,
     } as const,
   })
 
@@ -351,7 +351,6 @@ test('rejects a replayed signed channel send with EK09', async () => {
     transport: transports.server,
   })
 
-  // Establish the channel with a valid signed token.
   const channelMsg = await signer.signToken({
     payload: {
       typ: 'channel',
@@ -365,8 +364,6 @@ test('rejects a replayed signed channel send with EK09', async () => {
   await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
-  // Signed send from the channel owner, with a unique jti + future exp for a
-  // deterministic dedup key.
   const sendMsg = await signer.signToken({
     payload: {
       typ: 'send',
@@ -401,9 +398,6 @@ test('rejects a replayed signed channel abort with EK09', async () => {
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
 
-  // The handler never resolves on its own -- resolution is fully controlled by the
-  // test so the channel controller stays alive across both abort writes, regardless
-  // of how fast the (unrelated) stream teardown from the first abort() call runs.
   let resolveHandler: (value: string) => void = () => {}
   const handlerDone = new Promise<string>((resolve) => {
     resolveHandler = resolve
@@ -422,7 +416,6 @@ test('rejects a replayed signed channel abort with EK09', async () => {
     transport: transports.server,
   })
 
-  // Establish the channel with a valid signed token.
   const channelMsg = await signer.signToken({
     payload: {
       typ: 'channel',
@@ -436,8 +429,6 @@ test('rejects a replayed signed channel abort with EK09', async () => {
   await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
-  // Signed abort from the channel owner, with a unique jti + future exp for a
-  // deterministic dedup key.
   const abortMsg = await signer.signToken({
     payload: {
       typ: 'abort',
@@ -475,12 +466,8 @@ test('rejects a replayed abort even after its target controller is gone', async 
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
 
-  // Draining handler returns once the channel is aborted, so the controller is
-  // deleted before the replayed abort arrives -- exercising the path where the
-  // replay check must run before the controller-existence lookup.
   const handler = vi.fn(async (ctx) => {
     for await (const _value of ctx.readable) {
-      // drain until abort closes the stream
     }
     return 'done'
   })
@@ -523,13 +510,10 @@ test('rejects a replayed abort even after its target controller is gone', async 
   const aborted = vi.fn()
   server.events.on('handlerAbort', aborted)
 
-  // First abort is accepted and tears the controller down.
   await transports.client.write(abortMsg as unknown as AnyClientMessageOf<Protocol>)
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(aborted).toHaveBeenCalledWith({ rid: 'abort-gone', reason: 'Close' })
 
-  // Replaying the identical abort must still surface EK09, even though the
-  // controller it targets no longer exists.
   const errorEvent = server.events.once('handlerError')
   await transports.client.write(abortMsg as unknown as AnyClientMessageOf<Protocol>)
 
@@ -556,7 +540,6 @@ test('does not treat a reused jti from a different issuer as a replay', async ()
   >()
   const errorHandler = vi.fn()
 
-  // Server authenticates but allows any issuer for `notify`.
   const server = serve<Protocol>({
     handlers,
     identity: signerA,
@@ -565,8 +548,6 @@ test('does not treat a reused jti from a different issuer as a replay', async ()
   })
   server.events.on('handlerError', errorHandler)
 
-  // Two distinct issuers deliberately reuse the SAME jti value. The dedup key is
-  // namespaced by issuer, so the second must NOT be rejected as a replay.
   const messageA = await signerA.signToken({
     payload: {
       typ: 'event',
@@ -607,8 +588,6 @@ test('delegates the dedup decision to a custom cache', async () => {
     AnyClientMessageOf<Protocol>
   >()
 
-  // A custom cache that reports every key as already-seen. If the server truly
-  // delegates the dedup decision, even the first message is rejected with EK09.
   const seen: Array<string> = []
   const cache: ReplayCache = {
     checkAndRecord(key: string): boolean {
@@ -672,8 +651,6 @@ test('does not consume the replay key when a message fails the encryption check'
     transport: transports.server,
   })
 
-  // Signed by the server identity (self-authenticated), but sent in plaintext to
-  // a server that requires encryption -- so it fails the encryption gate.
   const message = (await signer.signToken({
     payload: {
       typ: 'request',
@@ -688,9 +665,6 @@ test('does not consume the replay key when a message fails the encryption check'
   const first = await transports.client.read()
   expect((first.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
 
-  // Resending the identical message must fail on encryption again (EK07), NOT be
-  // rejected as a replay (EK09): the first, encryption-failed message never
-  // recorded its dedup key, so a corrected retry reusing the jti is still viable.
   await transports.client.write(message)
   const second = await transports.client.read()
   expect((second.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
@@ -714,10 +688,6 @@ test('a rejecting async replay cache surfaces transportError and disposes', asyn
     checkAndRecord: () => Promise.reject(new Error('cache backend down')),
   }
 
-  // Built via the constructor + `.handle()` (rather than `serve()`) so the
-  // per-transport `handle()` promise -- the same convention used in
-  // transport-read-failure.test.ts -- is available to assert the read loop
-  // settles instead of hanging.
   const server = new Server<Protocol>({
     handlers,
     identity: signer,
@@ -743,8 +713,6 @@ test('a rejecting async replay cache surfaces transportError and disposes', asyn
   const emitted = await transportError
   expect(emitted.error).toBeInstanceOf(Error)
   expect(handler).not.toHaveBeenCalled()
-  // Pre-fix, the async cache rejection was an unhandled rejection and this
-  // promise never settled (the read loop hung instead of stopping cleanly).
   await expect(handling).resolves.toBeUndefined()
 
   await server.dispose()
@@ -767,17 +735,11 @@ test('a rejecting async replay cache surfaces transportError and disposes (send 
     AnyClientMessageOf<Protocol>
   >()
 
-  // Rejects only the target `send` message's dedup key, so channel establishment
-  // (which also runs through `checkReplay` via the `process()` path) succeeds and
-  // the `send`-case guard inside `handleNext` is the one actually exercised.
   const cache: ReplayCache = {
     checkAndRecord: (key: string) =>
       key.includes('send-guard') ? Promise.reject(new Error('cache backend down')) : true,
   }
 
-  // Built via the constructor + `.handle()` (rather than `serve()`) so the
-  // per-transport `handle()` promise is available to assert the read loop
-  // settles instead of hanging.
   const server = new Server<Protocol>({
     handlers,
     identity: signer,
@@ -787,7 +749,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (send 
 
   const handling = server.handle(transports.server)
 
-  // Establish the channel with a valid signed token (accepted by the cache).
   const channelMsg = await signer.signToken({
     payload: {
       typ: 'channel',
@@ -801,7 +762,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (send 
   await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
-  // Signed send whose jti makes the dedup key match the rejecting cache branch.
   const sendMsg = await signer.signToken({
     payload: {
       typ: 'send',
@@ -818,10 +778,7 @@ test('a rejecting async replay cache surfaces transportError and disposes (send 
 
   const emitted = await transportError
   expect(emitted.error).toBeInstanceOf(Error)
-  // The rejected send must never reach the channel writer.
   expect(receivedValues).not.toContain('hello')
-  // Pre-fix, the async cache rejection was an unhandled rejection and this
-  // promise never settled (the read loop hung instead of stopping cleanly).
   await expect(handling).resolves.toBeUndefined()
 
   await server.dispose()
@@ -832,9 +789,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
 
-  // The handler never resolves on its own -- resolution is fully controlled by the
-  // test so the channel controller stays alive, regardless of how the (unrelated)
-  // stream teardown from a successful abort would otherwise run.
   let resolveHandler: (value: string) => void = () => {}
   const handlerDone = new Promise<string>((resolve) => {
     resolveHandler = resolve
@@ -846,9 +800,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
     AnyClientMessageOf<Protocol>
   >()
 
-  // Rejects only the target `abort` message's dedup key, so channel establishment
-  // succeeds and the `abort`-case guard inside `handleNext` is the one actually
-  // exercised.
   const cache: ReplayCache = {
     checkAndRecord: (key: string) =>
       key.includes('abort-guard') ? Promise.reject(new Error('cache backend down')) : true,
@@ -863,7 +814,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
 
   const handling = server.handle(transports.server)
 
-  // Establish the channel with a valid signed token (accepted by the cache).
   const channelMsg = await signer.signToken({
     payload: {
       typ: 'channel',
@@ -877,7 +827,6 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
   await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
   await new Promise((resolve) => setTimeout(resolve, 50))
 
-  // Signed abort whose jti makes the dedup key match the rejecting cache branch.
   const abortMsg = await signer.signToken({
     payload: {
       typ: 'abort',
@@ -896,19 +845,10 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
 
   const emitted = await transportError
   expect(emitted.error).toBeInstanceOf(Error)
-  // The rejected abort must never reach the controller with its own reason -- the
-  // guard's own `disposer.dispose()` call separately interrupts any live controller
-  // with a `DisposeInterruption`, so we assert on the specific reason from the
-  // replayed message rather than on the mock never having been called at all.
   expect(aborted).not.toHaveBeenCalledWith({ rid: 'abort-guard-rid', reason: 'Close' })
 
-  // The guard's own `disposer.dispose()` call tears down the still-open channel,
-  // which awaits the in-flight handler promise settling -- resolve it now so that
-  // both `handling` and the eventual `server.dispose()` below can complete.
   resolveHandler('done')
 
-  // Pre-fix, the async cache rejection was an unhandled rejection and this
-  // promise never settled (the read loop hung instead of stopping cleanly).
   await expect(handling).resolves.toBeUndefined()
 
   await server.dispose()

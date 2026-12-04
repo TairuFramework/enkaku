@@ -1,0 +1,19 @@
+{
+  "files": {
+    "packages/client/src/index.ts": 1,
+    "packages/electron/src/index.ts": 1,
+    "packages/http-fetch/src/index.ts": 1,
+    "packages/http-serve/src/index.ts": 1,
+    "packages/message/src/index.ts": 1,
+    "packages/node-streams/src/index.ts": 1,
+    "packages/protocol/src/index.ts": 1,
+    "packages/protocol/src/schemas/client.ts": 9,
+    "packages/protocol/src/schemas/message.ts": 4,
+    "packages/protocol/src/schemas/server.ts": 7,
+    "packages/react/src/index.ts": 1,
+    "packages/server/src/index.ts": 1,
+    "packages/socket/src/index.ts": 1,
+    "packages/standalone/src/index.ts": 1,
+    "packages/transport/src/index.ts": 7
+  }
+}

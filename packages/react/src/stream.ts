@@ -38,9 +38,7 @@ export function useCreateStream<
       const call = ref[0]
       activeCallRef.current = ref
       call
-        .catch(() => {
-          // Suppress the error to avoid uncaught exception
-        })
+        .catch(() => {})
         .finally(() => {
           if (activeCallRef.current === ref) {
             activeCallRef.current = null
@@ -76,7 +74,6 @@ export function useReceiveLatest<
     if (callRef.current !== call) {
       callRef.current = call
       setLatest(null)
-      // Just set the ref to null instead of trying to close
       writerRef.current = null
       if (call != null) {
         writerRef.current = new WritableStream({ write: setLatest })
@@ -106,7 +103,6 @@ export function useReceiveAll<
       callRef.current = call
       setDone(false)
       setValues([])
-      // Just set the ref to null instead of trying to close
       writerRef.current = null
       if (call == null) {
         setDonePromise(null)

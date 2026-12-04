@@ -37,7 +37,6 @@ type Literal = {
   }
 }
 
-// Compiled with the package's test:types command; never invokes a client.
 function dynamicCalls(client: Client<ProtocolDefinition>) {
   void client.sendEvent('runtime/event', { data: { any: 'value' } })
   const request = client.request('runtime/request', { param: { id: 1 } })
@@ -66,7 +65,6 @@ function literalCalls(client: Client<Literal>) {
 }
 void literalCalls
 
-// A wrapper installed over every client forwards any request without casts.
 const request = Client.prototype.request
 const wrapped: typeof request = function (
   this: Client<ProtocolDefinition>,

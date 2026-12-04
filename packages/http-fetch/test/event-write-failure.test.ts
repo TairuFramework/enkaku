@@ -44,7 +44,6 @@ describe('http-fetch event write failures', () => {
       } as unknown as AnyClientMessageOf<Protocol>),
     ).rejects.toThrow()
 
-    // The readable was not errored: a second event goes through.
     await expect(
       transport.write({
         payload: { typ: 'event', prc: 'test/event' },

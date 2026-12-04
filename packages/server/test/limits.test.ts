@@ -6,9 +6,9 @@ describe('ResourceLimits', () => {
   test('DEFAULT_RESOURCE_LIMITS has expected values', () => {
     expect(DEFAULT_RESOURCE_LIMITS.maxControllers).toBe(10000)
     expect(DEFAULT_RESOURCE_LIMITS.maxConcurrentHandlers).toBe(100)
-    expect(DEFAULT_RESOURCE_LIMITS.controllerTimeoutMs).toBe(300000) // 5 min
-    expect(DEFAULT_RESOURCE_LIMITS.cleanupTimeoutMs).toBe(30000) // 30 sec
-    expect(DEFAULT_RESOURCE_LIMITS.maxMessageSize).toBe(10485760) // 10 MB
+    expect(DEFAULT_RESOURCE_LIMITS.controllerTimeoutMs).toBe(300000)
+    expect(DEFAULT_RESOURCE_LIMITS.cleanupTimeoutMs).toBe(30000)
+    expect(DEFAULT_RESOURCE_LIMITS.maxMessageSize).toBe(10485760)
   })
 
   test('createResourceLimiter returns limiter with defaults', () => {
@@ -19,7 +19,7 @@ describe('ResourceLimits', () => {
   test('createResourceLimiter merges partial options', () => {
     const limiter = createResourceLimiter({ maxControllers: 500 })
     expect(limiter.limits.maxControllers).toBe(500)
-    expect(limiter.limits.maxConcurrentHandlers).toBe(100) // default preserved
+    expect(limiter.limits.maxConcurrentHandlers).toBe(100)
   })
 })
 
@@ -82,7 +82,6 @@ describe('ResourceLimiter controller timeout', () => {
     vi.advanceTimersByTime(500)
     limiter.addController('rid2')
     vi.advanceTimersByTime(600)
-    // rid1 is now 1100ms old (expired), rid2 is 600ms old (not expired)
     const expired = limiter.getExpiredControllers()
     expect(expired).toEqual(['rid1'])
   })

@@ -33,7 +33,6 @@ describe('SSE heartbeat', () => {
 
       vi.advanceTimersByTime(2500)
       const chunks = await readChunks(response, 3)
-      // The opening comment, then one per elapsed interval.
       expect(chunks.join('')).toBe(':\n\n:\n\n:\n\n')
       bridge.dispose()
     } finally {

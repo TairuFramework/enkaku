@@ -65,7 +65,6 @@ describe('http-fetch concurrent sends', () => {
       fetch: fetchFn as unknown as typeof globalThis.fetch,
     })
 
-    // Null-body SSE response errors the readable, which is irrelevant to ordering.
     transport.write(message({ typ: 'channel', prc: 'test/channel', rid: 'ch' })).catch(() => {})
     const send = transport.write(message({ typ: 'send', rid: 'ch', val: 1 }))
     await transport.write(message({ typ: 'event', prc: 'test/event' }))

@@ -93,7 +93,6 @@ export type AccessControlParams = (
 
 const REDACTED_ERROR_MESSAGE = 'Error details redacted'
 
-// Spans leave the process: for redacted procedures keep the error name and code only.
 function recordSpanError(span: Span, error: Error, redacted: boolean): void {
   const message = redacted ? REDACTED_ERROR_MESSAGE : error.message
   span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, message)
@@ -143,21 +142,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     streamHighWaterMark: params.streamHighWaterMark,
   }
   const running: Record<string, Promise<void>> = Object.create(null)
-  /**
-   * Per-rid barrier for the auth-mode `process`, which is async and therefore
-   * un-awaited by the `handleNext` switch. `send` and `abort` chain their
-   * controller lookup onto the entry for their rid, so a message arriving right
-   * behind the call that creates the controller cannot overtake it. Distinct
-   * rids never wait on each other, and the read loop never waits at all.
-   */
   const pending: Record<string, Promise<void>> = Object.create(null)
 
   type RawPayload = { prc?: unknown; rid?: unknown; typ?: unknown }
 
-  /**
-   * Redaction for raw or rid-routed messages. A live controller's procedure wins:
-   * the client-supplied `prc` is untrusted. Fails closed on an unknown procedure.
-   */
   function isRedactedMessage(raw: RawPayload): boolean {
     if (params.redact == null) {
       return false
@@ -167,7 +155,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (live != null) {
       return isRedacted(context, live)
     }
-    // Auth still in flight: the controller and its procedure are not known yet.
     if (typeof rid === 'string' && (typ === 'send' || typ === 'abort') && rid in pending) {
       return true
     }
@@ -179,12 +166,8 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   function track(rid: string, result: void | Promise<void>): void {
     if (!(result instanceof Promise)) {
-      // Non-auth mode: `process` is synchronous and the controller is already
-      // registered by the time it returns.
       return
     }
-    // Failures are surfaced by `process` itself; this barrier only cares that
-    // the attempt has finished.
     const tracked = result.then(
       () => {},
       () => {},
@@ -197,19 +180,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     })
   }
 
-  /**
-   * Deliver a control message (`send`/`abort`) after any in-flight auth for its
-   * rid, without ever blocking the transport read loop: `handleNext` only reads
-   * the next message once the switch body returns, and the promise being waited
-   * on runs the user-supplied async `allow` predicate. Awaiting it here would let
-   * one slow access check stall every other client sharing the transport (all SSE
-   * sessions of `@enkaku/http-serve` are multiplexed over a single one).
-   *
-   * So we chain instead of awaiting: with nothing pending for the rid — always
-   * the case in non-auth mode — the delivery runs synchronously, otherwise it is
-   * queued onto the barrier and the resulting chain becomes the new barrier, so a
-   * later control message for the same rid still queues behind this one.
-   */
   function deliverInOrder(
     rid: string,
     payload: { typ: string } & Record<string, unknown>,
@@ -224,12 +194,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       try {
         deliver()
       } catch (cause) {
-        // `deliver()` cannot actually throw synchronously (context.send and
-        // events.emit never throw, and controller.writer.write() rejects rather
-        // than throws with its own .catch), so this is a floating-rejection
-        // guard: keep it, but only log — there is no well-typed HandlerError
-        // messageType for an arbitrary control message here, and no public
-        // event shape to invent one for.
         if (isRedactedMessage(payload as RawPayload)) {
           logger.warn('failed to deliver {typ} message for {rid}: {name}', {
             typ: payload.typ,
@@ -245,9 +209,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
       }
     }
-    // A rejected barrier still delivers: an auth failure leaves no controller
-    // registered, so the delivery drops the message, which is the intended
-    // outcome. Handling both settlements keeps `chained` non-rejecting.
     const chained = prior.then(run, run)
     pending[rid] = chained
     void chained.then(() => {
@@ -258,9 +219,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
   const encoder = new TextEncoder()
 
-  // Standard replay rejection for control messages (send/abort): reply to the
-  // client by rid and emit an auth-category handlerError. The process path has
-  // its own span-aware variant inline.
   function rejectReplay(rid: string, payload: { typ: string } & Record<string, unknown>): void {
     const error = new HandlerError({
       code: ErrorCodes.REPLAY_DETECTED,
@@ -270,13 +228,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     emitHandlerError(events, 'auth', error, payload)
   }
 
-  /**
-   * Abort a running handler without touching limiter bookkeeping: the handler's
-   * own completion path in `processHandler` releases its controller and slot,
-   * guarded by `running[rid] === returned`. Doing it here as well would release
-   * twice. (The timeout sweep is different — there the handler is abandoned, so
-   * it does the bookkeeping itself.)
-   */
   function abortRunningHandler(rid: string, reason: unknown): void {
     invocationControllers.get(rid)?.abort(reason)
     const controller = controllers[rid]
@@ -287,13 +238,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     events.emit('handlerAbort', { rid, reason })
   }
 
-  // Trusted: TransportEvents is an in-process emitter, so `requestAborted` can
-  // only come from the transport implementation, never from the wire.
   const unsubscribeRequestAborted = transport.events.on('requestAborted', ({ rid, reason }) => {
     abortRunningHandler(rid, reason)
   })
 
-  // Periodic cleanup of expired controllers
   const cleanupInterval = setInterval(
     () => {
       const expired = limiter.getExpiredControllers()
@@ -309,8 +257,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
           events.emit('handlerTimeout', { rid })
           limiter.removeController(rid)
-          // Only non-long-lived controllers expire (getExpiredControllers skips
-          // long-lived entries), so the default releaseHandler() is correct here.
           limiter.releaseHandler()
           delete controllers[rid]
           delete running[rid]
@@ -325,38 +271,14 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   const disposer = new Disposer({
     dispose: async () => {
       clearInterval(cleanupInterval)
-      // Drain the per-rid barrier first: in `requireAuth` mode `process` is
-      // async, so a message whose access check is still in flight has not
-      // registered its controller yet — aborting now would miss it and the
-      // handler would start, with a signal nothing can ever abort, after
-      // `dispose()` resolved. `deliverInOrder` chains onto the same map, so
-      // this also drains control messages queued behind an auth check.
-      // Entries never reject (`track` and `deliverInOrder` swallow both
-      // settlements), and the wait is bounded by `cleanupTimeoutMs`, which
-      // `Server.dispose` already races against, so it cannot hang shutdown.
       await Promise.all(Object.values(pending))
       const interruption = new DisposeInterruption()
-      // Abort all currently running handlers
       for (const rid of Object.keys(controllers)) {
         controllers[rid]?.abort(interruption)
         events.emit('handlerAbort', { rid, reason: interruption })
       }
-      // Wait until all running handlers are done
       await Promise.all(Object.values(running))
-      // Unsubscribe last: until the handlers above are done, a peer going away
-      // can still abort one of them through `requestAborted`.
       unsubscribeRequestAborted()
-      // Close the transport. On the self-dispose routes (replay-cache throw, read
-      // error, `next.done`) `handle()` splices this entry out of `#handling` the
-      // moment we resolve, so `Server.dispose()` never sees it -- nothing else
-      // would close it. Idempotent, so a later `Server.dispose()` is harmless.
-      //
-      // Bounded: this function IS `handling.done`, so a transport whose `dispose()`
-      // never settles would leave `handle()` pending forever. Timer cleared in a
-      // `finally` -- `Promise.race` does not cancel the loser, and `dispose()` wins
-      // this race on every clean hang-up, so a leaked timer per disconnect would
-      // hold the event loop open for `cleanupTimeoutMs`. `clearTimeout`, not
-      // `unref()`: this package is isomorphic.
       let disposeTimer: ReturnType<typeof setTimeout> | undefined
       try {
         await Promise.race([
@@ -397,8 +319,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       error: new Error('Invalid protocol message', { cause }),
       message,
     })
-    // If the raw message carries a rid on a reply-capable type, send an
-    // error reply instead of leaving the client to hang forever.
     const { rid, typ } = raw
     if (
       typeof rid === 'string' &&
@@ -423,7 +343,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           const raw = (
             rawPayload != null && typeof rawPayload === 'object' ? rawPayload : {}
           ) as RawPayload
-          // ValidationError holds the invalid value.
           const redacted = isRedactedMessage(raw)
           const validationSpan = params.tracer.startSpan(EnkakuSpanNames.SERVER_HANDLE, {
             attributes: { [AttributeKeys.RPC_SYSTEM]: 'enkaku' },
@@ -447,8 +366,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   function processHandler(
     message: ProcessMessageOf<Protocol>,
     handle: () => Error | Promise<void>,
-    // Events only. They carry no rid, so the caller mints one and passes it in --
-    // minting a second one here would split the event across two rid namespaces.
     eventRID?: string,
   ) {
     const rid = message.payload.typ === 'event' ? (eventRID as string) : message.payload.rid
@@ -456,7 +373,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const procedure = (message.payload as Record<string, unknown>).prc as string | undefined
     const longLived = procedure != null && limiter.limits.longLivedProcedures.includes(procedure)
 
-    // Check controller limit
     if (!limiter.canAddController()) {
       const error = new HandlerError({
         code: ErrorCodes.CONTROLLER_LIMIT,
@@ -469,7 +385,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return
     }
 
-    // Check handler concurrency (synchronous fast path)
     if (!longLived && limiter.activeHandlers >= limiter.limits.maxConcurrentHandlers) {
       const error = new HandlerError({
         code: ErrorCodes.HANDLER_LIMIT,
@@ -495,12 +410,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (returned instanceof Error) {
       limiter.removeController(rid)
       limiter.releaseHandler(longLived)
-      // A synchronous Error here means the handler never started (e.g. no
-      // handler is registered for the procedure), so nothing has been sent to
-      // the client yet -- unlike a handler that runs and reports its own error
-      // via `executeHandler`. Send the error response so the client rejects
-      // instead of hanging until its own timeout, matching every other error
-      // branch in `process`/`processHandler`.
       const error = HandlerError.from(returned, { code: ErrorCodes.HANDLER_ERROR })
       if (message.payload.typ !== 'event') {
         context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
@@ -514,7 +423,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             rid,
             procedure: (message.payload as Record<string, unknown>).prc as string,
           })
-          // Guard against double-release if timeout cleanup already handled this rid
           if (running[rid] === returned) {
             limiter.removeController(rid)
             limiter.releaseHandler(longLived)
@@ -557,7 +465,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return true
     }
 
-    // Detect if message was encrypted: jwe-in-jws mode has a 'jwe' field in the payload
     const payload = message.payload as Record<string, unknown>
     return 'jwe' in payload && typeof payload.jwe === 'string'
   }
@@ -588,7 +495,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         ? ((message.payload as Record<string, unknown>).rid as string)
         : undefined
 
-    // Build span links from client trace context
     const header = message.header as Record<string, unknown>
     const links: Array<{
       context: { traceId: string; spanId: string; traceFlags: number; isRemote: boolean }
@@ -751,7 +657,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     } finally {
       if (invocationControllers.get(rid) === controller) invocationControllers.delete(rid)
     }
-    // A transport abort can arrive before the handler has registered its controller.
     if (invocationSignal.aborted) {
       span.end()
       return
@@ -875,8 +780,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           return
         }
 
-        // Replay check runs after the encryption gate so a message that fails
-        // encryption does not consume its dedup key (a corrected retry may reuse jti).
         if (replay != null) {
           let replayResult: ReplayCheckResult
           try {
@@ -885,10 +788,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             const error = new Error('Replay cache check failed', { cause })
             logger.warn('replay cache check failed', { cause })
             events.emit('transportError', { error })
-            // NOT awaited: this `process()` call is itself an entry in `pending`,
-            // which the disposer drains first -- awaiting here deadlocks it.
-            // `dispose()` aborts its signal synchronously, so handleNext still
-            // bails on the very next read.
             void disposer.dispose()
             return
           }
@@ -936,12 +835,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return
     }
 
-    // Disposing: the abort-all sweep may already have run, so a handler started
-    // now would hold a controller nothing will ever abort. Drop and stop reading.
-    //
-    // `disposer.signal`, NOT the `signal` param: on the replay-cache route
-    // `process()` disposes the disposer directly and `signal` is never aborted,
-    // while this loop keeps running.
     if (disposer.signal.aborted) {
       logger.warn('dropped message received while disposing', {
         typ: (next.value as { payload?: { typ?: unknown } }).payload?.typ,
@@ -967,8 +860,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       switch (msg.payload.typ) {
         case 'abort': {
-          // Verify signature and replay before looking up the controller so a replayed
-          // abort still surfaces EK09 even when its target controller is already gone.
           if (params.requireAuth) {
             if (!isSignedToken(msg as Token)) {
               const error = new HandlerError({
@@ -1018,11 +909,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               }
             }
           }
-          // Deliver behind any in-flight auth for this rid so the controller it
-          // will register is visible. Placed after this message's own signature
-          // and replay checks, so a forged abort cannot make the server queue work.
-          // Cast: the switch discriminates `msg.payload`, but the narrowing is not
-          // carried into the closure below, so name the payload type here.
           const abortPayload = msg.payload as AbortCallPayload
           const abortRID = abortPayload.rid
           deliverInOrder(abortRID, abortPayload, () => {
@@ -1061,11 +947,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
         case 'event': {
           const message = msg as EventMessageOf<Protocol>
-          // Events carry no rid. Mint one and thread it through BOTH `track` and
-          // `processHandler` -- two separately-generated ids would leave the event
-          // out of the dispose drain, so an in-flight access check (async in auth
-          // mode) could outlive `dispose()`. Unaddressable by design: no
-          // `send`/`abort` can target it, so events stay fire-and-forget.
           const eventRID = runtime.getRandomID()
           track(
             eventRID,
@@ -1082,9 +963,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           break
         }
         case 'send': {
-          // In authenticated mode, verify signature and replay before the controller
-          // lookup so a replayed send still surfaces EK09 even when its target channel
-          // is already gone.
           if (params.requireAuth) {
             if (!isSignedToken(msg as Token)) {
               const error = new HandlerError({
@@ -1134,11 +1012,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               }
             }
           }
-          // Deliver behind any in-flight auth for this rid so the channel it will
-          // register is visible. Placed after this message's own signature and
-          // replay checks, so a forged send cannot make the server queue work.
-          // Cast: the switch discriminates `msg.payload`, but the narrowing is not
-          // carried into the closure below, so name the payload type here.
           const sendPayload = msg.payload as SendCallPayload<string, unknown>
           const sendRID = sendPayload.rid
           deliverInOrder(sendRID, sendPayload, () => {
@@ -1147,7 +1020,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               logger.debug('received send for unknown channel {rid}', { rid: sendRID })
               return
             }
-            // In authenticated mode, validate send messages against the channel owner
             if (params.requireAuth) {
               const sendIssuer = (msg as unknown as SignedToken).payload.iss
               if (
@@ -1165,7 +1037,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 return
               }
             }
-            // Routed by rid: only a channel of the named procedure takes the value.
             if (!('writer' in controller) || sendPayload.prc !== controller.procedure) {
               reportInvalidMessage({
                 message: msg,
@@ -1175,7 +1046,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               })
               return
             }
-            // Before the write: the controller may be gone when it rejects.
             const redacted = isRedactedMessage(sendPayload)
             controller.writer.write(sendPayload.val).catch((cause) => {
               const error = new Error('Failed to write to channel', { cause })
@@ -1235,7 +1105,6 @@ function toRedactPredicate(
       try {
         return redact(procedure)
       } catch {
-        // Fail closed: a broken predicate must not leak payloads.
         return true
       }
     }
@@ -1247,30 +1116,19 @@ function toRedactPredicate(
 export type ServerBaseParams<Protocol extends ProtocolDefinition> = {
   cache?: DIDCache
   encryptionPolicy?: EncryptionPolicy
-  /**
-   * Defaults to `createRuntime()`.
-   *
-   * Its `getRandomID` must be collision-resistant: the server mints a synthetic
-   * `rid` from it for each event, sharing a namespace with client-supplied `rid`s.
-   * A collision would misroute a client's `send`/`abort` and corrupt the limiter's
-   * per-rid bookkeeping, so a counter (or anything else non-unique) is unsafe.
-   */
   runtime?: Runtime
   handlers: ProcedureHandlers<Protocol>
   limits?: Partial<ResourceLimits>
   logger?: Logger
   onInvocation?: InvocationHook
   protocol?: Protocol
-  /** Procedures whose params, values, results and error details are never logged. */
   redactProcedures?: RedactProcedures
   replay?: ReplayOptions
-  /** Verifies token and capability signatures. Defaults to strict `nobleCrypto`; captured once. */
   crypto?: CryptoProvider
   resolver?: DIDResolver
   methods?: MethodRegistry
   tracer?: Tracer
   signal?: AbortSignal
-  /** Maximum queued outgoing values per stream or channel. Positive finite integer, defaults to 1. */
   streamHighWaterMark?: number
   transports?: Array<ServerTransportOf<Protocol>>
   verifyToken?: VerifyTokenHook
@@ -1315,25 +1173,17 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
       dispose: async (reason?: unknown) => {
         await this.#events.emit('disposing', { reason })
 
-        // Signal messages handler to stop execution and run cleanup logic
         this.#abortController.abort()
 
         const cleanupTimeout = this.#limiter.limits.cleanupTimeoutMs
 
-        // Both races below MUST clear their timer in a `finally`: `Promise.race`
-        // does not cancel the loser, so a left-armed timer holds the event loop open
-        // for `cleanupTimeoutMs` after `dispose()` resolved. `clearTimeout`, not
-        // `unref()`: this package is isomorphic.
         let gracefulTimer: ReturnType<typeof setTimeout> | undefined
         let gracefulDone: boolean
         try {
-          // Race between graceful cleanup and timeout
           gracefulDone = await Promise.race([
             Promise.all(
               this.#handling.map(async (handling) => {
-                // Wait until all handlers are done - they might still need to flush messages to the transport
                 await handling.done
-                // Dispose transport
                 await handling.transport.dispose()
               }),
             ).then(() => true),
@@ -1345,19 +1195,11 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
           clearTimeout(gracefulTimer)
         }
 
-        // Force dispose any remaining transports only if timed out
         if (!gracefulDone) {
-          // Bounded, because we only get here when something already failed to settle:
-          // `Disposer.dispose()` returns the same never-settling deferred on a second
-          // call, so a bare `await` would hang `Server.dispose()` forever.
-          // Parallel, so one hostile transport cannot delay the rest.
-          // Snapshot (`[...]`): `handle()` splices entries out of `#handling` as they
-          // settle, which would skip elements if an `await` ever lands in this body.
           let forceTimer: ReturnType<typeof setTimeout> | undefined
           try {
             await Promise.race([
               Promise.all(
-                // `.catch`: a late rejection here must not surface as unhandled.
                 [...this.#handling].map((handling) => handling.transport.dispose().catch(() => {})),
               ),
               new Promise<void>((resolve) => {
@@ -1396,8 +1238,6 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
       if (accessRules != null) {
         throw new Error('Invalid server parameters: "accessRules" requires "identity"')
       }
-      // Cast: TS doesn't narrow the ServerAccessOptions union through the
-      // runtime `serverID == null` guard, so `requireAuth` isn't visible here.
       if ((params as { requireAuth?: boolean }).requireAuth !== false) {
         throw new Error(
           'Invalid server parameters: a server without "identity" must explicitly pass "requireAuth: false" to disable authentication',
@@ -1473,7 +1313,6 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
         methods: this.#methods,
       }
     } else if (accessRulesOverride != null) {
-      // Override with AccessRules record
       const serverID = this.#accessControl.serverID
       if (serverID == null) {
         return Promise.reject(
@@ -1492,7 +1331,6 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
         methods: this.#methods,
       }
     } else {
-      // Use server-level defaults
       accessControl = {
         ...this.#accessControl,
         verifyToken: options.verifyToken ?? this.#accessControl.verifyToken,

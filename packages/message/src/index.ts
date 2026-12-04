@@ -22,13 +22,10 @@ export async function createTransportStream<R, W>(
 
   let readableController: ReadableStreamDefaultController<R> | undefined
   function shutdown(): void {
-    // Detach the message handler first so no enqueue races a closed controller
     port.onmessage = null
     try {
       readableController?.close()
-    } catch {
-      // Readable already closed or errored
-    }
+    } catch {}
     port.close()
   }
 

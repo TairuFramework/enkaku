@@ -30,7 +30,6 @@ describe('Client.dispose aborts outstanding controllers', () => {
       channelSettled = true
     })
 
-    // Drain the server transport so its write queue doesn't strand a rejection.
     transports.server.read().catch(() => {})
 
     await client.dispose()
@@ -49,7 +48,6 @@ describe('Client.dispose aborts outstanding controllers', () => {
     const client = new Client<Protocol>({ transport: transports.client })
 
     const channel = client.createChannel('echo', { param: {} })
-    // Channel result promise rejects on dispose; swallow so it isn't unhandled.
     void channel.catch(() => {})
 
     const reader = channel.readable.getReader()

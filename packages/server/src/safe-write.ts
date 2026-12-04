@@ -11,12 +11,6 @@ export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
   ctx: HandlerContext<Protocol>
 }
 
-/**
- * Send a server payload through the transport, classifying any failure as
- * either a benign teardown (swallowed → `writeDropped` event) or a real
- * transport failure (`writeFailed` event + controller aborted). Never rejects,
- * so callers can fire-and-forget without attaching `.catch`.
- */
 export async function safeWrite<Protocol extends ProtocolDefinition>(
   params: SafeWriteParams<Protocol>,
 ): Promise<void> {
@@ -30,11 +24,6 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
     const errorBenign = isBenignTeardownError(error)
     const reasonBenign = isBenignTeardownError(controllerReason)
     const disposing = ctx.signal.aborted
-    // Swallow only when the failure looks teardown-shaped AND we have a
-    // matching teardown context — either the whole server is disposing, or
-    // the per-rid controller was aborted with a benign reason (e.g. 'Close').
-    // A non-benign controller abort (e.g. 'Timeout') plus a benign-shaped
-    // write error is treated as a real failure, not teardown noise.
     const swallow =
       (errorBenign || reasonBenign) && (disposing || (controller?.signal.aborted && reasonBenign))
 

@@ -56,7 +56,6 @@ describe('longLivedProcedures resource limits', () => {
         },
       }) as AnyClientMessageOf<Protocol>,
     )
-    // Cleanup interval runs every min(controllerTimeoutMs, 10000) = 50ms
     await new Promise((resolve) => setTimeout(resolve, 250))
 
     expect(timeoutHandler).not.toHaveBeenCalled()
@@ -85,7 +84,6 @@ describe('longLivedProcedures resource limits', () => {
       errorCodes.push(event.error.code)
     })
 
-    // Two concurrent long-lived channels with maxConcurrentHandlers: 1
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -109,7 +107,6 @@ describe('longLivedProcedures resource limits', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(holdSignals).toHaveLength(2)
 
-    // A regular request still has its full handler budget available
     await transports.client.write(
       createUnsignedToken({
         payload: {

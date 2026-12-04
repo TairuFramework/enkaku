@@ -88,8 +88,6 @@ const config: Config = {
     },
   ],
   themeConfig: {
-    // Replace with your project's social card
-    // image: 'img/docusaurus-social-card.jpg',
     navbar: {
       title: 'Enkaku',
       logo: {
@@ -140,10 +138,7 @@ const config: Config = {
         },
         {
           title: 'More',
-          items: [
-            // { label: 'Blog', to: '/blog' },
-            { label: 'GitHub', href: 'https://github.com/TairuFramework/enkaku' },
-          ],
+          items: [{ label: 'GitHub', href: 'https://github.com/TairuFramework/enkaku' }],
         },
       ],
       copyright: `Copyright © ${new Date().getFullYear()} Enkaku.`,

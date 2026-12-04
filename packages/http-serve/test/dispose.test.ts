@@ -142,7 +142,6 @@ describe('bridge dispose', () => {
     expect(res.status).toBe(200)
 
     await server.dispose()
-    // Resolves rather than hanging until the client aborts or the session expires.
     await readAll(res)
   })
 })

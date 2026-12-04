@@ -12,7 +12,7 @@ import {
 } from '../src/index.js'
 
 describe('serve()', () => {
-  const expiresAt = Math.floor(Date.now() / 1000) + 300 // 5 mins from now
+  const expiresAt = Math.floor(Date.now() / 1000) + 300
 
   test('optionally validates protocol messages', async () => {
     const protocol = {
@@ -307,8 +307,6 @@ describe('serve()', () => {
       }
     }
 
-    // Wait for the channel handler to start before sending the first value,
-    // to avoid a race between send messages and channel registration.
     const handlerStarted = server.events.once('handlerStart')
     await transports.client.write(message)
     await handlerStarted

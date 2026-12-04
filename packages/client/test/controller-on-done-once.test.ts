@@ -35,15 +35,10 @@ describe('createController onDone fires at most once', () => {
       const sentRead = await transports.server.read()
       const rid = sentRead.value?.payload.rid as string
 
-      // Server replies with a final result — fires controller.ok → onDone (1st writer.close).
       await transports.server.write(unsignedToken({ payload: { typ: 'result', rid, val: 'OK' } }))
       await expect(channel).resolves.toBe('OK')
 
-      // Calling close() on an already-resolved channel fires controller.abort() via the
-      // abort listener on controller.signal, which is still registered → controller.aborted()
-      // → onDone (2nd writer.close) → throws "Invalid state: WritableStream is closed".
       channel.close()
-      // Allow any unhandled rejection to surface.
       await new Promise((resolve) => setTimeout(resolve, 50))
 
       expect(unhandled).not.toHaveBeenCalled()
@@ -72,7 +67,6 @@ describe('createController onDone fires at most once', () => {
       await transports.server.write(unsignedToken({ payload: { typ: 'result', rid, val: 'OK' } }))
       await expect(stream).resolves.toBe('OK')
 
-      // Fire the per-rid abort after the stream already resolved.
       stream.close()
       await new Promise((resolve) => setTimeout(resolve, 50))
 
@@ -96,19 +90,16 @@ describe('createController onDone fires at most once', () => {
       const client = new Client<Protocol>({ transport: transports.client })
 
       const channel = client.createChannel('test/channel')
-      // Channel rejects on error reply; swallow so the rejection isn't unhandled.
       void channel.catch(() => {})
 
       const sentRead = await transports.server.read()
       const rid = sentRead.value?.payload.rid as string
 
-      // Server replies with an error — fires controller.error → onDone (1st writer.close).
       await transports.server.write(
         unsignedToken({ payload: { typ: 'error', rid, code: 'boom', msg: 'boom', data: {} } }),
       )
       await expect(channel).rejects.toMatchObject({ code: 'boom', message: 'boom' })
 
-      // close() fires the per-rid abort → controller.aborted → onDone (would be 2nd writer.close).
       channel.close()
       await new Promise((resolve) => setTimeout(resolve, 50))
 

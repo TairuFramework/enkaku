@@ -18,9 +18,7 @@ import type { CryptoProvider } from '@kokuin/crypto'
 import { createRuntime, type Runtime } from '@sozai/runtime'
 
 export type StandaloneOptions<Protocol extends ProtocolDefinition> = {
-  /** Defaults to `createRuntime()`. Shared by the client and the server. */
   runtime?: Runtime
-  /** Forwarded to the server. Defaults to strict `nobleCrypto`. */
   crypto?: CryptoProvider
   protocol?: Protocol
   signal?: AbortSignal

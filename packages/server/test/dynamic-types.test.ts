@@ -14,7 +14,6 @@ type Literal = {
   echo: { type: 'request'; param: { type: 'string' }; result: { type: 'number' } }
 }
 
-// Compiled with the package's test:types command; never invokes a server.
 function dynamicHost(
   transport: ServerTransportOf<ProtocolDefinition>,
   protocol: ProtocolDefinition,

@@ -110,7 +110,6 @@ function createRecordingLogger(records: Array<LogRecord>): Logger {
   return logger as unknown as Logger
 }
 
-// Span calls land in the same records: exporters ship them out of process.
 function createRecordingTracer(records: Array<LogRecord>): Tracer {
   return {
     startSpan(name: string, options?: unknown) {
@@ -142,8 +141,6 @@ function createRecordingTracer(records: Array<LogRecord>): Tracer {
   } as unknown as Tracer
 }
 
-// Walks errors deeply, including getters such as ValidationError.value, so any
-// reachable payload counts as logged.
 function serialise(value: unknown, seen = new WeakSet<object>()): string {
   if (value == null || typeof value !== 'object') {
     return String(value)
@@ -230,7 +227,6 @@ async function run(
     expectedEnds += 4
   }
 
-  // Invalid messages: a bad request param and a bad channel send value.
   await transports.client.write(
     token({
       typ: 'request',
@@ -261,7 +257,6 @@ async function run(
   await transports.dispose()
   await reading
 
-  // Behaviour on the wire is unchanged: results and errors still reach the client.
   const byRID = (rid: string) => replies.filter((reply) => reply.rid === rid)
   expect(byRID('r-ok')).toEqual([{ typ: 'result', rid: 'r-ok', val: SECRET }])
   expect(byRID('r-fail')).toEqual([
@@ -299,7 +294,6 @@ describe('redactProcedures', () => {
       redactProcedures: ['secretEvent', 'secretRequest', 'secretStream', 'secretChannel'],
     })
     expect(recordsWithSecret(records)).toEqual([])
-    // Metadata stays for debugging.
     expect(records).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -454,7 +448,6 @@ type EdgeMessage = AnyClientMessageOf<EdgeProtocol>
 
 function createEdgeHandlers(): ProcedureHandlers<EdgeProtocol> {
   const sink = async (ctx: { readable: ReadableStream<string> }) => {
-    // Cancelling makes the next channel write fail with this reason.
     await ctx.readable.cancel(new Error(`cancelled with ${SECRET}`))
     await new Promise((resolve) => setTimeout(resolve, 100))
     return 'done'
@@ -516,10 +509,8 @@ describe('redactProcedures edge cases', () => {
     const writeFailed = edge.server.events.once('writeFailed')
     await edge.write({ typ: 'channel', prc: 'secretSink', rid: 'k1' })
     await new Promise((resolve) => setTimeout(resolve, 20))
-    // Invalid sends for the live channel, naming another procedure or none.
     await edge.write({ typ: 'send', prc: 'plainSink', rid: 'k1', val: { leak: SECRET } })
     await edge.write({ typ: 'send', rid: 'k1', val: { leak: SECRET } })
-    // Valid send into the cancelled channel.
     await edge.write({ typ: 'send', prc: 'secretSink', rid: 'k1', val: SECRET })
     await writeFailed
     await edge.stop()
@@ -630,7 +621,6 @@ describe('redactProcedures edge cases', () => {
       accessRules: {
         secretRequest: {
           allow: (ctx: AllowContext) => {
-            // A predicate error may quote the payload.
             if (ctx.payload.iss !== allowed.id) {
               throw new Error(`denied ${JSON.stringify(ctx.payload)}`)
             }
@@ -707,7 +697,6 @@ describe('channel send routing', () => {
     })
     await edge.write({ typ: 'channel', prc: channel, rid: 'e1' })
     await new Promise((resolve) => setTimeout(resolve, 20))
-    // Valid for the other procedure, so only the procedure check rejects it.
     await edge.write({ typ: 'send', prc: other, rid: 'e1', val: SECRET })
     await edge.write({ typ: 'send', prc: channel, rid: 'e1', val: 'right' })
     const replies: Array<Record<string, unknown>> = []
@@ -773,7 +762,6 @@ describe('channel send routing', () => {
       payload: { typ: 'channel', aud: serverIdentity.id, prc: 'secretEcho', rid: 'w1', exp },
     })
     await edge.transports.client.write(open as unknown as EdgeMessage)
-    // Invalid: the value breaks the schema of the named procedure.
     await edge.write({ typ: 'send', prc: 'plainEcho', rid: 'w1', val: { leak: SECRET } })
     const reply = await edge.transports.client.read()
     expect(reply.value?.payload).toEqual(expect.objectContaining({ typ: 'error', code: 'EK08' }))

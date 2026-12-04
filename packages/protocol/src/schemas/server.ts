@@ -96,13 +96,8 @@ export function createResultMessageSchema(
     : createResultMessageWithoutValueSchema(type)
 }
 
-// Keyed by protocol object so createValidator()'s schema-identity cache hits across callers.
 const serverMessageSchemas = new WeakMap<ProtocolDefinition, Map<MessageType, Schema>>()
 
-/**
- * Memoized per protocol object and message type: callers get the same schema instance.
- * Do not mutate the returned schema or the protocol after first use.
- */
 export function createServerMessageSchema(
   protocol: ProtocolDefinition,
   type: MessageType = 'any',

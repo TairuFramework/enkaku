@@ -44,12 +44,10 @@ describe('Stream crash cleanup', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Read the error response
     const msg = await transports.client.read()
     expect(msg.value?.payload.typ).toBe('error')
     expect(msg.value?.payload.rid).toBe('s1')
 
-    // Handler error event should have been emitted
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(errorHandler).toHaveBeenCalled()
     expect(errorHandler).toHaveBeenCalledWith(
@@ -103,12 +101,10 @@ describe('Stream crash cleanup', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Read the error response
     const msg = await transports.client.read()
     expect(msg.value?.payload.typ).toBe('error')
     expect(msg.value?.payload.rid).toBe('c1')
 
-    // Handler error event should have been emitted
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(errorHandler).toHaveBeenCalled()
     expect(errorHandler).toHaveBeenCalledWith(

@@ -345,7 +345,6 @@ describe('executeHandler()', () => {
       }),
       { rid: '1' },
     )
-    // Original error details are logged server-side even though client gets generic message
     expect(logger.warn).toHaveBeenCalledWith(
       'handler {procedure} (rid={rid}) threw: {message}',
       expect.objectContaining({

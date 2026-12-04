@@ -26,7 +26,6 @@ test('sign and verify token', async () => {
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  // Native whenever the installed package carries a binary for this platform.
   const backend = existsSync(napiBindingPath()) ? 'napi' : 'node'
   await page.getByText(`Crypto backend: ${backend}`).waitFor()
   await page.getByText('Sign token').click()

@@ -27,8 +27,6 @@ describe('dispose with an in-flight auth check', () => {
     })
     const handlers = { 'test/request': handler } as unknown as ProcedureHandlers<Protocol>
 
-    // Blocks the request's access check, so `process()` is still in flight — no
-    // controller registered yet — when dispose() runs.
     const gate = defer<void>()
     const transports = new DirectTransports<
       AnyServerMessageOf<Protocol>,
@@ -59,21 +57,16 @@ describe('dispose with an in-flight auth check', () => {
     })
     await transports.client.write(requestMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // The access check is blocked at the gate.
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(handlerStarted).toBe(false)
 
     const disposed = server.dispose()
-    // Let the disposer reach its awaits, then let the access check through.
     await new Promise((resolve) => setTimeout(resolve, 10))
     gate.resolve()
     await disposed
 
-    // Give anything the disposer failed to wait for a chance to surface.
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // The handler must not be running with a never-aborted signal now that
-    // dispose() has returned: either it never started, or it was aborted.
     expect({ started: handlerStarted, aborted: handlerSignal?.aborted ?? false }).toEqual({
       started: true,
       aborted: true,

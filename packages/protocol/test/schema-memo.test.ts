@@ -23,7 +23,6 @@ describe('message schema memoization', () => {
     const protocol = createProtocol()
     const schema = createClientMessageSchema(protocol)
     expect(createClientMessageSchema(protocol)).toBe(schema)
-    // Default type is 'any'
     expect(createClientMessageSchema(protocol, 'any')).toBe(schema)
     expect(createClientMessageSchema(protocol, 'signed')).not.toBe(schema)
     expect(createClientMessageSchema(protocol, 'signed')).toBe(

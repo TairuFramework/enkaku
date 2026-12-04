@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { ClientTransport, createTransportStream, ResponseError } from '../src/index.js'
 
-// Minimal protocol for testing
 const protocol = {
   'test/event': { type: 'event', data: { type: 'object' } },
   'test/request': { type: 'request', result: { type: 'string' } },
@@ -101,7 +100,6 @@ describe('createTransportStream()', () => {
     }
     expect(eventRequest.url).toBe('http://localhost/rpc')
     expect(JSON.parse(eventRequest.body)).toEqual(eventMsg)
-    // No enkaku-session-id header for events
     expect(eventRequest.headers['enkaku-session-id']).toBeUndefined()
 
     await writer.close()
@@ -184,7 +182,6 @@ describe('createTransportStream()', () => {
       code: 'EK_HTTP_REQUEST_FAILED',
     })
 
-    // The shared readable survives — a subsequent call still works
     await writer.write({
       payload: { typ: 'request', rid: 'r2', prc: 'test/request' },
     } as unknown as ClientMessage)
@@ -223,11 +220,9 @@ describe('createTransportStream() SSE session handling', () => {
         headers: Object.fromEntries(req.headers.entries()),
       })
 
-      // First fetch is the SSE-creating POST (stream/channel with accept: text/event-stream)
       if (fetchCallCount === 1) {
         return createSSEResponse('session-123')
       }
-      // Subsequent fetches are normal POSTs
       return new Response(null, { status: 204 })
     }) as typeof fetch
 
@@ -239,15 +234,12 @@ describe('createTransportStream() SSE session handling', () => {
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
-    // Should have made 1 fetch call: POST that creates SSE session (message is sent in the body)
     expect(fetchCallCount).toBe(1)
     const [streamRequest] = requests
     if (streamRequest == null) {
       throw new Error('expected a recorded request')
     }
-    // The request should be a POST (not GET)
     expect(streamRequest.method).toBe('POST')
-    // The request should include accept: text/event-stream
     expect(streamRequest.headers.accept).toBe('text/event-stream')
 
     await writer.close()
@@ -264,24 +256,20 @@ describe('createTransportStream() SSE session handling', () => {
         headers: Object.fromEntries(req.headers.entries()),
       })
 
-      // First POST creates the SSE session
       if (fetchCallCount === 1) {
         return createSSEResponse('session-456')
       }
-      // Subsequent POSTs
       return new Response(null, { status: 204 })
     }) as typeof fetch
 
     const stream = createTransportStream<Protocol>({ url: 'http://localhost/rpc' })
 
     const writer = stream.writable.getWriter()
-    // First message creates the session
     const streamMsg1 = {
       payload: { typ: 'stream', prc: 'test/stream' },
     } as unknown as ClientMessage
     await writer.write(streamMsg1)
 
-    // Second message should include the session ID
     const streamMsg2 = {
       payload: { typ: 'stream', prc: 'test/stream' },
     } as unknown as ClientMessage
@@ -292,7 +280,6 @@ describe('createTransportStream() SSE session handling', () => {
     if (secondRequest == null) {
       throw new Error('expected a second recorded request')
     }
-    // Second POST should include session ID header
     expect(secondRequest.headers['enkaku-session-id']).toBe('session-456')
 
     await writer.close()
@@ -316,22 +303,18 @@ describe('createTransportStream() SSE session handling', () => {
     const stream = createTransportStream<Protocol>({ url: 'http://localhost/rpc' })
 
     const writer = stream.writable.getWriter()
-    // First: channel message creates the session
     const channelMsg = {
       payload: { typ: 'channel', prc: 'test/channel', data: 'init' },
     } as unknown as ClientMessage
     await writer.write(channelMsg)
 
-    // Second: stream message should reuse the same session
     const streamMsg = {
       payload: { typ: 'stream', prc: 'test/stream' },
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
     expect(fetchCallCount).toBe(2)
-    // First had no session ID (it created the session)
     expect(sessionIDs[0]).toBeUndefined()
-    // Second should use the shared session
     expect(sessionIDs[1]).toBe('shared-session')
 
     await writer.close()
@@ -358,14 +341,12 @@ describe('createTransportStream() SSE message reception', () => {
 
     const stream = createTransportStream<Protocol>({ url: 'http://localhost/rpc' })
 
-    // Trigger SSE connection by sending a stream message
     const writer = stream.writable.getWriter()
     const streamMsg = {
       payload: { typ: 'stream', prc: 'test/stream' },
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
-    // Wait for SSE messages to be parsed and enqueued
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     const reader = stream.readable.getReader()
@@ -443,7 +424,6 @@ describe('createTransportStream() null response body', () => {
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
-    // Wait for consumeSSEStream to process
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     const reader = stream.readable.getReader()
@@ -487,7 +467,6 @@ describe('createTransportStream() SSE disconnect handling', () => {
     globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(input, init)
       acceptHeaders.push(req.headers.get('accept'))
-      // Every SSE connect immediately ends, simulating a flapping server
       return createSSEResponse(`session-${acceptHeaders.length}`, [], { close: true })
     }) as typeof fetch
 
@@ -498,10 +477,8 @@ describe('createTransportStream() SSE disconnect handling', () => {
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
-    // Let the first session drop be processed
     await new Promise((resolve) => setTimeout(resolve, 20))
 
-    // Next stream message must open a fresh SSE session (accept: text/event-stream)
     await writer.write(streamMsg)
     expect(acceptHeaders).toEqual(['text/event-stream', 'text/event-stream'])
   })
@@ -523,8 +500,7 @@ describe('createTransportStream() SSE buffer cap', () => {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           const encoder = new TextEncoder()
-          controller.enqueue(encoder.encode(':\n\n')) // header flush
-          // Un-terminated data line (no trailing \n\n) far larger than the cap.
+          controller.enqueue(encoder.encode(':\n\n'))
           controller.enqueue(encoder.encode(`data: ${'x'.repeat(500)}`))
         },
       })
@@ -541,7 +517,6 @@ describe('createTransportStream() SSE buffer cap', () => {
     const writer = stream.writable.getWriter()
     const reader = stream.readable.getReader()
 
-    // A stream message opens the SSE session and starts consuming the response.
     await writer.write({
       payload: { typ: 'stream', rid: 's1', prc: 'test/stream' },
     } as ClientMessage)
@@ -625,7 +600,6 @@ describe('ClientTransport', () => {
       const body = JSON.parse(await req.text()) as { payload: { typ: string } }
       calls.push(`fetch:${body.payload.typ}`)
       if (body.payload.typ === 'channel') {
-        // Hold the channel POST open: the SSE session is not established yet.
         await new Promise<void>((resolve) => {
           releaseChannel = resolve
         })
@@ -636,7 +610,6 @@ describe('ClientTransport', () => {
 
     const transport = new ClientTransport<Protocol>({ url: 'http://localhost/rpc' })
 
-    // The natural client usage: createChannel() immediately followed by send().
     const opened = transport.write({
       payload: { typ: 'channel', rid: 'c1', prc: 'test/channel' },
     } as unknown as ClientMessage)
@@ -645,8 +618,6 @@ describe('ClientTransport', () => {
     } as unknown as ClientMessage)
 
     await new Promise((resolve) => setTimeout(resolve, 20))
-    // The channel POST is still in flight, so the server has no controller for
-    // c1 yet — the send POST must not have been issued.
     expect(calls).toEqual(['fetch:channel'])
 
     releaseChannel?.()
@@ -683,7 +654,6 @@ describe('ClientTransport', () => {
       'Transport request failed with status 500 (Internal Server Error)',
     )
 
-    // The failed write must not poison the serialization chain nor the transport.
     await transport.write({
       payload: { typ: 'request', rid: 'r1', prc: 'test/request' },
     } as unknown as ClientMessage)

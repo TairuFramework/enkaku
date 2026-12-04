@@ -28,13 +28,7 @@ describe('standalone', () => {
       const client = standalone<Protocol>({ test: handler }, { identity })
 
       await client.sendEvent('test', { data: { hello: 'world' } })
-      // sendEvent is fire-and-forget; the authenticated server processes the event
-      // asynchronously (verify + replay check), so wait for the handler to run.
       await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
-      // The client now stamps a random jti and current iat onto every signed
-      // message (replay protection), so the exact signed payload can't be
-      // precomputed. Capture the claims the client actually used and rebuild the
-      // expected signed message from them to still assert the full payload.
       const firstCall = handler.mock.calls[0]
       if (firstCall == null) {
         throw new Error('expected handler to have been called')

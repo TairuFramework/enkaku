@@ -79,17 +79,13 @@ describe('transport failure mid-call produces no unhandled errors', () => {
     })
 
     const request = client.request('wait')
-    // Let the request reach the server handler
     await new Promise((resolve) => setTimeout(resolve, 100))
 
-    // Hard failure on both ends mid-call
     clientSocket.destroy(new Error('connection reset'))
     serverSocket.destroy(new Error('connection reset'))
 
-    // The in-flight call must reject instead of hanging
     await expect(request).rejects.toBeInstanceOf(Error)
 
-    // Both sides must dispose cleanly (server read loop settled via Task 4)
     await client.dispose()
     await server.dispose()
     netServer.close()

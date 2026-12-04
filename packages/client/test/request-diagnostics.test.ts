@@ -28,7 +28,6 @@ function setup(delayMs = 0, abortDelayMs = 0) {
               controller.close()
               return
             }
-            // Reproduce a result racing an abort still in transit.
             if (next.value.payload.typ === 'abort' && abortDelayMs > 0) {
               await new Promise<void>((resolve) => setTimeout(resolve, abortDelayMs))
             }

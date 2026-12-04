@@ -117,14 +117,12 @@ describe('MessageTransport', () => {
     const { port1, port2 } = new MessageChannel()
     const transport = new MessageTransport<string, string>({ port: port1 as unknown as PortSource })
 
-    // Write a message via the transport
     const received = new Promise<string>((resolve) => {
       port2.on('message', resolve)
     })
     await transport.write('outgoing')
     expect(await received).toBe('outgoing')
 
-    // Read a message via the transport
     port2.postMessage('incoming')
     const result = await transport.read()
     expect(result.value).toBe('incoming')
@@ -166,7 +164,6 @@ describe('MessageTransport disposal', () => {
     })
     const closeSpy = vi.spyOn(port1, 'close')
 
-    // Materialize the stream and start a read that has nothing to consume
     const pendingRead = transport.read()
 
     await transport.dispose()

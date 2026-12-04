@@ -29,8 +29,6 @@ describe('SocketTransport dispose() vs a peer that never reads', () => {
     const { server, socketPath } = await createTestServer()
     const connectionPromise = waitForConnection(server)
 
-    // Captured via a function source, the same shape a reconnecting client
-    // uses -- the test needs a handle on the raw Socket to assert destroyed.
     let clientSocket: NetSocket | undefined
     const transport = new SocketTransport<unknown, { n: number; payload?: string }>({
       socket: async () => {
@@ -39,23 +37,13 @@ describe('SocketTransport dispose() vs a peer that never reads', () => {
       },
     })
 
-    // A small write establishes the connection and proves the round-trip
-    // works before the peer goes silent.
     const firstWrite = transport.write({ n: 1 })
     const serverSocket = await connectionPromise
     await firstWrite
-    // The server accepts the connection and never calls resume() or attaches
-    // a 'data' listener -- it never reads. There is therefore no 'drain'
-    // coming once the client's own send buffer fills.
 
     const bigPayload = 'x'.repeat(8 * 1_048_576)
-    // Deliberately unawaited: this write is the one that gets stuck awaiting
-    // 'drain' forever. That is this bug's signature -- not a rejection, a
-    // write that never settles.
     void transport.write({ n: 2, payload: bigPayload }).catch(() => {})
 
-    // Give the big write a moment to actually hit backpressure before
-    // disposing, so the race below genuinely exercises the stuck-drain path.
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     await expect(
@@ -67,8 +55,6 @@ describe('SocketTransport dispose() vs a peer that never reads', () => {
       ]),
     ).resolves.toBeUndefined()
 
-    // The peer never observes a FIN it never reads -- that part is
-    // unwinnable from the client. But the client's own socket must be gone.
     expect(clientSocket?.destroyed).toBe(true)
 
     serverSocket.destroy()

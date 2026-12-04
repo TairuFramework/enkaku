@@ -18,9 +18,7 @@ type Protocol = typeof protocol
 describe('Invalid channel send', () => {
   test('replies EK08 and emits invalidMessage for a send with an invalid value', async () => {
     const handler = vi.fn(async (ctx: { readable: ReadableStream<string> }) => {
-      // Keep the channel open so a controller exists for the send's rid.
       for await (const _value of ctx.readable) {
-        // drain
       }
       return 'done'
     })
@@ -42,7 +40,6 @@ describe('Invalid channel send', () => {
       invalidEvents.push(event)
     })
 
-    // Open the channel so a controller is registered for rid 'c1'.
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -54,7 +51,6 @@ describe('Invalid channel send', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Send a value that violates the send schema (number, not string).
     await transports.client.write(
       createUnsignedToken({
         payload: {

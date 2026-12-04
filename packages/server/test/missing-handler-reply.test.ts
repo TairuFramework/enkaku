@@ -5,12 +5,6 @@ import { describe, expect, test } from 'vitest'
 
 import { type ProcedureHandlers, serve } from '../src/index.js'
 
-// Regression: a request for a procedure with no registered handler must reply
-// with an error so the client rejects, rather than leaving it to hang until its
-// own timeout. `handleRequest` returns a synchronous Error in that case (the
-// handler never starts, so nothing is sent from `executeHandler`); before the
-// fix, `processHandler`'s `returned instanceof Error` branch emitted a local
-// event but never sent the error payload to the client.
 describe('missing handler reply', () => {
   const protocol = {
     known: {

@@ -246,7 +246,6 @@ describe('encryption policy enforcement', () => {
       identity: signer,
       encryptionPolicy: 'required',
       accessRules: {
-        // Override: this procedure doesn't need encryption
         test: { allow: true, encryption: 'none' },
       },
       transport: transports.server,

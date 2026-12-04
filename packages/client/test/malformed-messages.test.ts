@@ -9,7 +9,6 @@ const protocol = {
 } as const satisfies ProtocolDefinition
 type Protocol = typeof protocol
 
-/** Rejects if the promise has not settled within `ms`. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     promise,
@@ -27,13 +26,10 @@ describe('client read loop resilience', () => {
     >()
     const client = new Client<Protocol>({ transport: transports.client })
 
-    // Server sends a result for rid "__proto__". Object.prototype is truthy, so a
-    // plain-object controller map hands it back and `controller.error` blows up.
     await transports.server.write({
       payload: { typ: 'result', rid: '__proto__', val: 'boom' },
     } as unknown as AnyServerMessageOf<Protocol>)
 
-    // Drive a real request through the same read loop. It must still complete.
     const call = client.request('test/request', { id: 'r1' })
     const received = await transports.server.read()
     expect(received.value?.payload.rid).toBe('r1')
@@ -57,8 +53,6 @@ describe('client read loop resilience', () => {
     const call = client.request('test/request', { id: 'r1' })
     await transports.server.read()
 
-    // `error` payloads run RequestError.fromPayload; a payload shaped to make it
-    // throw must not take the read loop down with it.
     await transports.server.write({
       payload: {
         typ: 'error',
@@ -69,7 +63,6 @@ describe('client read loop resilience', () => {
       },
     } as unknown as AnyServerMessageOf<Protocol>)
 
-    // Loop is alive: a second request still round-trips.
     const call2 = client.request('test/request', { id: 'r2' })
     const received = await transports.server.read()
     expect(received.value?.payload.rid).toBe('r2')

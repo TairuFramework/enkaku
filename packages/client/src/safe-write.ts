@@ -12,28 +12,9 @@ export type SafeWriteParams = {
   signal: AbortSignal
   request?: ClientEvents['requestWritten']
   onWritten?: () => void
-  /**
-   * Called with the raw transport error when a write fails for a reason that
-   * is NOT a benign teardown. Benign teardown errors are absorbed as
-   * `writeDropped` events and do NOT invoke this callback. The callback is
-   * the client's hook to propagate the failure into the per-rid controller so
-   * the request/stream/channel promise rejects rather than hanging.
-   */
   onFailure?: (error: Error) => void
 }
 
-/**
- * Send a client message through the transport. Classifies any failure as
- * either a benign teardown (swallowed → `writeDropped` event) or a real
- * transport failure (`writeFailed` event + `onFailure` hook for per-call
- * surfacing).
- *
- * Rejects only for rid-less messages (events). A rid-bearing message already
- * surfaces its failure through `onFailure`, which aborts the per-rid
- * controller so the awaited call rejects there. A rid-less message has no
- * controller, so throwing is the only way its caller can learn the write
- * failed.
- */
 export async function safeWrite(params: SafeWriteParams): Promise<void> {
   const { transport, message, rid, events, signal, onFailure } = params
   try {

@@ -36,7 +36,6 @@ describe('Channel send authorization', () => {
       transport: transports.server,
     })
 
-    // Send to non-existent channel - should be ignored
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -48,7 +47,6 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Give time for processing
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(receivedValues).toEqual([])
@@ -82,7 +80,6 @@ describe('Channel send authorization', () => {
     })
     const handlerErrorEvent = server.events.once('handlerError')
 
-    // Establish channel with valid signed token
     const channelMsg = await signer.signToken({
       payload: {
         typ: 'channel',
@@ -95,10 +92,8 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Give time for channel to be established
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Send unsigned message - should be rejected
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -110,7 +105,6 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Should receive error
     const errorMsg = await transports.client.read()
     expect(errorMsg.value?.payload.typ).toBe('error')
     expect(errorMsg.value?.payload.rid).toBe('ch1')
@@ -127,7 +121,6 @@ describe('Channel send authorization', () => {
       }),
     )
 
-    // Value should not have been received by handler
     expect(receivedValues).toEqual([])
 
     await server.dispose()
@@ -158,7 +151,6 @@ describe('Channel send authorization', () => {
       transport: transports.server,
     })
 
-    // Establish channel with valid signed token
     const channelMsg = await signer.signToken({
       payload: {
         typ: 'channel',
@@ -171,10 +163,8 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Give time for channel to be established
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Send signed message from the same identity that opened the channel
     const sendMsg = await signer.signToken({
       payload: {
         typ: 'send',
@@ -186,10 +176,8 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Give time for processing
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Value should have been received by handler
     expect(receivedValues).toContain('hello from owner')
 
     await server.dispose()
@@ -222,7 +210,6 @@ describe('Channel send authorization', () => {
     })
     const handlerErrorEvent = server.events.once('handlerError')
 
-    // Establish channel with valid signed token
     const channelMsg = await signer.signToken({
       payload: {
         typ: 'channel',
@@ -235,10 +222,8 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Give time for channel to be established
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Send signed message from a different identity
     const sendMsg = await otherIdentity.signToken({
       payload: {
         typ: 'send',
@@ -250,12 +235,10 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    // Should receive error
     const errorMsg = await transports.client.read()
     expect(errorMsg.value?.payload.typ).toBe('error')
     expect(errorMsg.value?.payload.rid).toBe('ch1')
 
-    // Value should not have been received by handler
     expect(receivedValues).toEqual([])
 
     const emitted = await handlerErrorEvent
@@ -292,7 +275,6 @@ describe('Channel send authorization', () => {
       transport: transports.server,
     })
 
-    // Establish channel
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -304,10 +286,8 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Give time for channel to be established
     await new Promise((resolve) => setTimeout(resolve, 50))
 
-    // Send unsigned message in public mode - should work
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -319,7 +299,6 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    // Give time for processing
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(receivedValues).toContain('hello public')

@@ -44,9 +44,7 @@ describe('Server lifecycle events', () => {
       }) as AnyClientMessageOf<Protocol>,
     )
 
-    // Drain the result
     await transports.client.read()
-    // Allow the server's .then() continuations (handlerEnd) to flush
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     expect(start).toHaveBeenCalledWith(
@@ -103,7 +101,6 @@ describe('Server lifecycle events', () => {
     const aborted = vi.fn()
     server.events.on('handlerAbort', aborted)
 
-    // Send a real request so server creates a controller for rid 'r1'
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -113,11 +110,9 @@ describe('Server lifecycle events', () => {
         },
       }) as AnyClientMessageOf<Protocol>,
     )
-    // Wait for the handler to start
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(handler).toHaveBeenCalled()
 
-    // Now send the abort for the real rid
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -127,7 +122,6 @@ describe('Server lifecycle events', () => {
         },
       }) as AnyClientMessageOf<Protocol>,
     )
-    // Allow abort handling to propagate
     await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(aborted).toHaveBeenCalledWith({ rid: 'r1', reason: 'Close' })

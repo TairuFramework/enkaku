@@ -39,7 +39,6 @@ describe('Server resource limits', () => {
       limits: { maxControllers: 2 },
     })
 
-    // Send 3 requests - only 2 should be accepted
     await transports.client.write(
       createUnsignedToken({
         payload: {
@@ -68,16 +67,13 @@ describe('Server resource limits', () => {
       }) as AnyClientMessageOf<Protocol>,
     )
 
-    // Wait for r3 rejection
     const r3Error = await transports.client.read()
     expect(r3Error.value?.payload.typ).toBe('error')
     expect(r3Error.value?.payload.rid).toBe('r3')
     expect((r3Error.value?.payload as Record<string, unknown> | undefined)?.msg).toContain('limit')
 
-    // Only 2 handlers should have been called
     expect(handlerCalls).toEqual(['r1', 'r2'])
 
-    // Complete handlers
     resolvers.get('r1')?.()
     resolvers.get('r2')?.()
 
@@ -118,7 +114,6 @@ describe('Server resource limits', () => {
       limits: { maxConcurrentHandlers: 2, maxControllers: 10 },
     })
 
-    // Send 3 requests
     await transports.client.write(
       createUnsignedToken({ payload: { typ: 'request', prc: 'tracked', rid: 'r1', prm: 'first' } }),
     )
@@ -131,7 +126,6 @@ describe('Server resource limits', () => {
       createUnsignedToken({ payload: { typ: 'request', prc: 'tracked', rid: 'r3', prm: 'third' } }),
     )
 
-    // r3 should be rejected because handler limit is 2
     const r3Error = await transports.client.read()
     expect(r3Error.value?.payload.typ).toBe('error')
     expect(r3Error.value?.payload.rid).toBe('r3')
@@ -139,10 +133,8 @@ describe('Server resource limits', () => {
       'handler limit',
     )
 
-    // Only first two handlers should have started
     expect(handlerStarts).toEqual(['first', 'second'])
 
-    // Complete handlers
     resolvers.get('first')?.()
     resolvers.get('second')?.()
 

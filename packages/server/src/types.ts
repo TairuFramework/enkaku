@@ -19,7 +19,6 @@ import type { HandlerError } from './error.js'
 
 export type InvocationCaller = {
   iss: string
-  /** Caller-asserted until verifyDelegation() returns true. */
   sub?: string
 }
 
@@ -204,8 +203,6 @@ export type ServerEvents = {
   disposing: { reason?: unknown }
   handlerAbort: {
     rid: string
-    // Widened to `unknown`: this now also carries reasons from `requestAborted`,
-    // a transport-defined event whose `reason` is opaque to the server.
     reason: unknown
   }
   handlerEnd: { rid: string; procedure: string }
@@ -232,7 +229,6 @@ export type HandlerContext<Protocol extends ProtocolDefinition> = {
   events: ServerEmitter
   handlers: ProcedureHandlers<Protocol>
   logger: Logger
-  /** True when the procedure's payloads must never be logged. */
   redact?: (procedure: string) => boolean
   send: (payload: AnyServerPayloadOf<Protocol>, options?: { rid?: string }) => Promise<void>
   signal: AbortSignal

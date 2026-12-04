@@ -18,12 +18,10 @@ describe('session limits', () => {
   test('rejects session creation when maxSessions is reached', async () => {
     const bridge = createServerBridge({ maxSessions: 1 })
 
-    // First POST creates session
     const res1 = await bridge.handleRequest(createStreamPost('r1'))
     expect(res1.status).toBe(200)
     expect(res1.headers.get('enkaku-session-id')).toBeTruthy()
 
-    // Second POST without session ID tries to create new session — rejected
     const res2 = await bridge.handleRequest(createStreamPost('r2'))
     expect(res2.status).toBe(503)
     const body = await res2.json()
@@ -38,15 +36,11 @@ describe('session limits', () => {
         sessionTimeoutMs: 1000,
       })
 
-      // Create a session
       const res1 = await bridge.handleRequest(createStreamPost('r1'))
       expect(res1.status).toBe(200)
 
-      // Advance past timeout — cleanup interval fires at multiples of sessionTimeoutMs (1000ms),
-      // and session expires when now - lastAccess > sessionTimeoutMs, so we need to reach t=2000
       vi.advanceTimersByTime(2500)
 
-      // Session should have been cleaned up; new session accepted
       const res2 = await bridge.handleRequest(createStreamPost('r2'))
       expect(res2.status).toBe(200)
     } finally {
@@ -62,21 +56,16 @@ describe('session limits', () => {
         sessionTimeoutMs: 1000,
       })
 
-      // Create session
       const res1 = await bridge.handleRequest(createStreamPost('r1'))
       const sessionID = res1.headers.get('enkaku-session-id') as string
 
-      // Advance partway (800ms)
       vi.advanceTimersByTime(800)
 
-      // Access session with another stream POST — refreshes timeout
       const res2 = await bridge.handleRequest(createStreamPost('r2', sessionID))
       expect(res2.status).toBe(204)
 
-      // Advance another 800ms (1600ms total, but only 800ms since refresh)
       vi.advanceTimersByTime(800)
 
-      // Should NOT be cleaned up yet — try to create new session, should fail
       const res3 = await bridge.handleRequest(createStreamPost('r3'))
       expect(res3.status).toBe(503)
     } finally {
@@ -100,7 +89,6 @@ describe('session limits', () => {
 
       vi.advanceTimersByTime(1100)
 
-      // Server pushes a stream value for r1 — this must refresh lastAccess.
       const writer = bridge.stream.writable.getWriter()
       await writer.write({
         payload: { typ: 'receive', rid: 'r1', val: 'tick' },
@@ -109,8 +97,6 @@ describe('session limits', () => {
 
       vi.advanceTimersByTime(900)
 
-      // Only 900ms since the SSE write, so the session must still be alive:
-      // a new session request hits maxSessions and is refused.
       const res2 = await bridge.handleRequest(createStreamPost('r2'))
       expect(res2.status).toBe(503)
     } finally {

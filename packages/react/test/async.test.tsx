@@ -3,7 +3,6 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { useAsyncResource, useCall } from '../src/index.js'
 
-/** A promise plus its resolve/reject, for driving hook timing from the test. */
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void
@@ -76,7 +75,6 @@ describe('useCall', () => {
 
     current = deferred<string>()
     rerender({ key: 2 })
-    // Prior data cleared while the new run is in flight.
     expect(result.current).toEqual({ data: null, error: null, loading: true })
 
     await act(async () => {
@@ -105,7 +103,6 @@ describe('useCall', () => {
     })
     expect(result.current.data).toBe('B')
 
-    // A resolves after it was superseded — must be ignored.
     await act(async () => {
       a.resolve('A')
       await a.promise
@@ -158,7 +155,6 @@ describe('useCall', () => {
       resolve(7)
       await promise
     })
-    // No throw / no act warning; final state stays loading (never updated post-unmount).
     expect(result.current.loading).toBe(true)
     expect(result.current.data).toBeNull()
     expect(result.current.error).toBeNull()
@@ -234,7 +230,6 @@ describe('useAsyncResource', () => {
       resolve(resource)
       await promise
     })
-    // Late resource disposed, never stored.
     expect(result.current.resource).toBeNull()
     expect(dispose).toHaveBeenCalledTimes(1)
   })
@@ -321,7 +316,6 @@ describe('useAsyncResource', () => {
     })
     expect(() => unmount()).not.toThrow()
     expect(result.current.error).toBeNull()
-    // Let any microtask from the rejected dispose settle.
     await act(async () => {
       await Promise.resolve()
     })
@@ -338,7 +332,6 @@ describe('useAsyncResource', () => {
     })
     expect(() => unmount()).not.toThrow()
     expect(result.current.error).toBeNull()
-    // Let any microtask from the rejected dispose settle.
     await act(async () => {
       await Promise.resolve()
     })
@@ -367,7 +360,7 @@ describe('useAsyncResource', () => {
     const resourceB = { [Symbol.asyncDispose]: disposeB }
     const aDeferred = deferred<typeof resourceA>()
     const bDeferred = deferred<typeof resourceB>()
-    let whichDeferred = 0 // 0 for A, 1 for B
+    let whichDeferred = 0
     const { result, rerender } = renderHook(
       ({ key }: { key: number }) =>
         useAsyncResource(
@@ -377,12 +370,9 @@ describe('useAsyncResource', () => {
       { initialProps: { key: 1 } },
     )
 
-    // A is now pending on key: 1
     whichDeferred = 1
     rerender({ key: 2 })
-    // B is now pending on key: 2, A is still pending but superseded
 
-    // Resolve B first
     await act(async () => {
       bDeferred.resolve(resourceB)
       await bDeferred.promise
@@ -390,15 +380,12 @@ describe('useAsyncResource', () => {
     expect(result.current.resource).toBe(resourceB)
     expect(disposeB).not.toHaveBeenCalled()
 
-    // Now resolve the still-pending A late
     await act(async () => {
       aDeferred.resolve(resourceA)
       await aDeferred.promise
     })
 
-    // A should be disposed since it was superseded
     expect(disposeA).toHaveBeenCalledTimes(1)
-    // B should still be current and retained
     expect(result.current.resource).toBe(resourceB)
     expect(disposeB).not.toHaveBeenCalled()
   })
@@ -414,7 +401,6 @@ describe('useAsyncResource', () => {
       resolve(resource)
       await promise
     })
-    // No throw / no act warning; resource is disposed (late arrival); final state stays loading.
     expect(result.current.resource).toBeNull()
     expect(result.current.error).toBeNull()
     expect(result.current.loading).toBe(true)

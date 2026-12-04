@@ -12,11 +12,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Examples',
       collapsed: false,
-      items: [
-        'examples/stateless-http',
-        // 'examples/stateful-http',
-        'examples/authenticated-db-access',
-      ],
+      items: ['examples/stateless-http', 'examples/authenticated-db-access'],
     },
     {
       type: 'category',

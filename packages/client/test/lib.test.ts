@@ -339,11 +339,6 @@ describe('Client', () => {
 
       const eventRead = await transports.server.read()
       expect(eventRead.done).toBe(false)
-      // The client now stamps a random jti and current iat onto every signed
-      // message (replay protection, see replay-claims.test.ts), so the exact
-      // signed payload can't be precomputed ahead of time. Instead, capture
-      // the claims the client actually used and rebuild the expected signed
-      // message from them to still assert the full signed payload matches.
       const actualPayload = eventRead.value?.payload as Record<string, unknown>
       expect(typeof actualPayload.jti).toBe('string')
       expect(typeof actualPayload.iat).toBe('number')
@@ -640,11 +635,9 @@ describe('Client', () => {
       >()
       const client = new Client<Protocol>({ logger, transport: transports.client })
 
-      // Send a result for an unknown rid
       await transports.server.write(
         unsignedToken({ payload: { typ: 'result', rid: 'unknown-rid', val: 'OK' } }),
       )
-      // Give the read loop time to process
       await new Promise((resolve) => setTimeout(resolve, 50))
 
       expect(logger.warn).toHaveBeenCalledWith('controller not found for request {rid}', {

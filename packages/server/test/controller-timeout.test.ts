@@ -11,7 +11,6 @@ describe('Controller timeout cleanup', () => {
     const limiter = createResourceLimiter({ controllerTimeoutMs: 50 })
     limiter.addController('r1')
 
-    // Wait for the timeout to expire
     await new Promise((resolve) => setTimeout(resolve, 100))
 
     const expired = limiter.getExpiredControllers()
@@ -33,7 +32,6 @@ describe('Controller timeout cleanup', () => {
       handlerAbortSignal = ctx.signal
       return new Promise<string>((resolve) => {
         handlerResolve.push(resolve)
-        // Listen for abort so the promise can settle
         ctx.signal.addEventListener('abort', () => resolve('aborted'))
       })
     })
@@ -63,11 +61,9 @@ describe('Controller timeout cleanup', () => {
       }) as AnyClientMessageOf<Protocol>,
     )
 
-    // Wait for handler to start
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(handler).toHaveBeenCalled()
 
-    // Wait for timeout and cleanup interval to fire
     await new Promise((resolve) => setTimeout(resolve, 200))
 
     expect(timeoutHandler).toHaveBeenCalledWith({ rid: 'r1' })

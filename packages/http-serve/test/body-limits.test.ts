@@ -34,8 +34,6 @@ describe('request body size limits', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: stream,
-        // undici requires duplex: 'half' for a streaming request body; the field
-        // is not in every TS lib.dom version, so widen the init type locally.
         duplex: 'half',
       } as RequestInit & { duplex: 'half' }),
     )

@@ -22,10 +22,6 @@ type Protocol = typeof protocol
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/**
- * Race `promise` against a deadline, CLEARING the loser's timer -- otherwise these
- * very tests leak the armed timers that the timer-leak tests below count.
- */
 async function settlesWithin<T>(promise: Promise<T>, ms: number, onTimeout: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -40,14 +36,6 @@ async function settlesWithin<T>(promise: Promise<T>, ms: number, onTimeout: T): 
   }
 }
 
-/**
- * A transport whose `read()` never settles (so the read loop parks and the entry
- * stays in the server's handling list) and whose `dispose()` behaviour is chosen
- * per test. `dispose` is memoised the way a real `Disposer` is: a second call
- * hands back the very same promise, so a `dispose()` that never settles never
- * settles for ANY caller -- which is precisely what makes an unbounded `await` on
- * it in the shutdown backstop hang forever.
- */
 function hostileTransport(settle: 'never' | 'immediate'): {
   transport: ServerTransportOf<Protocol>
   disposeCalls: () => number
@@ -67,12 +55,6 @@ function hostileTransport(settle: 'never' | 'immediate'): {
   return { transport, disposeCalls: () => calls }
 }
 
-/**
- * Observe real timer handles through the globals used by the server. Vitest uses
- * cached timer functions for its task-update throttle; process-wide resource
- * counts include that unrelated timer, which can rearm between measurements.
- * Keep real time and require every created handle to be explicitly cleared.
- */
 function observeTimers() {
   const timeout = vi.spyOn(globalThis, 'setTimeout')
   const interval = vi.spyOn(globalThis, 'setInterval')
@@ -80,8 +62,6 @@ function observeTimers() {
   const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
   return {
     expectCleared(timeouts: number, intervals: number) {
-      // Exact counts ensure that these assertions actually observe the server's
-      // disposal deadlines and controller-cleanup intervals.
       expect(timeout).toHaveBeenCalledTimes(timeouts)
       expect(interval).toHaveBeenCalledTimes(intervals)
       for (const result of timeout.mock.results) {
@@ -103,16 +83,6 @@ function observeTimers() {
 }
 
 describe('a transport whose dispose() never settles cannot hang the server', () => {
-  // CRITICAL. `handleMessages`' own disposer bounds its `transport.dispose()` by
-  // `cleanupTimeoutMs`, which is what keeps `Server.handle()` from hanging. But
-  // that inner bound is armed only AFTER the pending/running drains, i.e. strictly
-  // later than the outer `cleanupTimeoutMs` bound `Server.dispose()` arms at t=0 --
-  // and the two are EQUAL. So the outer one always fires first, `gracefulDone` is
-  // false, the handling entry has NOT yet been spliced out, and the force path runs
-  // with the entry still present. If that force path does a bare
-  // `await handling.transport.dispose()`, it re-awaits the same never-settling
-  // deferred and `Server.dispose()` hangs FOREVER -- the bound added to protect
-  // `handle()` having created an unbounded wait in `dispose()`.
   test('handle() AND dispose() both settle against a never-settling transport.dispose()', async () => {
     const { transport, disposeCalls } = hostileTransport('never')
 
@@ -135,22 +105,14 @@ describe('a transport whose dispose() never settles cannot hang the server', () 
       2000,
       'still-hanging' as const,
     )
-    // Pre-fix this is 'still-hanging': the force path's bare
-    // `await handling.transport.dispose()` never returns.
     expect(disposeOutcome).toBe('disposed')
 
-    // And `handle()` itself settled too, on the inner bound.
     await settlesWithin(handling, 500, undefined)
     expect(handleSettled).toBe(true)
 
     expect(disposeCalls()).toBeGreaterThan(0)
   })
 
-  // CRITICAL. The force path is the backstop the whole shutdown premise rests on,
-  // so it must dispose EVERY transport still in the handling list -- it cannot let
-  // one hostile transport starve the ones after it. A serial
-  // `for (...) await handling.transport.dispose()` does exactly that: it parks on
-  // the first never-settling dispose and the second transport is never closed.
   test('force disposal reaches every handled transport, even behind a hostile one', async () => {
     const hostile = hostileTransport('never')
     const healthy = hostileTransport('immediate')
@@ -162,8 +124,6 @@ describe('a transport whose dispose() never settles cannot hang the server', () 
       limits: { cleanupTimeoutMs: 100 },
     })
 
-    // Order matters: the hostile transport is FIRST, so a serial backstop never
-    // reaches the healthy one behind it.
     server.handle(hostile.transport)
     server.handle(healthy.transport)
     expect(server.activeTransportsCount).toBe(2)
@@ -175,18 +135,12 @@ describe('a transport whose dispose() never settles cannot hang the server', () 
     )
     expect(disposeOutcome).toBe('disposed')
 
-    // Pre-fix: 0. The serial force loop is still parked on the hostile transport.
     expect(healthy.disposeCalls()).toBeGreaterThan(0)
     expect(hostile.disposeCalls()).toBeGreaterThan(0)
   })
 })
 
 describe('no cleanup timer outlives the disposal that armed it', () => {
-  // CRITICAL. `Promise.race` does not cancel the loser. `handleMessages`' disposer
-  // races `transport.dispose()` against a `cleanupTimeoutMs` timer, and
-  // `transport.dispose()` wins that race on every NORMAL disconnect -- so without a
-  // `clearTimeout`, every client hang-up leaves one live 30s timer behind while
-  // `activeTransportsCount` already reports the server fully clean.
   test('a client hang-up leaves no armed timer behind', async () => {
     const Clients = 5
     const timers = observeTimers()
@@ -219,15 +173,12 @@ describe('no cleanup timer outlives the disposal that armed it', () => {
       }
       expect(server.activeTransportsCount).toBe(Clients)
 
-      // Every client hangs up cleanly: the `next.done` route in `handleNext`.
       for (const transports of all) {
         await transports.client.dispose()
       }
       await Promise.all(handling)
 
       expect(server.activeTransportsCount).toBe(0)
-      // One disposal deadline and one controller interval per connection, all
-      // cleared. This catches an orphaned Promise.race loser even if unref'd.
       timers.expectCleared(Clients, Clients)
     } finally {
       try {
@@ -241,8 +192,6 @@ describe('no cleanup timer outlives the disposal that armed it', () => {
     }
   })
 
-  // Server.dispose() also arms a graceful-shutdown deadline. Both it and the
-  // transport disposal deadline must be cleared when the graceful path wins.
   test('Server.dispose() leaves no armed timer behind', async () => {
     const timers = observeTimers()
     const transports = new DirectTransports<
@@ -273,16 +222,6 @@ describe('no cleanup timer outlives the disposal that armed it', () => {
 })
 
 describe('the disposal drain covers an event whose access check is still in flight', () => {
-  // The `handleMessages` disposer drains the `pending` barrier first, and says it
-  // does so because "a message whose access check is still in flight has not
-  // registered its controller yet". That was false for events: `case 'event'`
-  // called `process()` WITHOUT `track()`, so in auth mode an event's in-flight
-  // access check was never in `pending` and the drain sailed straight past it --
-  // the handler then fired after `dispose()` had already resolved.
-  //
-  // Events register no controller and stay deliberately fire-and-forget and
-  // un-abortable; tracking them only makes the drain wait for their auth check,
-  // which is exactly what the disposer already claimed to do.
   test('dispose() does not resolve before an event access check completes', async () => {
     const eventProtocol = {
       'test/event': { type: 'event', data: { type: 'object' } },
@@ -297,8 +236,6 @@ describe('the disposal drain covers an event whose access check is still in flig
       handlerStarted = true
     })
 
-    // Blocks the event's access check, so `process()` is still in flight when
-    // dispose() runs.
     const gate = defer<void>()
     const transports = new DirectTransports<
       AnyServerMessageOf<EventProtocol>,
@@ -329,18 +266,14 @@ describe('the disposal drain covers an event whose access check is still in flig
     })
     await transports.client.write(eventMsg as unknown as AnyClientMessageOf<EventProtocol>)
 
-    // The access check is blocked at the gate.
     await sleep(20)
     expect(handlerStarted).toBe(false)
 
     const disposed = server.dispose()
-    // Let the disposer reach its awaits, then let the access check through.
     await sleep(10)
     gate.resolve()
     await disposed
 
-    // Pre-fix: false. The event was never tracked, so the `pending` drain did not
-    // wait for it and `dispose()` resolved with its access check still in flight.
     expect(handlerStarted).toBe(true)
 
     await transports.dispose()
