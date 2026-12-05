@@ -15,6 +15,7 @@ import type {
   ReturnOf,
   StreamProcedureDefinition,
 } from '@enkaku/protocol'
+import { ErrorCodes } from '@enkaku/protocol'
 import { createUnsignedToken, type Identity, isSigningIdentity } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { EventEmitter } from '@sozai/event'
@@ -147,6 +148,7 @@ type RequestController<Result> = AbortController &
     aborted: (signal: AbortSignal) => void
     header?: AnyHeader
     written: boolean
+    abortSignal?: AbortSignal
     readonly settled: boolean
   }
 
@@ -177,11 +179,14 @@ function createController<T>(
     result: deferred.promise,
     written: false,
     ok: (value: T) => {
-      deferred.resolve(value)
+      if (done) return
+      if (controller.abortSignal != null) deferred.reject(controller.abortSignal.reason)
+      else deferred.resolve(value)
       finish()
     },
     error: (error: RequestError) => {
-      deferred.reject(error)
+      if (done) return
+      deferred.reject(controller.abortSignal != null ? controller.abortSignal.reason : error)
       finish()
     },
     aborted: (signal: AbortSignal) => {
@@ -295,6 +300,7 @@ export type ClientParams<Protocol extends ProtocolDefinition> = {
   identity?: Identity | Promise<Identity>
   now?: () => number
   requestTimeoutMs?: number
+  abortCleanupTimeout?: number
   embedLongForm?: boolean
 }
 
@@ -323,6 +329,7 @@ export class Client<
   #transport: ClientTransportOf<Protocol>
   #events: ClientEmitter = new EventEmitter<ClientEvents>()
   #requestTimeoutMs?: number
+  #abortCleanupTimeout: number
 
   constructor(params: ClientParams<Protocol>) {
     super({
@@ -349,12 +356,19 @@ export class Client<
     this.#tracer = params.tracer ?? defaultTracer
     this.#transport = params.transport
     this.#requestTimeoutMs = params.requestTimeoutMs
+    this.#abortCleanupTimeout =
+      params.abortCleanupTimeout != null &&
+      Number.isFinite(params.abortCleanupTimeout) &&
+      params.abortCleanupTimeout >= 0
+        ? Math.min(params.abortCleanupTimeout, 2_147_483_647)
+        : 0
     this.#setupTransport()
   }
 
   #abortControllers(reason?: unknown): void {
     for (const controller of Object.values(this.#controllers)) {
       controller.abort(reason)
+      controller.aborted(controller.abortSignal ?? controller.signal)
     }
     this.#controllers = Object.create(null)
   }
@@ -507,11 +521,16 @@ export class Client<
               rid: msg.payload.rid,
               error,
             })
-            controller.error(error)
+            if (msg.payload.code === ErrorCodes.REQUEST_ABORTED && controller.abortSignal != null) {
+              controller.aborted(controller.abortSignal)
+            } else {
+              controller.error(error)
+            }
             delete this.#controllers[msg.payload.rid]
             break
           }
           case 'receive': {
+            if (controller.abortSignal != null) break
             this.#logger.trace('receive reply for {type} {procedure} with ID {rid}: {receive}', {
               type: controller.type,
               procedure: controller.procedure,
@@ -621,7 +640,14 @@ export class Client<
     const signal = providedSignal
       ? AbortSignal.any([controller.signal, providedSignal])
       : controller.signal
+    let cleanupTimer: ReturnType<typeof setTimeout> | undefined
+    const settleAbort = () => {
+      controller.aborted(signal)
+      if (this.#controllers[rid] === controller) delete this.#controllers[rid]
+    }
     const onAbort = () => {
+      if (controller.settled) return
+      controller.abortSignal = signal
       const reason = signal.reason?.name ?? signal.reason
       this.#logger.trace('abort {type} {procedure} with ID {rid} and reason: {reason}', {
         type: controller.type,
@@ -630,16 +656,24 @@ export class Client<
         reason,
       })
       this.#notifyAbort(rid, reason, controller.header, controller)
-      controller.aborted(signal)
-      if (this.#controllers[rid] === controller) {
-        delete this.#controllers[rid]
+      if (
+        this.#abortCleanupTimeout === 0 ||
+        signal.reason instanceof RequestTimeoutError ||
+        !controller.written ||
+        this.signal.aborted ||
+        this.#transport.signal.aborted
+      ) {
+        settleAbort()
+      } else {
+        cleanupTimer = setTimeout(settleAbort, this.#abortCleanupTimeout)
       }
     }
     signal.addEventListener('abort', onAbort, { once: true })
-    void controller.result.then(
-      () => signal.removeEventListener('abort', onAbort),
-      () => signal.removeEventListener('abort', onAbort),
-    )
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort)
+      clearTimeout(cleanupTimer)
+    }
+    void controller.result.then(cleanup, cleanup)
     return signal
   }
 
@@ -896,7 +930,10 @@ export class Client<
     let disposed: Promise<void> | undefined
     const dispose = (reason = 'Dispose'): Promise<void> => {
       if (disposed != null) return disposed
-      if (!controller.settled) controller.abort(reason)
+      if (!controller.settled) {
+        controller.abort(reason)
+        controller.aborted(controller.abortSignal ?? controller.signal)
+      }
       if (this.#controllers[rid] === controller) delete this.#controllers[rid]
       disposed = Promise.resolve()
       return disposed
@@ -1044,7 +1081,10 @@ export class Client<
     void call.catch(() => {})
     const dispose = (reason = 'Dispose'): Promise<void> => {
       if (disposed != null) return disposed
-      if (!controller.settled) controller.abort(reason)
+      if (!controller.settled) {
+        controller.abort(reason)
+        controller.aborted(controller.abortSignal ?? controller.signal)
+      }
       if (this.#controllers[rid] === controller) delete this.#controllers[rid]
       disposed = Promise.resolve()
       return disposed

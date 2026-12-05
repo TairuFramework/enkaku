@@ -37,6 +37,34 @@ describe('request timeout', () => {
     })
   })
 
+  test('expiry rejects immediately and sends abort without waiting for cleanup', async () => {
+    const { transports, client } = setup(1000)
+    try {
+      const call = client.request('ping')
+      const outcome = call.catch((error: unknown) => error)
+      await transports.server.read()
+      let settled = false
+      void outcome.then(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      await expect(outcome).resolves.toBeInstanceOf(RequestTimeoutError)
+      const abort = await transports.server.read()
+      expect(abort.value?.payload).toEqual({
+        typ: 'abort',
+        rid: call.id,
+        rsn: 'RequestTimeoutError',
+      })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await client.dispose()
+      await transports.dispose()
+    }
+  })
+
   test('per-call timeout overrides the construction default', async () => {
     const { transports, client } = setup(10_000)
     const reading = transports.server.read()
