@@ -157,6 +157,18 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
     }
     emitHandlerError(context.events, 'handler', error, payload)
   } finally {
-    delete context.controllers[payload.rid]
+    try {
+      if (controller?.clientAborted === true && controller.signal.reason !== 'Close') {
+        const error = new HandlerError({
+          code: ErrorCodes.REQUEST_ABORTED,
+          message: 'Request aborted',
+        })
+        await context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
+          rid: payload.rid,
+        })
+      }
+    } finally {
+      delete context.controllers[payload.rid]
+    }
   }
 }

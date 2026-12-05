@@ -933,6 +933,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 return
               }
             }
+            if (!controller.signal.aborted) controller.clientAborted = true
             abortRunningHandler(abortRID, abortPayload.rsn)
           })
           break

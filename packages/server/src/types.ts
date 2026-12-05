@@ -36,11 +36,13 @@ export type InvocationContext = {
 export type InvocationHook = (ctx: InvocationContext) => void | Promise<void>
 
 export type RequestController = AbortController & {
+  clientAborted?: boolean
   issuer?: string
   procedure?: string
 }
 
 export type ChannelController<Send = unknown> = AbortController & {
+  clientAborted?: boolean
   issuer?: string
   procedure?: string
   writer: WritableStreamDefaultWriter<Send>
