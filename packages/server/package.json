@@ -1,6 +1,6 @@
 {
   "name": "@enkaku/server",
-  "version": "0.23.6",
+  "version": "0.23.7",
   "description": "Server logic for Enkaku RPC",
   "keywords": [
     "json",
