@@ -14,6 +14,38 @@ function deferred<T>() {
 }
 
 describe('useCall', () => {
+  test('accepts a null success value and retries after failure', async () => {
+    const first = deferred<string | null>()
+    const second = deferred<string | null>()
+    const third = deferred<string | null>()
+    const { result, rerender } = renderHook(({ promise }) => useCall(() => promise, [promise]), {
+      initialProps: { promise: first.promise },
+    })
+
+    await act(async () => {
+      first.resolve(null)
+      await first.promise
+    })
+    expect(result.current).toEqual({ data: null, error: null, loading: false })
+
+    rerender({ promise: second.promise })
+    expect(result.current).toEqual({ data: null, error: null, loading: true })
+    const error = new Error('retry failed')
+    await act(async () => {
+      second.reject(error)
+      await second.promise.catch(() => {})
+    })
+    expect(result.current).toEqual({ data: null, error, loading: false })
+
+    rerender({ promise: third.promise })
+    expect(result.current).toEqual({ data: null, error: null, loading: true })
+    await act(async () => {
+      third.resolve('recovered')
+      await third.promise
+    })
+    expect(result.current).toEqual({ data: 'recovered', error: null, loading: false })
+  })
+
   test('resolves to data and clears loading', async () => {
     const { promise, resolve } = deferred<number>()
     const { result } = renderHook(() => useCall(() => promise, []))

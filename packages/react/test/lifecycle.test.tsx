@@ -39,8 +39,155 @@ function controlledStream() {
 
 type ReceiveProps = { call: StreamCall<number, void> | null }
 
+test('retains received values on failure and resets the whole session when cleared', async () => {
+  const stream = controlledStream()
+  const initialProps: ReceiveProps = { call: stream.call }
+  const { result, rerender } = renderHook(({ call }: ReceiveProps) => useAllState(call), {
+    initialProps,
+  })
+  const donePromise = result.current.promise
+  await act(async () => stream.controller.enqueue(1))
+  expect(result.current.values).toEqual([1])
+  expect(result.current.promise).toBe(donePromise)
+
+  const error = new Error('receive failed after value')
+  await act(async () => stream.controller.error(error))
+  expect(result.current.values).toEqual([1])
+  expect(result.current.done).toBe(false)
+  expect(result.current.promise).toBe(donePromise)
+  await expect(donePromise).rejects.toBe(error)
+
+  rerender({ call: null })
+  expect(result.current).toEqual({ values: [], done: false, promise: null })
+})
+
+describe('latest receive state', () => {
+  test('tracks idle, reading, values, completion and clearing', async () => {
+    const stream = controlledStream()
+    const initialProps: ReceiveProps = { call: null }
+    const { result, rerender } = renderHook(({ call }: ReceiveProps) => useReceiveLatest(call), {
+      initialProps,
+    })
+    expect(result.current).toEqual({ value: null, error: null, loading: false })
+
+    rerender({ call: stream.call })
+    expect(result.current).toEqual({ value: null, error: null, loading: true })
+    await act(async () => stream.controller.enqueue(1))
+    expect(result.current).toEqual({ value: 1, error: null, loading: true })
+    await act(async () => stream.controller.enqueue(2))
+    expect(result.current).toEqual({ value: 2, error: null, loading: true })
+    await act(async () => stream.controller.close())
+    expect(result.current).toEqual({ value: 2, error: null, loading: false })
+    expect(stream.call.readable.locked).toBe(false)
+
+    rerender({ call: null })
+    expect(result.current).toEqual({ value: null, error: null, loading: false })
+  })
+
+  test('completes an empty stream', async () => {
+    const stream = controlledStream()
+    const { result } = renderHook(() => useReceiveLatest(stream.call))
+    await act(async () => stream.controller.close())
+    expect(result.current).toEqual({ value: null, error: null, loading: false })
+  })
+
+  test.each([false, true])(
+    'exposes reader rejection after receiving a value: %s',
+    async (receive) => {
+      const stream = controlledStream()
+      const replacement = controlledStream()
+      const initialProps: ReceiveProps = { call: stream.call }
+      const { result, rerender } = renderHook(({ call }: ReceiveProps) => useReceiveLatest(call), {
+        initialProps,
+      })
+      if (receive) {
+        await act(async () => stream.controller.enqueue(42))
+      }
+      const error = new Error('reader failed')
+      await act(async () => stream.controller.error(error))
+      expect(result.current).toEqual({ value: receive ? 42 : null, error, loading: false })
+      expect(result.current.error).toBe(error)
+      expect(stream.call.readable.locked).toBe(false)
+
+      rerender({ call: replacement.call })
+      expect(result.current).toEqual({ value: null, error: null, loading: true })
+      await act(async () => replacement.controller.enqueue(7))
+      expect(result.current).toEqual({ value: 7, error: null, loading: true })
+      await act(async () => replacement.controller.error(error))
+      rerender({ call: null })
+      expect(result.current).toEqual({ value: null, error: null, loading: false })
+    },
+  )
+
+  test.each(['reader failed', null, undefined])(
+    'normalises non-Error rejection: %s',
+    async (reason) => {
+      const stream = controlledStream()
+      const { result } = renderHook(() => useReceiveLatest(stream.call))
+      await act(async () => stream.controller.error(reason))
+      expect(result.current).toEqual({
+        value: null,
+        error: new Error(String(reason)),
+        loading: false,
+      })
+    },
+  )
+
+  test('exposes reader failure under StrictMode effect replay', async () => {
+    const stream = controlledStream()
+    const { result } = renderHook(() => useReceiveLatest(stream.call), { wrapper: StrictMode })
+    await act(async () => stream.controller.enqueue(5))
+    const error = new Error('reader failed after replay')
+    await act(async () => stream.controller.error(error))
+    expect(result.current).toEqual({ value: 5, error, loading: false })
+    expect(result.current.error).toBe(error)
+    expect(stream.call.readable.locked).toBe(false)
+    expect(stream.cancel).not.toHaveBeenCalled()
+  })
+
+  test('exposes failure to acquire a locked reader', () => {
+    const stream = controlledStream()
+    const reader = stream.call.readable.getReader()
+    const { result } = renderHook(() => useReceiveLatest(stream.call))
+    expect(result.current.value).toBeNull()
+    expect(result.current.error).toBeInstanceOf(TypeError)
+    expect(result.current.loading).toBe(false)
+    reader.releaseLock()
+  })
+
+  test.each(['replace', 'clear', 'unmount'])(
+    'ignores a pending reader rejection after %s',
+    async (action) => {
+      const stream = controlledStream()
+      const replacement = controlledStream()
+      const initialProps: ReceiveProps = { call: stream.call }
+      const { result, rerender, unmount } = renderHook(
+        ({ call }: ReceiveProps) => useReceiveLatest(call),
+        { initialProps },
+      )
+      await act(async () => {
+        stream.controller.error(new Error('stale reader failed'))
+        if (action === 'unmount') unmount()
+        else rerender({ call: action === 'replace' ? replacement.call : null })
+      })
+      expect(result.current.error).toBeNull()
+      expect(stream.call.readable.locked).toBe(false)
+      expect(stream.cancel).not.toHaveBeenCalled()
+      if (action === 'replace') {
+        expect(result.current).toEqual({ value: null, error: null, loading: true })
+        await act(async () => replacement.controller.enqueue(3))
+        expect(result.current).toEqual({ value: 3, error: null, loading: true })
+      }
+      if (action === 'clear') {
+        expect(result.current).toEqual({ value: null, error: null, loading: false })
+      }
+    },
+  )
+})
+
 function useLatestState(call: StreamCall<number, void> | null) {
-  return { values: useReceiveLatest(call), done: false, promise: null }
+  const { value, error } = useReceiveLatest(call)
+  return { values: value, error, done: false, promise: null }
 }
 
 function useAllState(call: StreamCall<number, void> | null) {
@@ -122,6 +269,8 @@ for (const mode of ['latest', 'all'] as const) {
       expect(result.current.done).toBe(false)
       if (mode === 'all') {
         await expect(result.current.promise).rejects.toBe(error)
+      } else {
+        expect(result.current).toMatchObject({ error })
       }
       expect(stream.call.readable.locked).toBe(false)
     })

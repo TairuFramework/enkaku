@@ -274,16 +274,16 @@ describe('useReceiveLatest', () => {
     vi.clearAllMocks()
   })
 
-  test('returns null when no call is provided', () => {
+  test('returns idle state when no call is provided', () => {
     const { result } = renderHook(() => useReceiveLatest(null))
-    expect(result.current).toBeNull()
+    expect(result.current).toEqual({ value: null, error: null, loading: false })
   })
 
   test('receives the latest value from a stream', async () => {
     const { result } = renderHook(
       () => {
         const [createStream, currentCall] = useCreateStream<Protocol>('numbers')
-        const latest = useReceiveLatest(currentCall)
+        const { value: latest } = useReceiveLatest(currentCall)
         return { createStream, currentCall, latest }
       },
       { wrapper },
@@ -308,7 +308,7 @@ describe('useReceiveLatest', () => {
     const { result } = renderHook(
       () => {
         const [createStream, currentCall] = useCreateStream<Protocol>('numbers')
-        const latest = useReceiveLatest(currentCall)
+        const { value: latest } = useReceiveLatest(currentCall)
         return { createStream, currentCall, latest }
       },
       { wrapper },
@@ -343,7 +343,7 @@ describe('useReceiveLatest', () => {
     const { result } = renderHook(
       () => {
         const [createStream, currentCall] = useCreateStream<Protocol>('numbers')
-        const latest = useReceiveLatest(currentCall)
+        const { value: latest } = useReceiveLatest(currentCall)
         return { createStream, currentCall, latest }
       },
       { wrapper },
@@ -590,7 +590,7 @@ describe('Stream hooks integration', () => {
     const { result } = renderHook(
       () => {
         const [createStream, currentCall] = useCreateStream<Protocol>('numbers')
-        const latest = useReceiveLatest(currentCall)
+        const { value: latest } = useReceiveLatest(currentCall)
         return { createStream, currentCall, latest }
       },
       { wrapper },
