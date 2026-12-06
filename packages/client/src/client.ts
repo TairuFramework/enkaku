@@ -136,6 +136,24 @@ export type RequestOptions = {
   timeout?: number
 }
 
+export type RequestClientArguments<Definition extends { Param: unknown }> =
+  Definition['Param'] extends never
+    ? [config?: RequestOptions & { param?: never }]
+    : [config: RequestOptions & { param: Definition['Param'] }]
+
+export type RequestClient<
+  Protocol extends ProtocolDefinition,
+  Requests extends RequestDefinitionsType<Protocol> = RequestDefinitionsType<Protocol>,
+> = {
+  request<
+    Procedure extends keyof Requests & string,
+    Definition extends Requests[Procedure] = Requests[Procedure],
+  >(
+    procedure: Procedure,
+    ...args: RequestClientArguments<Definition>
+  ): Promise<Definition['Result']>
+}
+
 export type AnyRequestArguments =
   | [config?: RequestOptions & { param?: never }]
   | [config: RequestOptions & { param: unknown }]
@@ -721,9 +739,7 @@ export class Client<
     T extends ClientDefinitions['Requests'][Procedure] = ClientDefinitions['Requests'][Procedure],
   >(
     procedure: Procedure,
-    ...args: T['Param'] extends never
-      ? [config?: RequestOptions & { param?: never }]
-      : [config: RequestOptions & { param: T['Param'] }]
+    ...args: RequestClientArguments<T>
   ): RequestCall<T['Result']> & Promise<T['Result']> {
     const config = args[0] ?? {}
     const rid = config.id ?? this.#runtime.getRandomID()

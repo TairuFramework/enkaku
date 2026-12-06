@@ -6,6 +6,8 @@ export type {
   ClientParams,
   EventDefinitionsType,
   RequestCall,
+  RequestClient,
+  RequestClientArguments,
   RequestDefinitionsType,
   RequestOptions,
   StreamCall,
