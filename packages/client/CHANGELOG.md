@@ -1,5 +1,11 @@
 # @enkaku/client
 
+## 0.23.10
+
+### Patch Changes
+
+- Export a protocol-derived RequestClient contract for promise-returning request wrappers.
+
 ## 0.23.9
 
 ### Patch Changes

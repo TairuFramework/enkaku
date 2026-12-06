@@ -22,6 +22,10 @@
   dir: packages/client
   intents:
     - fix-null-param-messages
+"@enkaku/client@0.23.10":
+  dir: packages/client
+  intents:
+    - promise-request-client
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
