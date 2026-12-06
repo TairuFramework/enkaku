@@ -1,4 +1,4 @@
-import { type DependencyList, useEffect, useRef, useState } from 'react'
+import { type DependencyList, useEffect, useMemo, useReducer, useRef } from 'react'
 
 export function coerceError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value))
@@ -10,6 +10,27 @@ export type AsyncState<V> = {
   loading: boolean
 }
 
+export type AsyncWorkflow<V> =
+  | { status: 'loading' }
+  | { status: 'success'; value: V }
+  | { status: 'error'; error: Error }
+
+export type AsyncAction<V> =
+  | { type: 'start' }
+  | { type: 'resolve'; value: V }
+  | { type: 'reject'; error: Error }
+
+function asyncReducer<V>(_state: AsyncWorkflow<V>, action: AsyncAction<V>): AsyncWorkflow<V> {
+  switch (action.type) {
+    case 'start':
+      return { status: 'loading' }
+    case 'resolve':
+      return { status: 'success', value: action.value }
+    case 'reject':
+      return { status: 'error', error: action.error }
+  }
+}
+
 export function useAsyncState<V>(
   run: (signal: AbortSignal) => Promise<V>,
   deps: DependencyList,
@@ -17,31 +38,39 @@ export function useAsyncState<V>(
 ): AsyncState<V> {
   const generationRef = useRef(0)
   const currentValueRef = useRef<V | null>(null)
-  const [state, setState] = useState<AsyncState<V>>({
-    value: null,
-    error: null,
-    loading: true,
+  const [workflow, dispatch] = useReducer(asyncReducer<V>, {
+    status: 'loading',
   })
+  const state = useMemo<AsyncState<V>>(() => {
+    switch (workflow.status) {
+      case 'loading':
+        return { value: null, error: null, loading: true }
+      case 'success':
+        return { value: workflow.value, error: null, loading: false }
+      case 'error':
+        return { value: null, error: workflow.error, loading: false }
+    }
+  }, [workflow])
 
   // biome-ignore-start lint/correctness/useExhaustiveDependencies: deps are supplied by the caller
   useEffect(() => {
     const generation = ++generationRef.current
     const controller = new AbortController()
-    setState({ value: null, error: null, loading: true })
+    dispatch({ type: 'start' })
 
     const isCurrent = () => generation === generationRef.current
 
     const handleValue = (value: V) => {
       if (isCurrent()) {
         currentValueRef.current = value
-        setState({ value, error: null, loading: false })
+        dispatch({ type: 'resolve', value })
       } else {
         onDiscard?.(value)
       }
     }
     const handleError = (error: unknown) => {
       if (isCurrent()) {
-        setState({ value: null, error: coerceError(error), loading: false })
+        dispatch({ type: 'reject', error: coerceError(error) })
       }
     }
 
