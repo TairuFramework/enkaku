@@ -1,4 +1,4 @@
-import { createIdentity } from '@kokuin/token'
+import { createIdentity, MAX_PEER4_LONG_FORM_LENGTH } from '@kokuin/token'
 import { createValidator, isType } from '@sozai/schema'
 import { describe, expect, test } from 'vitest'
 
@@ -12,30 +12,43 @@ describe('signed message DID claim length', () => {
     additionalProperties: false,
   } as const
 
-  test('admits a real did:peer:4 long-form iss and rejects an over-long one', async () => {
-    const identity = await createIdentity({
-      didMethod: 'peer:4',
-      keys: [
-        { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
-      ],
-    })
-    expect(identity.longForm.length).toBeGreaterThan(256)
-    expect(identity.longForm.length).toBeLessThanOrEqual(1024)
+  test.each(['iss', 'sub', 'aud'] as const)(
+    'admits a real X-Wing long-form %s and enforces the peer4 bound',
+    async (claim) => {
+      const identity = await createIdentity({
+        didMethod: 'peer:4',
+        keys: [
+          { purpose: 'sig', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+        ],
+      })
+      expect(identity.longForm.length).toBeGreaterThan(1024)
 
-    const token = await identity.signToken({
-      payload: { typ: 'request', prc: 'test/request', rid: '1' },
-      embedLongForm: true,
-    })
-    expect(token.payload.iss).toBe(identity.longForm)
+      const token = await identity.signToken({
+        payload: { typ: 'request', prc: 'test/request', rid: '1' },
+        embedLongForm: true,
+      })
+      expect(token.payload.iss).toBe(identity.longForm)
 
-    const validator = createValidator({
-      ...createSignedMessageSchema(payloadSchema),
-      $id: 'did-max-length',
-    })
-    expect(isType(validator, token)).toBe(true)
+      const validator = createValidator({
+        ...createSignedMessageSchema(payloadSchema),
+        $id: 'did-max-length',
+      })
+      expect(identity.longForm.length).toBeLessThanOrEqual(MAX_PEER4_LONG_FORM_LENGTH)
+      const withClaim = { ...token, payload: { ...token.payload, [claim]: identity.longForm } }
+      expect(isType(validator, withClaim)).toBe(true)
 
-    const overLong = { ...token, payload: { ...token.payload, iss: 'x'.repeat(1025) } }
-    expect(isType(validator, overLong)).toBe(false)
-  })
+      const atBound = {
+        ...token,
+        payload: { ...token.payload, [claim]: 'x'.repeat(MAX_PEER4_LONG_FORM_LENGTH) },
+      }
+      expect(isType(validator, atBound)).toBe(true)
+
+      const overLong = {
+        ...token,
+        payload: { ...token.payload, [claim]: 'x'.repeat(MAX_PEER4_LONG_FORM_LENGTH + 1) },
+      }
+      expect(isType(validator, overLong)).toBe(false)
+    },
+  )
 })

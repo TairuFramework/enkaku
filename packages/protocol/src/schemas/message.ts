@@ -1,7 +1,10 @@
-import { signedHeaderSchema, signedPayloadSchema, unsignedHeaderSchema } from '@kokuin/token'
+import {
+  MAX_PEER4_LONG_FORM_LENGTH,
+  signedHeaderSchema,
+  signedPayloadSchema,
+  unsignedHeaderSchema,
+} from '@kokuin/token'
 import type { Schema } from '@sozai/schema'
-
-const DID_MAX_LENGTH = 1024
 
 /** @internal */
 function mergeSignedPayload(payloadSchema: Schema): Schema {
@@ -14,9 +17,9 @@ function mergeSignedPayload(payloadSchema: Schema): Schema {
     type: 'object',
     properties: {
       ...signedPayloadSchema.properties,
-      iss: { type: 'string', maxLength: DID_MAX_LENGTH },
-      sub: { type: 'string', maxLength: DID_MAX_LENGTH },
-      aud: { type: 'string', maxLength: DID_MAX_LENGTH },
+      iss: { type: 'string', maxLength: MAX_PEER4_LONG_FORM_LENGTH },
+      sub: { type: 'string', maxLength: MAX_PEER4_LONG_FORM_LENGTH },
+      aud: { type: 'string', maxLength: MAX_PEER4_LONG_FORM_LENGTH },
       ...(payloadObj.properties ?? {}),
     },
     required: [...signedPayloadSchema.required, ...(payloadObj.required ?? [])],
