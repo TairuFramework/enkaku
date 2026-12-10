@@ -1,6 +1,6 @@
 # Signed replies - design
 
-Status: approach approved by the user (2026-12-10). Revised after Codex review round 1.
+Status: approach approved by the user (2026-12-10). Revised after Codex review rounds 1 and 2. The round-2 findings were applied directly, because the two-round cap was reached.
 
 ## Intent
 
@@ -59,9 +59,9 @@ Client surface:
 
 ### Binding
 
-- A selected reply binds to the request's `jti`. The client generates a fresh, unpredictable `jti` for every selected request with `@sozai`/runtime cryptographic randomness, at least 128 bits. The plan verifies the current runtime ID source. It replaces that source for selected requests if it is not cryptographically random.
+- A selected reply binds to the request's `jti`. For every selected request the client generates the `jti` itself, from 16 bytes of `crypto.getRandomValues` encoded as base64url. It does not use the injectable runtime ID function, which defaults to UUIDv4 (122 random bits) and can be overridden by the caller.
 - The client records the `jti` of the token it actually writes on the request's controller, before writing.
-- While a selected request is outstanding, a second request with the same caller-supplied `rid` is rejected locally. Today the newer controller silently overwrites the older one.
+- Duplicate IDs: `request`, `createStream` and `createChannel` share one controller map. A call is rejected locally, before it registers or writes, when its `rid` is already registered and either the existing call or the new call requires reply verification. This applies in both arrival orders. Calls where neither side requires verification keep today's behaviour.
 - The server signs a selected reply only for a request whose signature it verified, and only when that request carries a `jti`. It binds to the outer RPC token's `jti`, never to a capability or delegation token inside it. A request without a `jti` gets an unsigned reply, and the verifying client rejects that reply as `unsigned`.
 
 ### Wire
@@ -86,7 +86,9 @@ Signing matrix, for a selected request procedure:
 | Invocation-hook failure | yes |
 | Controller or handler limits, missing handler | yes, when raised after verification; otherwise no |
 | Handler result, handler error, timeout | yes |
-| Error answering an abort, final abort acknowledgement | yes, bound to the aborted request |
+| `MESSAGE_TOO_LARGE`, raised before verification | no |
+| Final acknowledgement produced by the original request's own execution after an abort (`utils.ts` around l.161) | yes, using the metadata captured for that request |
+| Error answering an abort message itself (unsigned, invalid signature, replay, owner mismatch) | no - it answers the abort message, never the original request, and never inherits its binding |
 
 Verification and authorisation share one `try/catch` today (`server.ts` around l.713). They are split, so the verified state is known. The server keeps the verified snapshot `@kokuin/token` returns, and reads `jti` from it.
 
@@ -94,21 +96,24 @@ A signing failure (the signer throws) is a server write failure: it is reported 
 
 ### Client path
 
-For a selected request, every reply goes through these steps in order:
+For a selected request, the client captures the controller that the reply was routed to, then computes an outcome:
 
-1. Reject as `unsigned` when the reply is not a signed token. This includes the transport-synthesised `EK_HTTP_REQUEST_FAILED`, which has no header at all.
-2. Verify with `@kokuin/token` and use the returned verified payload. Reject as `invalid-signature` on failure.
-3. Compare `normalizeDID(iss)` with `normalizeDID(serverID)`. `normalizeDID` maps the long form of a `did:peer:4` to its short form and leaves other DIDs as they are. Reject as `identity-mismatch` on a difference.
-4. Check that `req` equals the recorded `jti`. Reject as `unbound` otherwise.
-5. Verification is asynchronous. Before acting on the result, check that the transport is unchanged, the controller is still the one registered for this `rid`, and the request has not settled. If any check fails, drop the result silently: no state change, and the newer controller is left untouched.
-6. On success, set `verifiedServerID`, then settle the request with the reply.
+1. `unsigned` when the reply is not a signed token. This includes the transport-synthesised `EK_HTTP_REQUEST_FAILED`, which has no header at all.
+2. `invalid-signature` when `@kokuin/token` verification fails. Otherwise use the returned verified payload.
+3. `identity-mismatch` when `normalizeDID(iss)` differs from `normalizeDID(serverID)`. `normalizeDID` maps the long form of a `did:peer:4` to its short form and leaves other DIDs as they are.
+4. `unbound` when `req` differs from the recorded `jti`.
+5. Otherwise, verified.
 
-An authentication failure rejects that request with `ServerAuthenticationError` and removes its controller. It never just logs. It does not close the transport or touch other requests.
+One completion gate then applies to every outcome, success and failure alike. The transport must be unchanged, the captured controller must still be the one registered for this `rid`, and the request must not have settled. If any check fails, the outcome is dropped: nothing is set, rejected or deleted, and a newer controller is left untouched.
+
+If the gate passes:
+- **Verified:** set `verifiedServerID`, then settle the request with the reply.
+- **Any failure:** reject the request with `ServerAuthenticationError` and remove the captured controller, after confirming it still owns the `rid`. Never just log. Do not close the transport or touch other requests.
 
 ### HTTP
 
 - A non-success response already synthesises `EK_HTTP_REQUEST_FAILED`. Step 1 rejects it as `unsigned`.
-- A request answered with HTTP 204 leaves the request pending today. `http-fetch` turns a 204 for a `request` message into a synthesised failure, so the request settles: rejected as `unsigned` when verified, or failed as today otherwise.
+- A request answered with HTTP 204 leaves the request pending today. `http-fetch` turns a 204 for a `request` message into a synthesised `EK_HTTP_REQUEST_FAILED`, so the request settles. A verifying client rejects it as `unsigned`. This is a deliberate fix that also applies without either option: an unverified request answered with 204 now fails instead of hanging. It is the one exception to the unchanged-behaviour goal. Stream, channel and event acknowledgements keep today's handling.
 - The peer-reset retry resends the same body with the same `jti`. If the first attempt ran but its response was lost, the retry gets a bound, signed replay error. If the first attempt is still in flight, the retry gets HTTP 409. Either way the execution outcome is unknown, and the README says so.
 
 ### Reconnect
@@ -117,7 +122,7 @@ An authentication failure rejects that request with `ServerAuthenticationError` 
 
 ## Consumer (kumiai) contract
 
-Kumiai's hub client sets `verifyReply` for at least one request procedure, and forwards the option and `verifiedServerID` through its client wrappers. It exposes its chain capability only after a verified reply, with `audience` set to its configured `serverID` string. The kumiai hub compares proof audiences after DID normalisation, so the textual form of the configured DID does not matter. All of this is kumiai's work, done after this release.
+Kumiai's hub client sets `verifyReply` for at least one request procedure, and forwards the option and `verifiedServerID` through its client wrappers. It exposes its chain capability only after a verified reply, with `audience` set to its configured `serverID` string. Today the kumiai hub compares proof audiences literally (`hub-server/src/chain.ts` around l.169). Kumiai's chain-transport PR changes that comparison to use DID normalisation. Until that change lands, the configured `serverID` must equal the hub's DID string exactly. All of this is kumiai's work.
 
 ## Tests the plan must include
 
@@ -127,7 +132,14 @@ Kumiai's hub client sets `verifyReply` for at least one request procedure, and f
 - A verified error sets `verifiedServerID` before the promise rejects.
 - With a predicate, unselected procedures behave exactly as today.
 - Simultaneous selected requests that complete in reverse order.
-- Caller-supplied `rid` reuse: sequential reuse works, concurrent reuse is rejected locally.
+- Caller-supplied `rid` reuse:
+  - Sequential reuse works.
+  - Concurrent reuse is rejected locally in both arrival orders: selected then unselected, and unselected then selected.
+  - A stream or channel call that collides with an outstanding selected request is rejected locally.
+- A verification failure that completes after an abort, a transport replacement or a sequential `rid` reuse rejects nothing and deletes nothing.
+- Errors answering an abort message are unsigned and never settle the original request as a signed error.
+- `MESSAGE_TOO_LARGE` for a selected request is rejected as `unsigned`.
+- An unverified request answered with HTTP 204 now fails instead of hanging.
 - A signed request without `jti` gets an unsigned reply, and the client rejects it.
 - A delegated or capability caller: the reply binds to the outer token's `jti`.
 - An HTTP 204 for a request settles. A peer-reset retry after execution gets a bound replay error.
