@@ -142,8 +142,8 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     handlers,
     logger,
     redact: params.redact,
-    send: (payload, options) =>
-      safeWrite({
+    send: (payload, options) => {
+      return safeWrite({
         transport,
         payload,
         rid: options?.rid,
@@ -151,7 +151,8 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         identity: params.identity,
         signReply: params.signReply,
         ctx: context,
-      }),
+      })
+    },
     signal,
     streamHighWaterMark: params.streamHighWaterMark,
   }
@@ -700,19 +701,23 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     processHandler({ message, handle: wrapHandle({ span, handle, redacted }), eventRID, reply })
   }
 
-  type HandleVerifiedMessageParams = {
-    message: ProcessMessageOf<Protocol>
+  type HandleVerifiedMessageParams<TMessage extends ProcessMessageOf<Protocol>> = {
+    message: TMessage
     reply?: ReplyMetadata
   }
 
-  type ProcessParams = {
-    message: ProcessMessageOf<Protocol>
-    handle: (params: HandleVerifiedMessageParams) => Error | Promise<void>
+  type ProcessParams<TMessage extends ProcessMessageOf<Protocol>> = {
+    message: TMessage
+    handle: (params: HandleVerifiedMessageParams<TMessage>) => Error | Promise<void>
     eventRID?: string
   }
 
   const process = !params.requireAuth
-    ? ({ message, handle: callback, eventRID }: ProcessParams) => {
+    ? <TMessage extends ProcessMessageOf<Protocol>>({
+        message,
+        handle: callback,
+        eventRID,
+      }: ProcessParams<TMessage>) => {
         const getTransportContext = transport.getMessageContext?.bind(transport, message)
         const handle = () => callback({ message })
         const span = createHandleSpan(message)
@@ -741,7 +746,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           eventRID,
         })
       }
-    : async ({ message, handle: callback, eventRID }: ProcessParams) => {
+    : async <TMessage extends ProcessMessageOf<Protocol>>({
+        message,
+        handle: callback,
+        eventRID,
+      }: ProcessParams<TMessage>) => {
         const getTransportContext = transport.getMessageContext?.bind(transport, message)
         let reply: ReplyMetadata | undefined
         const span = createHandleSpan(message)
@@ -771,7 +780,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             payload: verified.payload,
             signature: verified.signature,
             data: verified.data,
-          } as unknown as ProcessMessageOf<Protocol>
+          } as unknown as TMessage
           if (message.payload.typ === 'request') {
             reply = Object.freeze({
               procedure: message.payload.prc,
@@ -1011,8 +1020,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             message.payload.rid,
             process({
               message,
-              handle: ({ message }) =>
-                handleChannel(context, message as ChannelMessageOf<Protocol>),
+              handle: ({ message }) => {
+                return handleChannel(context, message)
+              },
             }),
           )
           break
@@ -1024,7 +1034,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             eventRID,
             process({
               message,
-              handle: ({ message }) => handleEvent(context, message as EventMessageOf<Protocol>),
+              handle: ({ message }) => handleEvent(context, message),
               eventRID,
             }),
           )
@@ -1036,8 +1046,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             message.payload.rid,
             process({
               message,
-              handle: ({ message, reply }) =>
-                handleRequest({ context, message: message as RequestMessageOf<Protocol>, reply }),
+              handle: ({ message, reply }) => {
+                return handleRequest({ context, message, reply })
+              },
             }),
           )
           break
@@ -1151,7 +1162,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             message.payload.rid,
             process({
               message,
-              handle: ({ message }) => handleStream(context, message as StreamMessageOf<Protocol>),
+              handle: ({ message }) => handleStream(context, message),
             }),
           )
           break

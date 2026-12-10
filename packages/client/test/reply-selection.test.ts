@@ -61,13 +61,13 @@ function setup(params: SetupParams = {}) {
   }
   async function reply(message: AnyClientMessageOf<Protocol>, value = 'ok') {
     if (!('rid' in message.payload)) throw new Error('Missing request ID')
-    const requestJti = 'jti' in message.payload ? message.payload.jti : undefined
+    const requestJTI = 'jti' in message.payload ? message.payload.jti : undefined
     await transports.server.write(
       await server.signToken({
         payload: {
           typ: 'result',
           rid: message.payload.rid,
-          req: typeof requestJti === 'string' ? requestJti : undefined,
+          req: typeof requestJTI === 'string' ? requestJTI : undefined,
           iss: server.id,
           val: value,
           iat: Math.floor(Date.now() / 1000),
@@ -120,9 +120,9 @@ describe('reply selection', () => {
       void call.catch(() => {})
       const original = await fixture.read()
       const before = [...fixture.writes]
-      expect(() =>
-        fixture.client.request(first === 'selected' ? 'plain' : 'selected', { id: 'shared' }),
-      ).toThrow()
+      expect(() => {
+        return fixture.client.request(first === 'selected' ? 'plain' : 'selected', { id: 'shared' })
+      }).toThrow()
       expect(fixture.writes).toEqual(before)
       await fixture.reply(original)
       await expect(call).resolves.toBe('ok')
@@ -136,11 +136,11 @@ describe('reply selection', () => {
       const call = fixture.client.request('selected', { id: 'shared' })
       void call.catch(() => {})
       const original = await fixture.read()
-      expect(() =>
-        kind === 'stream'
+      expect(() => {
+        return kind === 'stream'
           ? fixture.client.createStream('watch', { id: 'shared' })
-          : fixture.client.createChannel('chat', { id: 'shared' }),
-      ).toThrow()
+          : fixture.client.createChannel('chat', { id: 'shared' })
+      }).toThrow()
       expect(fixture.writes).toEqual([original])
       await fixture.reply(original)
       await expect(call).resolves.toBe('ok')
@@ -185,11 +185,11 @@ describe('reply selection', () => {
     async (kind) => {
       for (const verifyReply of [true, () => true]) {
         const fixture = setup({ verifyReply })
-        expect(() =>
-          kind === 'stream'
+        expect(() => {
+          return kind === 'stream'
             ? fixture.client.createStream('watch')
-            : fixture.client.createChannel('chat'),
-        ).toThrow()
+            : fixture.client.createChannel('chat')
+        }).toThrow()
         expect(fixture.writes).toEqual([])
       }
       const fixture = setup({ verifyReply: () => false })

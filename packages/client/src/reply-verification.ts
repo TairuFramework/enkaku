@@ -17,13 +17,13 @@ export type ReplyVerificationOutcome =
 export type VerifyServerReplyParams = {
   message: ServerMessage
   serverID: string
-  requestJti?: string
+  requestJTI?: string
 }
 
 export async function verifyServerReply({
   message,
   serverID,
-  requestJti,
+  requestJTI,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
   if (!isSignedToken(message)) {
     return { verified: false, error: new ServerAuthenticationError({ code: 'unsigned' }) }
@@ -52,9 +52,9 @@ export async function verifyServerReply({
 
     if (
       (verified.payload.typ !== 'result' && verified.payload.typ !== 'error') ||
-      requestJti == null ||
+      requestJTI == null ||
       !('req' in verified.payload) ||
-      verified.payload.req !== requestJti
+      verified.payload.req !== requestJTI
     ) {
       return { verified: false, error: new ServerAuthenticationError({ code: 'unbound' }) }
     }

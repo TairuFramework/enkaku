@@ -349,12 +349,12 @@ describe('reply authentication', () => {
 
   test('rejects signer challenge reuse before an earlier reply can resolve a reused ID', async () => {
     const identity = randomIdentity()
-    let previousJti: unknown
+    let previousJTI: unknown
     const signer: SigningIdentity = {
       ...identity,
       signToken: (params) => {
-        const jti = previousJti ?? params.payload.jti
-        previousJti = jti
+        const jti = previousJTI ?? params.payload.jti
+        previousJTI = jti
         return identity.signToken({ ...params, payload: { ...params.payload, jti } })
       },
     }
@@ -502,8 +502,11 @@ describe('verification completion gate', () => {
         const onFailure = vi.fn()
         const completion = completeReplyVerification({
           outcome: pending.promise,
-          isCurrent: () =>
-            transport === capturedTransport && owner === capturedOwner && !settled && !aborted,
+          isCurrent: () => {
+            return (
+              transport === capturedTransport && owner === capturedOwner && !settled && !aborted
+            )
+          },
           onVerified,
           onFailure,
         })
@@ -661,14 +664,14 @@ describe('verification transport lifetime', () => {
     fixture.transports.client.read = async () => {
       const next = await read()
       if (next.value === reply) {
-        queueMicrotask(() =>
-          queueMicrotask(() => {
+        queueMicrotask(() => {
+          return queueMicrotask(() => {
             expect(settled).toBe(false)
             if (change === 'abort') call.abort('cancel')
             else void fixture.transports.client.dispose()
             entered.resolve()
-          }),
-        )
+          })
+        })
       }
       return next
     }

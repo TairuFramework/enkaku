@@ -73,15 +73,24 @@ export class RequestTimeoutError extends RequestError<
   }
 }
 
+export const SERVER_AUTHENTICATION_ERROR_CODES = [
+  'unsigned',
+  'invalid-signature',
+  'identity-mismatch',
+  'unbound',
+] as const
+
+export type ServerAuthenticationErrorCode = (typeof SERVER_AUTHENTICATION_ERROR_CODES)[number]
+
 export type ServerAuthenticationErrorParams = {
-  code: 'unsigned' | 'invalid-signature' | 'identity-mismatch' | 'unbound'
+  code: ServerAuthenticationErrorCode
   expected?: string
   actual?: string
   cause?: unknown
 }
 
 export class ServerAuthenticationError extends Error {
-  #code: ServerAuthenticationErrorParams['code']
+  #code: ServerAuthenticationErrorCode
   #expected?: string
   #actual?: string
 
@@ -93,7 +102,7 @@ export class ServerAuthenticationError extends Error {
     this.#actual = actual
   }
 
-  get code(): ServerAuthenticationErrorParams['code'] {
+  get code(): ServerAuthenticationErrorCode {
     return this.#code
   }
 

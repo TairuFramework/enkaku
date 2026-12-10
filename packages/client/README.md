@@ -53,6 +53,7 @@ The exported `ServerAuthenticationError` extends `Error` and exposes these `code
 | `unbound` | The reply's `req` is missing or differs from the request challenge |
 
 The error exposes `expected` and `actual` DIDs where known, and `cause` for verification failures.
+`ServerAuthenticationErrorCode` is the code union, and `SERVER_AUTHENTICATION_ERROR_CODES` lists every code.
 `ServerAuthenticationErrorParams` describes its constructor options.
 Authentication failures reject the selected request without closing the transport or failing other requests.
 A verified error reply retains its original `RequestError` code, message and data.

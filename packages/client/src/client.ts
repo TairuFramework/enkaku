@@ -170,7 +170,7 @@ type RequestController<Result> = AbortController &
     header?: AnyHeader
     written: boolean
     verifyReply: boolean
-    requestJti?: string
+    requestJTI?: string
     abortSignal?: AbortSignal
     readonly settled: boolean
   }
@@ -575,17 +575,20 @@ export class Client<
             outcome: verifyServerReply({
               message: msg as ServerMessage,
               serverID: this.#serverID,
-              requestJti: controller.requestJti,
+              requestJTI: controller.requestJTI,
             }),
-            isCurrent: (outcome) =>
-              this.#transport === transport &&
-              this.#controllers[rid] === controller &&
-              !controller.settled &&
-              ((controller.abortSignal == null && !controller.signal.aborted) ||
-                (outcome.verified &&
-                  outcome.payload.typ === 'error' &&
-                  outcome.payload.code === ErrorCodes.REQUEST_ABORTED &&
-                  controller.abortSignal != null)),
+            isCurrent: (outcome) => {
+              return (
+                this.#transport === transport &&
+                this.#controllers[rid] === controller &&
+                !controller.settled &&
+                ((controller.abortSignal == null && !controller.signal.aborted) ||
+                  (outcome.verified &&
+                    outcome.payload.typ === 'error' &&
+                    outcome.payload.code === ErrorCodes.REQUEST_ABORTED &&
+                    controller.abortSignal != null))
+              )
+            },
             onVerified: ({ serverID, payload }) => {
               settling = true
               this.#verifiedServerID = serverID
@@ -714,7 +717,7 @@ export class Client<
       if (!('jti' in message.payload) || message.payload.jti !== challenge) {
         throw new Error('Signed request challenge does not match')
       }
-      owner.requestJti = challenge
+      owner.requestJTI = challenge
     }
     if (owner?.settled && payload.typ !== 'abort') return
     await safeWrite({

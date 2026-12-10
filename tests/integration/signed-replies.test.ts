@@ -278,8 +278,11 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         missingHandler: trigger === 'missing handler',
         rewrite:
           trigger === 'wrong audience'
-            ? (message, caller) =>
-                caller.signToken({ payload: { ...message.payload, aud: randomIdentity().id } })
+            ? (message, caller) => {
+                return caller.signToken({
+                  payload: { ...message.payload, aud: randomIdentity().id },
+                })
+              }
             : undefined,
         server: {
           ...(trigger === 'replay' ? { replay: { cache: replayCache } } : {}),
@@ -395,10 +398,11 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       transportKind,
       identity,
       caller,
-      rewrite: (message) =>
-        caller.signToken({
+      rewrite: (message) => {
+        return caller.signToken({
           payload: { ...message.payload, sub: identity.id, cap: stringifyToken(capability) },
-        }),
+        })
+      },
     })
     try {
       await expect(context.client.request('echo', { param: 'delegated' })).resolves.toBe(
