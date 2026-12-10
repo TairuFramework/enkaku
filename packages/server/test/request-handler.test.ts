@@ -21,11 +21,11 @@ type Protocol = typeof protocol
 describe('handleRequest()', () => {
   test('synchronously returns an ErrorRejection if the handler is missing', () => {
     const payload = { typ: 'request', rid: '1', prc: 'unknown' }
-    const returned = handleRequest(
-      { handlers: {} } as unknown as HandlerContext<Protocol>,
+    const returned = handleRequest({
+      context: { handlers: {} } as unknown as HandlerContext<Protocol>,
       // @ts-expect-error
-      { payload },
-    )
+      message: { payload },
+    })
     expect(returned).toBeInstanceOf(Error)
     expect((returned as Error).message).toBe('No handler for procedure: unknown')
   })

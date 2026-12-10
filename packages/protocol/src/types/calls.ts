@@ -41,6 +41,7 @@ export type ErrorReplyPayload<
 > = {
   typ: 'error'
   rid: string
+  req?: string
   code: Code
   msg: string
   data: Data
@@ -61,6 +62,7 @@ export type ReceiveReplyPayload<Value> = {
 export type ResultReplyPayload<Value> = {
   typ: 'result'
   rid: string
+  req?: string
   val: Value
 }
 

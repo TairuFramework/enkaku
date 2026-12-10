@@ -12,6 +12,7 @@ export {
   type HandlerErrorParams,
   InvocationRejectedError,
   type InvocationRejectedErrorParams,
+  ReplySigningIdentityError,
 } from './error.js'
 export {
   createResourceLimiter,

@@ -72,3 +72,10 @@ export class InvocationRejectedError extends Error {
     return this.#code
   }
 }
+
+export class ReplySigningIdentityError extends Error {
+  constructor() {
+    super('Signing replies requires a signing server identity')
+    this.name = 'ReplySigningIdentityError'
+  }
+}

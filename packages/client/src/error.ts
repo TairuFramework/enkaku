@@ -1,4 +1,4 @@
-import type { ErrorReplyPayload } from '@enkaku/protocol'
+import type { ErrorReplyPayload, ServerAuthenticationErrorCode } from '@enkaku/protocol'
 
 export type ErrorObjectType<
   Code extends string = string,
@@ -70,5 +70,38 @@ export class RequestTimeoutError extends RequestError<
       message: `Request '${procedure}' timed out after ${timeoutMs}ms`,
     })
     this.name = 'RequestTimeoutError'
+  }
+}
+
+export type ServerAuthenticationErrorParams = {
+  code: ServerAuthenticationErrorCode
+  expected?: string
+  actual?: string
+  cause?: unknown
+}
+
+export class ServerAuthenticationError extends Error {
+  #code: ServerAuthenticationErrorCode
+  #expected?: string
+  #actual?: string
+
+  constructor({ code, expected, actual, cause }: ServerAuthenticationErrorParams) {
+    super(`Server reply authentication failed: ${code}`, { cause })
+    this.name = 'ServerAuthenticationError'
+    this.#code = code
+    this.#expected = expected
+    this.#actual = actual
+  }
+
+  get code(): ServerAuthenticationErrorCode {
+    return this.#code
+  }
+
+  get expected(): string | undefined {
+    return this.#expected
+  }
+
+  get actual(): string | undefined {
+    return this.#actual
   }
 }

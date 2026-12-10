@@ -3,7 +3,7 @@ import { DirectTransports } from '@enkaku/transport'
 import { randomIdentity } from '@kokuin/token'
 import type { Logger } from '@sozai/log'
 import { createRuntime } from '@sozai/runtime'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { Client } from '../src/client.js'
 
@@ -48,6 +48,11 @@ describe('replay claims on signed messages', () => {
       now: () => NOW_MS,
     })
 
+    onTestFinished(async () => {
+      await client.dispose()
+      await transports.dispose()
+    })
+
     await client.sendEvent('test/event', { data: { hello: 'world' } })
     const first = await transports.server.read()
     const firstPayload = first.value?.payload as Record<string, unknown>
@@ -63,8 +68,6 @@ describe('replay claims on signed messages', () => {
     expect(typeof secondPayload.jti).toBe('string')
     expect(issuedIDs).toContain(secondPayload.jti)
     expect(secondPayload.jti).not.toBe(firstPayload.jti)
-
-    await transports.dispose()
   })
 
   test('unsigned client stamps neither jti nor iat', async () => {
@@ -77,13 +80,16 @@ describe('replay claims on signed messages', () => {
       logger: testLogger(),
     })
 
+    onTestFinished(async () => {
+      await client.dispose()
+      await transports.dispose()
+    })
+
     await client.sendEvent('test/event', { data: { hello: 'world' } })
     const read = await transports.server.read()
     const payload = read.value?.payload as Record<string, unknown>
 
     expect(payload.jti).toBeUndefined()
     expect(payload.iat).toBeUndefined()
-
-    await transports.dispose()
   })
 })
