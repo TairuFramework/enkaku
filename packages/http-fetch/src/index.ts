@@ -319,7 +319,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       if (cancel?.signal.aborted && !abortController.signal.aborted) {
         return
       }
-      if (!res.ok) {
+      if (!res.ok || (res.status === 204 && msg.payload.typ === 'request')) {
         if (msg.payload.typ === 'abort') {
           return
         }
