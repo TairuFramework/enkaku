@@ -25,7 +25,21 @@ A polyfill is planned in `@sozai/runtime-expo`.
 A POST that fails with a peer reset (`ECONNRESET`, `EPIPE` or undici's `UND_ERR_SOCKET`) is retried once.
 This recovers from a pooled keep-alive socket the server already closed, for example after it restarted on the same port.
 A second failure, or any other network error, errors the transport as before.
-A request the server processed and then reset before replying would run twice.
+The retry sends the identical serialised body, including the original request ID, signature and `jti`.
+With server replay protection, a retry after completed execution receives `REPLAY_DETECTED` instead of executing the handler again.
+For a selected signed request, this error reply binds to the original challenge and passes client reply verification.
+It does not recover the original result - the execution outcome is unknown to the caller.
+A retry while the original request is still executing receives HTTP 409 for its duplicate request ID.
+Without replay protection, a retry can execute the handler again.
+Applications must reconcile uncertain outcomes before repeating operations that cannot safely run twice.
+
+## Request responses
+
+HTTP 204 for a `request` message fails with a synthesised `EK_HTTP_REQUEST_FAILED` reply instead of leaving the request pending.
+Non-success HTTP responses, including 409, use the same error code with the HTTP status in `data.status`.
+An unverified request rejects with `RequestError`.
+A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `unsigned`, because the synthesised reply is unsigned.
+Stream, channel and event acknowledgements retain their existing 204 handling.
 
 ## Response limits
 

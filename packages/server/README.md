@@ -114,3 +114,35 @@ const server = serve({
   redactProcedures: ['secrets/provision', 'mcp/callTool'],
 })
 ```
+
+## Signed replies
+
+`Server` and `serve()` accept `signReply: boolean | ((procedure: string) => boolean)`, disabled by default.
+`true` selects every request procedure. A predicate selects requests by procedure name.
+Enabling either form requires an identity satisfying `isSigningIdentity(identity)` from `@kokuin/token`.
+Otherwise, construction throws the exported `ReplySigningIdentityError`.
+
+```ts
+const server = new Server({
+  protocol,
+  handlers,
+  identity,
+  accessRules,
+  signReply: (procedure) => procedure === 'account/read',
+})
+```
+
+The server signs selected request results and errors only after verifying the incoming request signature and finding its `jti`.
+Each signed reply carries the server's `iss`, an `iat`, and `req` matching the outer RPC token's `jti`.
+A capability or delegation token's challenge never supplies this binding.
+Authenticated access, replay, invocation, handler and timeout failures can therefore receive signed error replies.
+Schema and signature failures, oversized messages, and requests without `jti` receive unsigned replies.
+Errors answering an abort message do not inherit the original request's binding.
+A signing failure emits `writeFailed` without an unsigned fallback.
+
+Streams and channels always receive unsigned replies, including terminal results and errors, regardless of `signReply`.
+Events have no reply. Clients must enable `verifyReply` separately to require authentication.
+
+Signed replies prove possession of the expected signing key and bind a reply to its request.
+They do not provide confidentiality or prevent a live relay from forwarding requests and returning the real server's signed replies.
+Servers sharing one signing identity are indistinguishable to this check.
