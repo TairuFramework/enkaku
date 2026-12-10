@@ -1,0 +1,605 @@
+import { Client, type ClientParams, RequestError, ServerAuthenticationError } from '@enkaku/client'
+import { ClientTransport, type FetchFunction } from '@enkaku/http-fetch'
+import { ServerTransport } from '@enkaku/http-serve'
+import { type AnyClientMessageOf, type AnyServerMessageOf, ErrorCodes } from '@enkaku/protocol'
+import {
+  HandlerError,
+  InvocationRejectedError,
+  type ProcedureHandlers,
+  Server,
+  type ServerBaseParams,
+  type ServerEmitter,
+} from '@enkaku/server'
+import { DirectTransports, type TransportType } from '@enkaku/transport'
+import { createCapability } from '@kokuin/capability'
+import {
+  createIdentity,
+  createUnsignedToken,
+  getPeer4ShortForm,
+  isSignedToken,
+  normalizeDID,
+  randomIdentity,
+  type SigningIdentity,
+  stringifyToken,
+  type Token,
+  verifyToken,
+} from '@kokuin/token'
+import { describe, expect, test, vi } from 'vitest'
+
+const protocol = {
+  echo: { type: 'request', param: { type: 'string' }, result: { type: 'string' } },
+  empty: { type: 'request' },
+  legacy: { type: 'request', result: { type: 'string' } },
+  watch: { type: 'stream', receive: { type: 'string' }, result: { type: 'string' } },
+  chat: {
+    type: 'channel',
+    send: { type: 'string' },
+    receive: { type: 'string' },
+    result: { type: 'string' },
+  },
+} as const
+
+type Protocol = typeof protocol
+type TransportKind = 'direct' | 'HTTP'
+type ClientMessage = AnyClientMessageOf<Protocol>
+type ServerMessage = AnyServerMessageOf<Protocol>
+type FetchAdapter = (
+  request: Request,
+  next: (request: Request) => Promise<Response>,
+) => Promise<Response>
+type SignedReplyContextParams = {
+  transportKind: TransportKind
+  identity?: SigningIdentity
+  caller?: SigningIdentity
+  server?: Partial<Omit<ServerBaseParams<Protocol>, 'handlers'>> & {
+    handlers?: Partial<ProcedureHandlers<Protocol>>
+  }
+  missingHandler?: boolean
+  client?: Partial<Omit<ClientParams<Protocol>, 'transport'>>
+  rewrite?: (message: ClientMessage, caller: SigningIdentity) => Promise<Token>
+  fetchAdapter?: FetchAdapter
+  denied?: boolean
+}
+type SignedReplyContext = {
+  client: Client<Protocol>
+  events: ServerEmitter
+  requests: Array<Token>
+  replies: Array<Token>
+  bodies: Array<string>
+  statuses: Array<number>
+  identity: SigningIdentity
+  caller: SigningIdentity
+  write: (message: Token) => Promise<void>
+  dispose: () => Promise<void>
+}
+
+async function createSignedReplyContext({
+  transportKind,
+  identity = randomIdentity(),
+  caller = randomIdentity(),
+  server: serverOptions = {},
+  client: clientOptions = {},
+  rewrite,
+  fetchAdapter,
+  denied = false,
+  missingHandler = false,
+}: SignedReplyContextParams): Promise<SignedReplyContext> {
+  const requests: Array<Token> = []
+  const replies: Array<Token> = []
+  const bodies: Array<string> = []
+  const statuses: Array<number> = []
+  const direct =
+    transportKind === 'direct' ? new DirectTransports<ServerMessage, ClientMessage>() : undefined
+  const http = transportKind === 'HTTP' ? new ServerTransport<Protocol>() : undefined
+  const serverTransport = direct?.server ?? http
+  if (serverTransport == null) throw new Error('Missing server transport')
+  const serverWrite = serverTransport.write.bind(serverTransport)
+  serverTransport.write = async (message) => {
+    replies.push(message)
+    await serverWrite(message)
+  }
+  const handlers: ProcedureHandlers<Protocol> = {
+    echo: ({ param }) => param,
+    empty: () => {},
+    legacy: () => 'legacy',
+    watch: async ({ writable }) => {
+      await writable.getWriter().write('stream value')
+      return 'stream end'
+    },
+    chat: async ({ readable, writable }) => {
+      const next = await readable.getReader().read()
+      if (!next.done) await writable.getWriter().write(next.value)
+      return 'channel end'
+    },
+  }
+  const server = new Server<Protocol>({
+    protocol,
+    identity,
+    accessRules: denied
+      ? {}
+      : { '*': { allow: [normalizeDID(caller.id), normalizeDID(identity.id)] } },
+    signReply: true,
+    ...serverOptions,
+    handlers: missingHandler
+      ? ({} as ProcedureHandlers<Protocol>)
+      : { ...handlers, ...serverOptions.handlers },
+  })
+  server.handle(serverTransport)
+  const fetch: FetchFunction = async (input, init) => {
+    if (http == null) throw new Error('Missing HTTP transport')
+    const request = new Request(input, init)
+    bodies.push(await request.clone().text())
+    const response = await (fetchAdapter?.(request, http.fetch) ?? http.fetch(request))
+    statuses.push(response.status)
+    return response
+  }
+  const clientTransport: TransportType<ServerMessage, ClientMessage> =
+    direct?.client ?? new ClientTransport<Protocol>({ url: 'https://rpc.example.test/', fetch })
+  const originalWrite = clientTransport.write.bind(clientTransport)
+  clientTransport.write = async (message) => {
+    const outgoing = rewrite == null ? message : await rewrite(message, caller)
+    requests.push(outgoing)
+    await originalWrite(outgoing as ClientMessage)
+  }
+  const client = new Client<Protocol>({
+    transport: clientTransport,
+    identity: caller,
+    serverID: identity.id,
+    verifyReply: true,
+    requestTimeoutMs: 2000,
+    ...clientOptions,
+  })
+  return {
+    client,
+    events: server.events,
+    requests,
+    replies,
+    bodies,
+    statuses,
+    identity,
+    caller,
+    write: (message) => originalWrite(message as ClientMessage),
+    dispose: async () => {
+      await client.dispose()
+      await server.dispose()
+      await Promise.all([clientTransport.dispose(), serverTransport.dispose()])
+    },
+  }
+}
+
+async function assertUnsignedFailure(call: PromiseLike<unknown>) {
+  const error = await Promise.resolve(call).catch((error: unknown) => error)
+  expect(error).toBeInstanceOf(ServerAuthenticationError)
+  expect(error).toMatchObject({ code: 'unsigned' })
+}
+
+const failures = [
+  ['denied authorisation', ErrorCodes.ACCESS_DENIED, 'Access denied'],
+  ['wrong audience', ErrorCodes.ACCESS_DENIED, 'Invalid audience'],
+  ['replay', ErrorCodes.REPLAY_DETECTED, 'Replay detected'],
+  [
+    'encryption',
+    ErrorCodes.ENCRYPTION_REQUIRED,
+    'Encryption required but message is not encrypted',
+  ],
+  ['invocation rejection', 'CUSTOM_DENIED', 'Custom denial'],
+  ['unexpected invocation throw', ErrorCodes.HANDLER_ERROR, 'Invocation hook failed'],
+  ['controller limit', ErrorCodes.CONTROLLER_LIMIT, 'Server controller limit reached'],
+  ['handler limit', ErrorCodes.HANDLER_LIMIT, 'Server handler limit reached'],
+  ['missing handler', ErrorCodes.HANDLER_ERROR, 'No handler for procedure: echo'],
+  ['handler throw', ErrorCodes.HANDLER_ERROR, 'Original handler failure'],
+  ['timeout', ErrorCodes.TIMEOUT, 'Request timeout'],
+] as const
+
+describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportKind) => {
+  test('authenticates the same round trip over direct and HTTP transports', async () => {
+    const identity = await createIdentity({
+      keys: [
+        { purpose: 'sig', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X25519' },
+      ],
+    })
+    for (const serverID of [identity.id, getPeer4ShortForm(identity.id)]) {
+      const context = await createSignedReplyContext({
+        transportKind,
+        identity,
+        client: { serverID },
+      })
+      try {
+        expect(context.client.verifiedServerID).toBeUndefined()
+        await context.client.request('echo', { param: 'selected value' }).then((value) => {
+          expect(value).toBe('selected value')
+          expect(context.client.verifiedServerID).toBe(getPeer4ShortForm(identity.id))
+        })
+        await context.client.request('empty').then((value) => {
+          expect(value).toBeUndefined()
+          expect(context.client.verifiedServerID).toBe(getPeer4ShortForm(identity.id))
+        })
+        for (const [index, reply] of context.replies.entries()) {
+          expect(isSignedToken(reply)).toBe(true)
+          expect(reply.payload.req).toBe(context.requests[index]?.payload.jti)
+        }
+      } finally {
+        await context.dispose()
+      }
+    }
+  })
+
+  test.each(failures)(
+    'preserves signed server failures through client verification: %s',
+    async (trigger, code, msg) => {
+      const release = Promise.withResolvers<string>()
+      const signer = randomIdentity()
+      const caller: SigningIdentity =
+        trigger === 'replay'
+          ? {
+              id: signer.id,
+              alg: signer.alg,
+              publicKey: signer.publicKey,
+              signToken: (params) =>
+                signer.signToken({
+                  ...params,
+                  payload: { ...params.payload, jti: 'replayed-outer-challenge' },
+                }),
+            }
+          : signer
+      const context = await createSignedReplyContext({
+        transportKind,
+        denied: trigger === 'denied authorisation',
+        caller,
+        missingHandler: trigger === 'missing handler',
+        rewrite:
+          trigger === 'wrong audience'
+            ? (message, caller) =>
+                caller.signToken({ payload: { ...message.payload, aud: randomIdentity().id } })
+            : undefined,
+        server: {
+          ...(trigger === 'encryption' ? { encryptionPolicy: 'required' } : {}),
+          ...(trigger === 'controller limit' ? { limits: { maxControllers: 0 } } : {}),
+          ...(trigger === 'handler limit' ? { limits: { maxConcurrentHandlers: 0 } } : {}),
+          ...(trigger === 'timeout'
+            ? { limits: { controllerTimeoutMs: 30 }, handlers: { echo: () => release.promise } }
+            : {}),
+          ...(trigger === 'handler throw'
+            ? {
+                handlers: {
+                  echo: () => {
+                    throw new HandlerError({ code, message: msg, data: { original: true } })
+                  },
+                },
+              }
+            : {}),
+          ...(trigger.includes('invocation')
+            ? {
+                onInvocation: () => {
+                  throw trigger === 'invocation rejection'
+                    ? new InvocationRejectedError({ code, message: msg })
+                    : new Error('Private details')
+                },
+              }
+            : {}),
+        },
+      })
+      try {
+        if (trigger === 'replay') await context.client.request('echo', { param: 'first' })
+        const error = await context.client
+          .request('echo', { param: 'failure' })
+          .catch((error: unknown) => {
+            expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
+            return error
+          })
+        expect(error).toBeInstanceOf(RequestError)
+        expect(error).not.toBeInstanceOf(ServerAuthenticationError)
+        expect(error).toMatchObject({
+          code,
+          message: msg,
+          data: trigger === 'handler throw' ? { original: true } : {},
+        })
+      } finally {
+        release.resolve('released')
+        await context.dispose()
+      }
+    },
+  )
+
+  test.each(['schema', 'signature', 'MESSAGE_TOO_LARGE'] as const)(
+    'rejects pre-verification server failures as unsigned: %s',
+    async (trigger) => {
+      const context = await createSignedReplyContext({
+        transportKind,
+        server: trigger === 'MESSAGE_TOO_LARGE' ? { limits: { maxMessageSize: 1 } } : {},
+        rewrite: async (message, caller) => {
+          const token =
+            trigger === 'schema'
+              ? await caller.signToken({ payload: { ...message.payload, prm: 42 } })
+              : message
+          if (trigger === 'signature' && isSignedToken(token)) token.signature = 'A'.repeat(86)
+          return token
+        },
+      })
+      try {
+        await assertUnsignedFailure(context.client.request('echo', { param: 'input' }))
+        expect(context.replies[0]?.payload.code).toBe(
+          trigger === 'schema'
+            ? ErrorCodes.INVALID_MESSAGE
+            : trigger === 'signature'
+              ? ErrorCodes.ACCESS_DENIED
+              : ErrorCodes.MESSAGE_TOO_LARGE,
+        )
+        expect(context.client.verifiedServerID).toBeUndefined()
+      } finally {
+        await context.dispose()
+      }
+    },
+  )
+
+  test('rejects replies to signed requests lacking jti', async () => {
+    const context = await createSignedReplyContext({
+      transportKind,
+      rewrite: async (message, caller) => {
+        const { jti: _jti, ...payload } = message.payload as Record<string, unknown>
+        return caller.signToken({ payload })
+      },
+    })
+    try {
+      await assertUnsignedFailure(context.client.request('echo', { param: 'input' }))
+      expect(context.requests[0]?.payload.jti).toBeUndefined()
+      expect(isSignedToken(context.replies[0] as Token)).toBe(false)
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test('authenticates delegated callers using the outer binding', async () => {
+    const identity = randomIdentity()
+    const caller = randomIdentity()
+    const capability = await createCapability({
+      signer: identity,
+      payload: {
+        sub: identity.id,
+        aud: caller.id,
+        act: 'echo',
+        res: identity.id,
+        jti: 'different-capability-challenge',
+      },
+    })
+    const context = await createSignedReplyContext({
+      transportKind,
+      identity,
+      caller,
+      rewrite: (message) =>
+        caller.signToken({
+          payload: { ...message.payload, sub: identity.id, cap: stringifyToken(capability) },
+        }),
+    })
+    try {
+      await expect(context.client.request('echo', { param: 'delegated' })).resolves.toBe(
+        'delegated',
+      )
+      expect(context.replies[0]?.payload.req).toBe(context.requests[0]?.payload.jti)
+      expect(context.replies[0]?.payload.req).not.toBe(capability.payload.jti)
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test.each([true, false])(
+    'keeps predicate exclusions compatible over both transports: sign all %s',
+    async (signAll) => {
+      for (const failure of [false, true]) {
+        const context = await createSignedReplyContext({
+          transportKind,
+          client: { verifyReply: (procedure) => procedure === 'echo' || procedure === 'empty' },
+          server: {
+            signReply: signAll
+              ? true
+              : (procedure) => procedure === 'echo' || procedure === 'empty',
+            ...(failure
+              ? ({
+                  onInvocation: ({ type }) => {
+                    if (type !== 'request')
+                      throw new InvocationRejectedError({ code: 'DENIED', message: 'Denied' })
+                  },
+                } satisfies Partial<ServerBaseParams<Protocol>>)
+              : {}),
+          },
+        })
+        try {
+          await expect(context.client.request('legacy')).resolves.toBe('legacy')
+          expect(isSignedToken(context.replies[0] as Token)).toBe(signAll)
+          expect(context.client.verifiedServerID).toBeUndefined()
+          const stream = context.client.createStream('watch')
+          if (failure) await expect(stream).rejects.toMatchObject({ code: 'DENIED' })
+          else {
+            expect(await stream.readable.getReader().read()).toMatchObject({
+              value: 'stream value',
+            })
+            await expect(stream).resolves.toBe('stream end')
+          }
+          const channel = context.client.createChannel('chat')
+          if (failure) await expect(channel).rejects.toMatchObject({ code: 'DENIED' })
+          else {
+            await channel.send('channel value')
+            expect(await channel.readable.getReader().read()).toMatchObject({
+              value: 'channel value',
+            })
+            await expect(channel).resolves.toBe('channel end')
+          }
+          const terminals = context.replies
+            .filter((reply) => reply.payload.rid === stream.id || reply.payload.rid === channel.id)
+            .filter((reply) => reply.payload.typ === 'result' || reply.payload.typ === 'error')
+          expect(terminals).toHaveLength(2)
+          for (const reply of terminals) {
+            expect(isSignedToken(reply)).toBe(false)
+            expect(reply.payload.req).toBeUndefined()
+          }
+        } finally {
+          await context.dispose()
+        }
+      }
+    },
+  )
+})
+
+describe('signed HTTP failure and retry behaviour', () => {
+  test.each([503, 204])('settles HTTP failures and no-content replies: %s', async (status) => {
+    for (const verifyReply of [true, false]) {
+      const context = await createSignedReplyContext({
+        transportKind: 'HTTP',
+        client: { verifyReply },
+        fetchAdapter: async () => new Response(null, { status }),
+      })
+      try {
+        const call = context.client.request('echo', { param: 'input' })
+        if (verifyReply) await assertUnsignedFailure(call)
+        else {
+          const error = await call.catch((error: unknown) => error)
+          expect(error).toBeInstanceOf(RequestError)
+          expect(error).toMatchObject({ code: 'EK_HTTP_REQUEST_FAILED', data: { status } })
+        }
+        expect(context.client.verifiedServerID).toBeUndefined()
+      } finally {
+        await context.dispose()
+      }
+    }
+  })
+
+  test('returns a bound replay error after a lost HTTP response', async () => {
+    let calls = 0
+    let attempts = 0
+    const context = await createSignedReplyContext({
+      transportKind: 'HTTP',
+      server: {
+        handlers: {
+          echo: () => {
+            calls++
+            return 'completed'
+          },
+        },
+      },
+      fetchAdapter: async (request, next) => {
+        const response = await next(request)
+        if (attempts++ === 0) {
+          await response.text()
+          throw Object.assign(new Error('Peer reset'), { code: 'ECONNRESET' })
+        }
+        return response
+      },
+    })
+    try {
+      await expect(context.client.request('echo', { param: 'input' })).rejects.toMatchObject({
+        code: ErrorCodes.REPLAY_DETECTED,
+        message: 'Replay detected',
+        data: {},
+      })
+      expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
+      expect(calls).toBe(1)
+      expect(context.bodies).toHaveLength(2)
+      expect(context.bodies[1]).toBe(context.bodies[0])
+      expect(context.replies[1]?.payload.req).toBe(context.requests[0]?.payload.jti)
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test('surfaces an in-flight peer-reset retry as unsigned HTTP failure', async () => {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<string>()
+    let pending: Promise<Response> | undefined
+    let calls = 0
+    let attempts = 0
+    const context = await createSignedReplyContext({
+      transportKind: 'HTTP',
+      server: {
+        handlers: {
+          echo: () => {
+            calls++
+            started.resolve()
+            return release.promise
+          },
+        },
+      },
+      fetchAdapter: async (request, next) => {
+        if (attempts++ === 0) {
+          pending = next(request)
+          await started.promise
+          throw Object.assign(new Error('Peer reset'), { code: 'ECONNRESET' })
+        }
+        return next(request)
+      },
+    })
+    try {
+      await assertUnsignedFailure(context.client.request('echo', { param: 'input' }))
+      expect(context.statuses).toEqual([409])
+      expect(context.bodies).toHaveLength(2)
+      expect(context.bodies[1]).toBe(context.bodies[0])
+      expect(calls).toBe(1)
+      expect(context.client.verifiedServerID).toBeUndefined()
+    } finally {
+      release.resolve('released')
+      await pending
+      await context.dispose()
+    }
+  })
+})
+
+describe.each(['direct', 'HTTP'] as const)(
+  'abort-message reply bindings over %s',
+  (transportKind) => {
+    test('keeps abort-message errors distinct from execution acknowledgement', async () => {
+      const release = Promise.withResolvers<string>()
+      const context = await createSignedReplyContext({
+        transportKind,
+        server: { handlers: { echo: () => release.promise } },
+      })
+      try {
+        const started = context.events.once('handlerStart')
+        const call = context.client.request('echo', { param: 'pending' })
+        const rejected = assertUnsignedFailure(call)
+        await started
+        await context.write(
+          createUnsignedToken({
+            payload: { typ: 'abort', rid: call.id, rsn: 'forged', jti: 'abort-challenge' },
+          }),
+        )
+        await rejected
+        const aborted = context.events.once('handlerAbort')
+        await context.write(
+          await context.caller.signToken({
+            payload: {
+              typ: 'abort',
+              rid: call.id,
+              rsn: 'cancel',
+              jti: 'legitimate-abort-challenge',
+              iat: Math.floor(Date.now() / 1000),
+              aud: context.identity.id,
+            },
+          }),
+        )
+        await aborted
+        release.resolve('released')
+        await vi.waitFor(() => expect(context.replies).toHaveLength(2), { timeout: 1000 })
+        const [abortError, acknowledgement] = context.replies
+        expect(abortError?.payload).toMatchObject({
+          typ: 'error',
+          rid: call.id,
+          code: ErrorCodes.ACCESS_DENIED,
+        })
+        expect(isSignedToken(abortError as Token)).toBe(false)
+        expect(abortError?.payload.req).toBeUndefined()
+        expect(isSignedToken(acknowledgement as Token)).toBe(true)
+        const verified = await verifyToken({ token: acknowledgement as Token })
+        expect(verified.payload).toMatchObject({
+          typ: 'error',
+          rid: call.id,
+          code: ErrorCodes.REQUEST_ABORTED,
+          req: context.requests[0]?.payload.jti,
+        })
+        expect(verified.payload.req).not.toBe('legitimate-abort-challenge')
+      } finally {
+        release.resolve('released')
+        await context.dispose()
+      }
+    })
+  },
+)
