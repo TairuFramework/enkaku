@@ -13,6 +13,7 @@ import type {
   RequestProcedureDefinition,
   RequestType,
   ReturnOf,
+  ServerMessage,
   StreamProcedureDefinition,
 } from '@enkaku/protocol'
 import { ErrorCodes } from '@enkaku/protocol'
@@ -36,6 +37,7 @@ import { createPipe, writeTo } from '@sozai/stream'
 
 import { RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
+import { completeReplyVerification, verifyServerReply } from './reply-verification.js'
 import { safeWrite, type WriteTarget } from './safe-write.js'
 
 const defaultTracer = createTracer('client')
@@ -163,7 +165,7 @@ type RequestController<Result> = AbortController &
   RequestMeta & {
     result: Promise<Result>
     ok: (value: Result) => void
-    error: (error: RequestError) => void
+    error: (error: Error) => void
     aborted: (signal: AbortSignal) => void
     header?: AnyHeader
     written: boolean
@@ -206,7 +208,7 @@ function createController<T>(
       else deferred.resolve(value)
       finish()
     },
-    error: (error: RequestError) => {
+    error: (error: Error) => {
       if (done) return
       deferred.reject(controller.abortSignal != null ? controller.abortSignal.reason : error)
       finish()
@@ -365,6 +367,8 @@ export class Client<
   #events: ClientEmitter = new EventEmitter<ClientEvents>()
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
+  #serverID?: string
+  #verifiedServerID?: string
   #verifyReply: boolean | ((procedure: string) => boolean)
 
   constructor(params: ClientParams<Protocol>) {
@@ -377,6 +381,7 @@ export class Client<
         this.#logger.debug('disposed')
       },
     })
+    this.#serverID = params.serverID
     this.#verifyReply = params.verifyReply ?? false
     if (this.#verifyReply !== false) {
       if (params.serverID == null) {
@@ -436,6 +441,7 @@ export class Client<
         this.#logger.debug('using new transport provided by transport disposed handler')
         this.#abortControllers('TransportDisposed')
         this.#transport = newTransport
+        this.#verifiedServerID = undefined
         this.#events.emit('transportReplaced', {})
         this.#setupTransport()
       }
@@ -537,6 +543,7 @@ export class Client<
           this.#logger.debug('using new transport provided by transport error handler')
           this.#abortControllers(error)
           this.#transport = newTransport
+          this.#verifiedServerID = undefined
           this.#events.emit('transportReplaced', {})
           this.#setupTransport()
         }
@@ -557,6 +564,34 @@ export class Client<
           })
           this.#logger.warn('controller not found for request {rid}', {
             rid: msg.payload.rid,
+          })
+          continue
+        }
+
+        if (controller.verifyReply && this.#serverID != null) {
+          const rid = msg.payload.rid
+          void completeReplyVerification({
+            outcome: verifyServerReply({
+              message: msg as ServerMessage,
+              serverID: this.#serverID,
+              requestJti: controller.requestJti,
+            }),
+            isCurrent: () =>
+              this.#transport === transport &&
+              this.#controllers[rid] === controller &&
+              !controller.settled &&
+              controller.abortSignal == null &&
+              !controller.signal.aborted,
+            onVerified: ({ serverID, payload }) => {
+              this.#verifiedServerID = serverID
+              if (payload.typ === 'error') controller.error(RequestError.fromPayload(payload))
+              else if (payload.typ === 'result') controller.ok(payload.val)
+              delete this.#controllers[rid]
+            },
+            onFailure: (error) => {
+              controller.error(error)
+              delete this.#controllers[rid]
+            },
           })
           continue
         }
@@ -735,6 +770,10 @@ export class Client<
     }
     void controller.result.then(cleanup, cleanup)
     return signal
+  }
+
+  get verifiedServerID(): string | undefined {
+    return this.#verifiedServerID
   }
 
   get events(): ClientEmitter {

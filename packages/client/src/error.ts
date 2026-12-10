@@ -72,3 +72,36 @@ export class RequestTimeoutError extends RequestError<
     this.name = 'RequestTimeoutError'
   }
 }
+
+export type ServerAuthenticationErrorParams = {
+  code: 'unsigned' | 'invalid-signature' | 'identity-mismatch' | 'unbound'
+  expected?: string
+  actual?: string
+  cause?: unknown
+}
+
+export class ServerAuthenticationError extends Error {
+  #code: ServerAuthenticationErrorParams['code']
+  #expected?: string
+  #actual?: string
+
+  constructor({ code, expected, actual, cause }: ServerAuthenticationErrorParams) {
+    super(`Server reply authentication failed: ${code}`, { cause })
+    this.name = 'ServerAuthenticationError'
+    this.#code = code
+    this.#expected = expected
+    this.#actual = actual
+  }
+
+  get code(): ServerAuthenticationErrorParams['code'] {
+    return this.#code
+  }
+
+  get expected(): string | undefined {
+    return this.#expected
+  }
+
+  get actual(): string | undefined {
+    return this.#actual
+  }
+}
