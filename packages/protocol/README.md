@@ -22,3 +22,15 @@ Older consumers using closed reply validators must upgrade before receiving payl
 Consumers selecting unsigned-only schemas reject signed envelopes even after upgrading.
 Such consumers must accept signed envelopes before enabling server reply signing.
 Accepting a signed envelope in a schema does not verify its signature - clients enable `verifyReply` for that check.
+
+## Reply authentication error codes
+
+`ErrorCodes` includes these client-side reply authentication failures. The server does not emit these codes.
+`ServerAuthenticationErrorCode` is the union of these four values, derived from `ErrorCodes`.
+
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| `EK11` | `ErrorCodes.REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |

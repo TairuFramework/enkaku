@@ -1,4 +1,4 @@
-import type { ServerMessage, UnknownReplyPayload } from '@enkaku/protocol'
+import { ErrorCodes, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
 import {
   type DIDResolver,
   decodePeer4,
@@ -26,7 +26,10 @@ export async function verifyServerReply({
   requestJTI,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
   if (!isSignedToken(message)) {
-    return { verified: false, error: new ServerAuthenticationError({ code: 'unsigned' }) }
+    return {
+      verified: false,
+      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNSIGNED }),
+    }
   }
 
   try {
@@ -46,7 +49,11 @@ export async function verifyServerReply({
     if (actual !== expected) {
       return {
         verified: false,
-        error: new ServerAuthenticationError({ code: 'identity-mismatch', expected, actual }),
+        error: new ServerAuthenticationError({
+          code: ErrorCodes.REPLY_IDENTITY_MISMATCH,
+          expected,
+          actual,
+        }),
       }
     }
 
@@ -56,14 +63,17 @@ export async function verifyServerReply({
       !('req' in verified.payload) ||
       verified.payload.req !== requestJTI
     ) {
-      return { verified: false, error: new ServerAuthenticationError({ code: 'unbound' }) }
+      return {
+        verified: false,
+        error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNBOUND }),
+      }
     }
 
     return { verified: true, serverID: actual, payload: verified.payload }
   } catch (cause) {
     return {
       verified: false,
-      error: new ServerAuthenticationError({ code: 'invalid-signature', cause }),
+      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_INVALID_SIGNATURE, cause }),
     }
   }
 }

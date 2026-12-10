@@ -177,7 +177,7 @@ async function createSignedReplyContext({
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
   const error = await Promise.resolve(call).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(ServerAuthenticationError)
-  expect(error).toMatchObject({ code: 'unsigned' })
+  expect(error).toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
 }
 
 const failures = [

@@ -94,7 +94,7 @@ describe('reply authentication', () => {
     const call = fixture.client.request('echo', { id: 'reusable', timeout: 100 })
     const rejected = expect(call).rejects.toMatchObject({
       name: 'ServerAuthenticationError',
-      code: 'unbound',
+      code: ErrorCodes.REPLY_UNBOUND,
     })
     await fixture.write(await fixture.signed(await fixture.read(), { typ }))
     await rejected
@@ -216,7 +216,7 @@ describe('reply authentication', () => {
     const fixture = setup({ signer: identity, serverID })
     const call = fixture.client.request('echo')
     const rejected = expect(call).rejects.toMatchObject({
-      code: 'invalid-signature',
+      code: ErrorCodes.REPLY_INVALID_SIGNATURE,
       cause: { message: 'Non-canonical did:peer:4 long form' },
     })
     await fixture.write(await fixture.signed(await fixture.read()))
@@ -225,16 +225,16 @@ describe('reply authentication', () => {
   })
 
   test.each([
-    ['unsigned', 'unsigned'],
-    ['headerless', 'unsigned'],
-    ['other signer', 'identity-mismatch'],
-    ['missing req', 'unbound'],
-    ['wrong req', 'unbound'],
-    ['tampered payload', 'invalid-signature'],
-    ['tampered signature', 'invalid-signature'],
-    ['unsigned overlapping', 'unsigned'],
-    ['tampered overlapping', 'invalid-signature'],
-    ['other overlapping', 'identity-mismatch'],
+    ['unsigned', ErrorCodes.REPLY_UNSIGNED],
+    ['headerless', ErrorCodes.REPLY_UNSIGNED],
+    ['other signer', ErrorCodes.REPLY_IDENTITY_MISMATCH],
+    ['missing req', ErrorCodes.REPLY_UNBOUND],
+    ['wrong req', ErrorCodes.REPLY_UNBOUND],
+    ['tampered payload', ErrorCodes.REPLY_INVALID_SIGNATURE],
+    ['tampered signature', ErrorCodes.REPLY_INVALID_SIGNATURE],
+    ['unsigned overlapping', ErrorCodes.REPLY_UNSIGNED],
+    ['tampered overlapping', ErrorCodes.REPLY_INVALID_SIGNATURE],
+    ['other overlapping', ErrorCodes.REPLY_IDENTITY_MISMATCH],
   ] as const)('classifies reply authentication failures: %s', async (kind, code) => {
     const fixture = setup()
     const call = fixture.client.request('echo')
@@ -287,7 +287,7 @@ describe('reply authentication', () => {
     const other = randomIdentity()
     const call = fixture.client.request('echo')
     const rejected = expect(call).rejects.toMatchObject({
-      code: 'identity-mismatch',
+      code: ErrorCodes.REPLY_IDENTITY_MISMATCH,
       expected: normalizeDID(fixture.signer.id),
       actual: normalizeDID(other.id),
     })
@@ -386,7 +386,7 @@ describe('reply authentication', () => {
     await fixture.write(previous)
     await first
     const second = fixture.client.request('echo', { id: 'reused' })
-    const rejected = expect(second).rejects.toMatchObject({ code: 'unbound' })
+    const rejected = expect(second).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNBOUND })
     const request = await fixture.read()
     expect('jti' in request.payload ? request.payload.jti : undefined).not.toBe(
       previous.payload.req,
@@ -420,7 +420,9 @@ describe('reply authentication', () => {
       createUnsignedToken({ payload: { typ: 'result', rid: failed.id, val: 'bad' } }),
     )
     await observed
-    expect(observer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'unsigned' }))
+    expect(observer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: ErrorCodes.REPLY_UNSIGNED }),
+    )
     await fixture.write(await fixture.signed(request))
     await expect(good).resolves.toBe('ok')
     expect(fixture.transports.client.signal.aborted).toBe(false)
@@ -583,7 +585,7 @@ function verificationOutcome(verified: boolean): ReplyVerificationOutcome {
         serverID: 'did:example:server',
         payload: { typ: 'result', rid: 'request', val: 'ok' },
       }
-    : { verified: false, error: new ServerAuthenticationError({ code: 'unsigned' }) }
+    : { verified: false, error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNSIGNED }) }
 }
 
 describe('verification transport lifetime', () => {
@@ -703,7 +705,7 @@ describe('reply authentication regression guards', () => {
   test('does not let an unsigned abort-message error impersonate an acknowledgement', async () => {
     const fixture = setup()
     const call = fixture.client.request('echo', { id: 'abort-target' })
-    const rejected = expect(call).rejects.toMatchObject({ code: 'unsigned' })
+    const rejected = expect(call).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
     const original = await fixture.read()
     await fixture.write(
       createUnsignedToken({
@@ -718,7 +720,7 @@ describe('reply authentication regression guards', () => {
     )
     await rejected
     const next = fixture.client.request('echo', { id: 'abort-target' })
-    const nextRejected = expect(next).rejects.toMatchObject({ code: 'unbound' })
+    const nextRejected = expect(next).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNBOUND })
     await fixture.read()
     await fixture.write(
       await fixture.signed(original, {

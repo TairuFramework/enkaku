@@ -15,6 +15,10 @@ describe('ErrorCodes', () => {
       INVALID_MESSAGE: 'EK08',
       REPLAY_DETECTED: 'EK09',
       REQUEST_ABORTED: 'EK10',
+      REPLY_UNSIGNED: 'EK11',
+      REPLY_INVALID_SIGNATURE: 'EK12',
+      REPLY_IDENTITY_MISMATCH: 'EK13',
+      REPLY_UNBOUND: 'EK14',
     })
   })
 

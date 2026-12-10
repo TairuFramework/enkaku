@@ -45,15 +45,15 @@ Unselected calls retain their ordinary behaviour.
 
 The exported `ServerAuthenticationError` extends `Error` and exposes these `code` values:
 
-| Code | Meaning |
-| --- | --- |
-| `unsigned` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `invalid-signature` | Signature verification or identity resolution failed |
-| `identity-mismatch` | The verified signer differs from the configured server identity |
-| `unbound` | The reply's `req` is missing or differs from the request challenge |
+| Code | Constant | Meaning |
+| --- | --- | --- |
+| `EK11` | `ErrorCodes.REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 The error exposes `expected` and `actual` DIDs where known, and `cause` for verification failures.
-`ServerAuthenticationErrorCode` is the code union, and `SERVER_AUTHENTICATION_ERROR_CODES` lists every code.
+`ServerAuthenticationErrorCode` from `@enkaku/protocol` is the code union.
 `ServerAuthenticationErrorParams` describes its constructor options.
 Authentication failures reject the selected request without closing the transport or failing other requests.
 A verified error reply retains its original `RequestError` code, message and data.

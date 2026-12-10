@@ -19,9 +19,7 @@ export {
   RequestError,
   type RequestErrorParams,
   RequestTimeoutError,
-  SERVER_AUTHENTICATION_ERROR_CODES,
   ServerAuthenticationError,
-  type ServerAuthenticationErrorCode,
   type ServerAuthenticationErrorParams,
 } from './error.js'
 export type { ClientEmitter, ClientEvents, ClientRequestStatus } from './events.js'

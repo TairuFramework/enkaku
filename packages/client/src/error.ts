@@ -1,4 +1,4 @@
-import type { ErrorReplyPayload } from '@enkaku/protocol'
+import type { ErrorReplyPayload, ServerAuthenticationErrorCode } from '@enkaku/protocol'
 
 export type ErrorObjectType<
   Code extends string = string,
@@ -72,15 +72,6 @@ export class RequestTimeoutError extends RequestError<
     this.name = 'RequestTimeoutError'
   }
 }
-
-export const SERVER_AUTHENTICATION_ERROR_CODES = [
-  'unsigned',
-  'invalid-signature',
-  'identity-mismatch',
-  'unbound',
-] as const
-
-export type ServerAuthenticationErrorCode = (typeof SERVER_AUTHENTICATION_ERROR_CODES)[number]
 
 export type ServerAuthenticationErrorParams = {
   code: ServerAuthenticationErrorCode
