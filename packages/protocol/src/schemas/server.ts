@@ -128,10 +128,12 @@ export function createServerMessageSchema(
           type,
         )
       case 'request':
-        schemasRecord[def.result?.$id ?? `${procedure}:result`] = createResultMessageSchema(
-          def,
-          type,
-        )
+        if (def.result != null || def.type === 'request') {
+          schemasRecord[def.result?.$id ?? `${procedure}:result`] = createResultMessageSchema(
+            def,
+            type,
+          )
+        }
     }
   }
   const schema = rebaseDefinitionReferences({ anyOf: Object.values(schemasRecord) })

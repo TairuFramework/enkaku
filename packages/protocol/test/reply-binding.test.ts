@@ -131,3 +131,20 @@ describe('reply binding regression guards', () => {
     }
   })
 })
+
+test.each(['stream', 'channel'] as const)(
+  'preserves omitted valueless %s result variants',
+  (type) => {
+    const schema = createServerMessageSchema({
+      messages: { type, receive: { type: 'string' }, send: { type: 'string' } },
+    })
+    const validator = createValidator(schema)
+    expect(isType(validator, createUnsignedToken({ payload: valueless }))).toBe(false)
+    expect(
+      isType(
+        validator,
+        createUnsignedToken({ payload: { typ: 'receive', rid: 'request-1', val: 'hello' } }),
+      ),
+    ).toBe(true)
+  },
+)

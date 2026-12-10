@@ -13,6 +13,7 @@ import {
   type SigningIdentity,
 } from '@kokuin/token'
 import { defer } from '@sozai/async'
+import { getLogger } from '@sozai/log'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { Client, type ClientParams, RequestError, ServerAuthenticationError } from '../src/index.js'
@@ -69,6 +70,93 @@ function setup({ signer = randomIdentity(), ...params }: SetupParams = {}) {
 }
 
 describe('reply authentication', () => {
+  test('rejects a settlement exception without affecting another request', async () => {
+    const fixture = setup()
+    const failed = fixture.client.request('echo', { timeout: 100 })
+    const rejected = expect(failed).rejects.toBeInstanceOf(TypeError)
+    const request = await fixture.read()
+    const good = fixture.client.request('echo')
+    const goodRequest = await fixture.read()
+    await fixture.write(
+      await fixture.signed(request, {
+        typ: 'error',
+        code: 'BROKEN',
+        msg: { toString: null, valueOf: null },
+      }),
+    )
+    await rejected
+    await fixture.write(await fixture.signed(goodRequest))
+    await expect(good).resolves.toBe('ok')
+  })
+
+  test.each(['receive', 'unknown'])('rejects a bound signed %s reply as unbound', async (typ) => {
+    const fixture = setup()
+    const call = fixture.client.request('echo', { id: 'reusable', timeout: 100 })
+    const rejected = expect(call).rejects.toMatchObject({
+      name: 'ServerAuthenticationError',
+      code: 'unbound',
+    })
+    await fixture.write(await fixture.signed(await fixture.read(), { typ }))
+    await rejected
+    expect(fixture.client.verifiedServerID).toBeUndefined()
+    const reused = fixture.client.request('echo', { id: 'reusable' })
+    await fixture.write(await fixture.signed(await fixture.read()))
+    await expect(reused).resolves.toBe('ok')
+  })
+
+  test.each([false, true])(
+    'settles a verified abort acknowledgement before the cleanup timer: malformed %s',
+    async (malformed) => {
+      const fixture = setup({ abortCleanupTimeout: 30_000 })
+      const call = fixture.client.request('echo')
+      const outcome = call.catch((error: unknown) => error)
+      const request = await fixture.read()
+      await vi.waitFor(() => expect(call.signal.aborted).toBe(false))
+      call.abort('Stop')
+      await fixture.read()
+      await fixture.write(
+        await fixture.signed(request, {
+          typ: 'error',
+          code: ErrorCodes.REQUEST_ABORTED,
+          msg: malformed ? { toString: null, valueOf: null } : 'Aborted',
+        }),
+      )
+      const settled = vi.fn()
+      void outcome.then(settled)
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith('Stop'), { timeout: 200 })
+      await expect(outcome).resolves.toBe('Stop')
+    },
+  )
+
+  test.each(['result', 'error'] as const)('logs a verified %s reply', async (typ) => {
+    const logger = getLogger(['enkaku', 'test', 'verified-reply'])
+    const log = vi.spyOn(logger, typ === 'error' ? 'debug' : 'trace')
+    const fixture = setup({ logger })
+    const call = fixture.client.request('echo')
+    const outcome = call.catch((error: unknown) => error)
+    await fixture.write(
+      await fixture.signed(await fixture.read(), {
+        typ,
+        code: 'FAILED',
+        msg: 'Failed',
+      }),
+    )
+    await outcome
+    expect(log).toHaveBeenCalledWith(
+      typ === 'error'
+        ? 'error reply for {type} {procedure} with ID {rid}: {error}'
+        : 'result reply for {type} {procedure} with ID {rid}: {result}',
+      expect.objectContaining({
+        type: 'request',
+        procedure: 'echo',
+        rid: call.id,
+        ...(typ === 'error'
+          ? { error: expect.objectContaining({ code: 'FAILED' }) }
+          : { result: 'ok' }),
+      }),
+    )
+  })
+
   test('verifies normalised peer4 identities', async () => {
     const identity = await createIdentity({
       keys: [{ purpose: 'sig', alg: 'EdDSA' }],

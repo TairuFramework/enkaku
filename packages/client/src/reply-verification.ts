@@ -50,7 +50,12 @@ export async function verifyServerReply({
       }
     }
 
-    if (requestJti == null || !('req' in verified.payload) || verified.payload.req !== requestJti) {
+    if (
+      (verified.payload.typ !== 'result' && verified.payload.typ !== 'error') ||
+      requestJti == null ||
+      !('req' in verified.payload) ||
+      verified.payload.req !== requestJti
+    ) {
       return { verified: false, error: new ServerAuthenticationError({ code: 'unbound' }) }
     }
 
@@ -65,7 +70,7 @@ export async function verifyServerReply({
 
 export type CompleteReplyVerificationParams = {
   outcome: Promise<ReplyVerificationOutcome>
-  isCurrent: () => boolean
+  isCurrent: (outcome: ReplyVerificationOutcome) => boolean
   onVerified: (outcome: Extract<ReplyVerificationOutcome, { verified: true }>) => void
   onFailure: (error: ServerAuthenticationError) => void
 }
@@ -77,7 +82,7 @@ export async function completeReplyVerification({
   onFailure,
 }: CompleteReplyVerificationParams): Promise<void> {
   const result = await outcome
-  if (!isCurrent()) return
+  if (!isCurrent(result)) return
 
   if (result.verified) onVerified(result)
   else onFailure(result.error)

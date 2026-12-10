@@ -121,6 +121,8 @@ const server = serve({
 `true` selects every request procedure. A predicate selects requests by procedure name.
 Enabling either form requires an identity satisfying `isSigningIdentity(identity)` from `@kokuin/token`.
 Otherwise, construction throws the exported `ReplySigningIdentityError`.
+`signReply` also needs `requireAuth` enabled so the server verifies incoming requests.
+With `requireAuth: false`, requests are unverified and every reply is unsigned, even when `signReply` is enabled.
 
 ```ts
 const server = new Server({

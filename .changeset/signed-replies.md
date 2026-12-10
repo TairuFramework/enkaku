@@ -15,3 +15,7 @@ Older closed reply validators must upgrade to accept `req`, and unsigned-only co
 
 Treat HTTP 204 request responses as failures. Peer-reset retries preserve the identical body.
 Replay protection can return a bound replay error after execution, leaving the original execution outcome unknown to the caller.
+
+Include valueless request results in generated server message schemas so signed valueless replies can be validated.
+This also accepts legacy valueless request results with signing and verification disabled, because schema generation is independent of those options.
+Stream and channel procedures without a result definition continue to omit a result variant.

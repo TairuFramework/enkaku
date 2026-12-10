@@ -570,28 +570,67 @@ export class Client<
 
         if (controller.verifyReply && this.#serverID != null) {
           const rid = msg.payload.rid
+          let settling = false
           void completeReplyVerification({
             outcome: verifyServerReply({
               message: msg as ServerMessage,
               serverID: this.#serverID,
               requestJti: controller.requestJti,
             }),
-            isCurrent: () =>
+            isCurrent: (outcome) =>
               this.#transport === transport &&
               this.#controllers[rid] === controller &&
               !controller.settled &&
-              controller.abortSignal == null &&
-              !controller.signal.aborted,
+              ((controller.abortSignal == null && !controller.signal.aborted) ||
+                (outcome.verified &&
+                  outcome.payload.typ === 'error' &&
+                  outcome.payload.code === ErrorCodes.REQUEST_ABORTED &&
+                  controller.abortSignal != null)),
             onVerified: ({ serverID, payload }) => {
+              settling = true
               this.#verifiedServerID = serverID
-              if (payload.typ === 'error') controller.error(RequestError.fromPayload(payload))
-              else if (payload.typ === 'result') controller.ok(payload.val)
+              if (payload.typ === 'error') {
+                const error = RequestError.fromPayload(payload)
+                this.#logger.debug('error reply for {type} {procedure} with ID {rid}: {error}', {
+                  type: controller.type,
+                  procedure: controller.procedure,
+                  rid,
+                  error,
+                })
+                if (payload.code === ErrorCodes.REQUEST_ABORTED && controller.abortSignal != null) {
+                  controller.aborted(controller.abortSignal)
+                } else {
+                  controller.error(error)
+                }
+              } else if (payload.typ === 'result') {
+                this.#logger.trace('result reply for {type} {procedure} with ID {rid}: {result}', {
+                  type: controller.type,
+                  procedure: controller.procedure,
+                  rid,
+                  result: payload.val,
+                })
+                controller.ok(payload.val)
+              }
               delete this.#controllers[rid]
             },
             onFailure: (error) => {
+              settling = true
               controller.error(error)
               delete this.#controllers[rid]
             },
+          }).catch((cause: unknown) => {
+            if (
+              this.#transport !== transport ||
+              this.#controllers[rid] !== controller ||
+              controller.settled ||
+              (!settling && (controller.abortSignal != null || controller.signal.aborted))
+            )
+              return
+
+            controller.error(
+              cause instanceof Error ? cause : new Error('Reply settlement failed', { cause }),
+            )
+            delete this.#controllers[rid]
           })
           continue
         }
