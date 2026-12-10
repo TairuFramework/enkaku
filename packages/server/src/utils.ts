@@ -8,6 +8,7 @@ import type {
   HandlerController,
   HandlerErrorCategory,
   HandlerErrorMessageType,
+  ReplyMetadata,
   ServerEmitter,
 } from './types.js'
 
@@ -71,12 +72,13 @@ export type ExecuteHandlerParams<Protocol extends ProtocolDefinition> = {
   payload: { typ: string; prc: string; rid: string }
   execute: () => unknown
   beforeEnd?: () => Promise<void>
+  reply?: ReplyMetadata
 }
 
 export async function executeHandler<Protocol extends ProtocolDefinition>(
   params: ExecuteHandlerParams<Protocol>,
 ): Promise<void> {
-  const { context, payload, execute, beforeEnd } = params
+  const { context, payload, execute, beforeEnd, reply } = params
   const controller = context.controllers[payload.rid]
   const redacted = isRedacted(context, payload.prc)
   try {
@@ -105,7 +107,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
           rid: payload.rid,
           val,
         } as unknown as AnyServerPayloadOf<Protocol>,
-        { rid: payload.rid },
+        { rid: payload.rid, reply },
       )
     }
   } catch (cause) {
@@ -143,6 +145,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
       }
       await context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
         rid: payload.rid,
+        reply,
       })
     } else if (!redacted) {
       context.logger.debug(
@@ -165,6 +168,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
         })
         await context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
           rid: payload.rid,
+          reply,
         })
       }
     } finally {

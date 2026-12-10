@@ -17,9 +17,11 @@ import {
   type DIDResolver,
   type Identity,
   isSignedToken,
+  isSigningIdentity,
   type MethodRegistry,
   normalizeDID,
   type SignedToken,
+  type SigningIdentity,
   type Token,
   verifyToken,
 } from '@kokuin/token'
@@ -46,7 +48,7 @@ import {
 
 import type { AccessDecision, AccessRules, EncryptionPolicy } from './access-control.js'
 import { checkClientToken, resolveEncryptionPolicy } from './access-control.js'
-import { HandlerError, InvocationRejectedError } from './error.js'
+import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
 import { type EventMessageOf, handleEvent } from './handlers/event.js'
 import { handleRequest, type RequestMessageOf } from './handlers/request.js'
@@ -66,6 +68,7 @@ import type {
   HandlerController,
   InvocationHook,
   ProcedureHandlers,
+  ReplyMetadata,
   ServerEmitter,
   ServerEvents,
 } from './types.js'
@@ -114,6 +117,8 @@ export type HandleMessagesParams<Protocol extends ProtocolDefinition> = AccessCo
   logger: Logger
   onInvocation?: InvocationHook
   redact?: (procedure: string) => boolean
+  identity?: SigningIdentity
+  signReply?: boolean | ((procedure: string) => boolean)
   replay?: ResolvedReplay | null
   runtime: Runtime
   signal: AbortSignal
@@ -137,7 +142,16 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     handlers,
     logger,
     redact: params.redact,
-    send: (payload, options) => safeWrite({ transport, payload, rid: options?.rid, ctx: context }),
+    send: (payload, options) =>
+      safeWrite({
+        transport,
+        payload,
+        rid: options?.rid,
+        reply: options?.reply,
+        identity: params.identity,
+        signReply: params.signReply,
+        ctx: context,
+      }),
     signal,
     streamHighWaterMark: params.streamHighWaterMark,
   }
@@ -254,7 +268,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             code: ErrorCodes.TIMEOUT,
             message: 'Request timeout',
           })
-          context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+          if ('sendTimeout' in controller && controller.sendTimeout != null) {
+            void controller.sendTimeout()
+          } else {
+            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+          }
           events.emit('handlerTimeout', { rid })
           limiter.removeController(rid)
           limiter.releaseHandler()
@@ -363,11 +381,14 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
     : (message: unknown) => message as AnyClientMessageOf<Protocol>
 
-  function processHandler(
-    message: ProcessMessageOf<Protocol>,
-    handle: () => Error | Promise<void>,
-    eventRID?: string,
-  ) {
+  type ProcessHandlerParams = {
+    message: ProcessMessageOf<Protocol>
+    handle: () => Error | Promise<void>
+    eventRID?: string
+    reply?: ReplyMetadata
+  }
+
+  function processHandler({ message, handle, eventRID, reply }: ProcessHandlerParams) {
     const rid = message.payload.typ === 'event' ? (eventRID as string) : message.payload.rid
 
     const procedure = (message.payload as Record<string, unknown>).prc as string | undefined
@@ -379,7 +400,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         message: 'Server controller limit reached',
       })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
@@ -391,7 +412,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         message: 'Server handler limit reached',
       })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
@@ -412,7 +433,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       limiter.releaseHandler(longLived)
       const error = HandlerError.from(returned, { code: ErrorCodes.HANDLER_ERROR })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
       }
       emitHandlerError(events, 'handler', error, message.payload)
     } else {
@@ -469,7 +490,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     return 'jwe' in payload && typeof payload.jwe === 'string'
   }
 
-  function handleEncryptionViolation(message: ProcessMessageOf<Protocol>): void {
+  type HandleEncryptionViolationParams = {
+    message: ProcessMessageOf<Protocol>
+    reply?: ReplyMetadata
+  }
+
+  function handleEncryptionViolation({ message, reply }: HandleEncryptionViolationParams): void {
     const error = new HandlerError({
       code: ErrorCodes.ENCRYPTION_REQUIRED,
       message: 'Encryption required but message is not encrypted',
@@ -477,6 +503,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (message.payload.typ !== 'event') {
       context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
         rid: message.payload.rid,
+        reply,
       })
     }
     emitHandlerError(events, 'encryption', error, message.payload)
@@ -601,13 +628,21 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     }
   }
 
-  async function invokeHook(
-    message: ProcessMessageOf<Protocol>,
-    span: Span,
-    handle: () => Error | Promise<void>,
-    eventRID?: string,
-    decision?: AccessDecision,
-  ): Promise<void> {
+  type InvokeHookParams = ProcessHandlerParams & {
+    getTransportContext?: () => unknown
+    span: Span
+    decision?: AccessDecision
+  }
+
+  async function invokeHook({
+    message,
+    span,
+    handle,
+    eventRID,
+    decision,
+    reply,
+    getTransportContext,
+  }: InvokeHookParams): Promise<void> {
     const payload = message.payload
     const rid = payload.typ === 'event' ? (eventRID as string) : payload.rid
     const redacted = isRedacted(context, payload.prc)
@@ -623,7 +658,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         rid: payload.typ === 'event' ? undefined : payload.rid,
         caller: params.requireAuth ? { iss: signedPayload.iss, sub: signedPayload.sub } : undefined,
         verifyDelegation: decision?.verifyDelegation ?? (async () => false),
-        transport: transport.getMessageContext?.(message),
+        transport: getTransportContext?.(),
         message,
       })
     } catch (cause) {
@@ -650,6 +685,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (payload.typ !== 'event') {
         context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
           rid: payload.rid,
+          reply,
         })
       }
       emitHandlerError(events, 'invocation', error, payload)
@@ -661,15 +697,24 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       span.end()
       return
     }
-    processHandler(message, wrapHandle({ span, handle, redacted }), eventRID)
+    processHandler({ message, handle: wrapHandle({ span, handle, redacted }), eventRID, reply })
+  }
+
+  type HandleVerifiedMessageParams = {
+    message: ProcessMessageOf<Protocol>
+    reply?: ReplyMetadata
+  }
+
+  type ProcessParams = {
+    message: ProcessMessageOf<Protocol>
+    handle: (params: HandleVerifiedMessageParams) => Error | Promise<void>
+    eventRID?: string
   }
 
   const process = !params.requireAuth
-    ? (
-        message: ProcessMessageOf<Protocol>,
-        handle: () => Error | Promise<void>,
-        eventRID?: string,
-      ) => {
+    ? ({ message, handle: callback, eventRID }: ProcessParams) => {
+        const getTransportContext = transport.getMessageContext?.bind(transport, message)
+        const handle = () => callback({ message })
         const span = createHandleSpan(message)
         if (validator != null) {
           span.addEvent('enkaku.validation', {
@@ -683,24 +728,22 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
-          handleEncryptionViolation(message)
+          handleEncryptionViolation({ message })
           return
         }
 
         if (params.onInvocation != null) {
-          return invokeHook(message, span, handle, eventRID)
+          return invokeHook({ message, span, handle, eventRID, getTransportContext })
         }
-        processHandler(
+        processHandler({
           message,
-          wrapHandle({ span, handle, redacted: isRedacted(context, message.payload.prc) }),
+          handle: wrapHandle({ span, handle, redacted: isRedacted(context, message.payload.prc) }),
           eventRID,
-        )
+        })
       }
-    : async (
-        message: ProcessMessageOf<Protocol>,
-        handle: () => Error | Promise<void>,
-        eventRID?: string,
-      ) => {
+    : async ({ message, handle: callback, eventRID }: ProcessParams) => {
+        const getTransportContext = transport.getMessageContext?.bind(transport, message)
+        let reply: ReplyMetadata | undefined
         const span = createHandleSpan(message)
         if (validator != null) {
           span.addEvent('enkaku.validation', {
@@ -716,13 +759,21 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
             throw new Error('Message is not signed')
           }
-          await verifyToken({
+          const verified = await verifyToken({
             token: message as SignedToken,
             cache: params.cache,
             crypto: params.crypto,
             resolver: params.resolver,
             methods: params.methods,
           })
+          message = verified as unknown as ProcessMessageOf<Protocol>
+          if (message.payload.typ === 'request') {
+            reply = Object.freeze({
+              procedure: message.payload.prc,
+              signatureVerified: true,
+              jti: typeof verified.payload.jti === 'string' ? verified.payload.jti : undefined,
+            })
+          }
           decision = await checkClientToken(
             params.serverID,
             params.access,
@@ -764,6 +815,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           if (message.payload.typ !== 'event') {
             context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
               rid: message.payload.rid,
+              reply,
             })
           }
           emitHandlerError(events, 'auth', error, message.payload)
@@ -776,7 +828,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
-          handleEncryptionViolation(message)
+          handleEncryptionViolation({ message, reply })
           return
         }
 
@@ -804,6 +856,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             if (message.payload.typ !== 'event') {
               context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
                 rid: message.payload.rid,
+                reply,
               })
             }
             emitHandlerError(events, 'auth', error, message.payload)
@@ -811,12 +864,21 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           }
         }
 
+        const handle = () => callback({ message, reply })
         if (params.onInvocation != null) {
-          await invokeHook(message, span, handle, eventRID, decision)
+          await invokeHook({
+            message,
+            span,
+            handle,
+            eventRID,
+            decision,
+            reply,
+            getTransportContext,
+          })
           return
         }
 
-        processHandler(message, wrapHandle({ span, handle, redacted }), eventRID)
+        processHandler({ message, handle: wrapHandle({ span, handle, redacted }), eventRID, reply })
       }
 
   async function handleNext() {
@@ -942,7 +1004,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           const message = msg as ChannelMessageOf<Protocol>
           track(
             message.payload.rid,
-            process(message, () => handleChannel(context, message)),
+            process({
+              message,
+              handle: ({ message }) =>
+                handleChannel(context, message as ChannelMessageOf<Protocol>),
+            }),
           )
           break
         }
@@ -951,7 +1017,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           const eventRID = runtime.getRandomID()
           track(
             eventRID,
-            process(message, () => handleEvent(context, message), eventRID),
+            process({
+              message,
+              handle: ({ message }) => handleEvent(context, message as EventMessageOf<Protocol>),
+              eventRID,
+            }),
           )
           break
         }
@@ -959,7 +1029,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           const message = msg as unknown as RequestMessageOf<Protocol>
           track(
             message.payload.rid,
-            process(message, () => handleRequest(context, message)),
+            process({
+              message,
+              handle: ({ message, reply }) =>
+                handleRequest({ context, message: message as RequestMessageOf<Protocol>, reply }),
+            }),
           )
           break
         }
@@ -1070,7 +1144,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           const message = msg as unknown as StreamMessageOf<Protocol>
           track(
             message.payload.rid,
-            process(message, () => handleStream(context, message)),
+            process({
+              message,
+              handle: ({ message }) => handleStream(context, message as StreamMessageOf<Protocol>),
+            }),
           )
           break
         }
@@ -1125,6 +1202,7 @@ export type ServerBaseParams<Protocol extends ProtocolDefinition> = {
   protocol?: Protocol
   redactProcedures?: RedactProcedures
   replay?: ReplayOptions
+  signReply?: boolean | ((procedure: string) => boolean)
   crypto?: CryptoProvider
   resolver?: DIDResolver
   methods?: MethodRegistry
@@ -1162,10 +1240,15 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
   #redact?: (procedure: string) => boolean
   #replay: ResolvedReplay | null
   #tracer: Tracer
+  #identity?: SigningIdentity
+  #signReply?: boolean | ((procedure: string) => boolean)
   #streamHighWaterMark: number
   #validator?: Validator<AnyClientMessageOf<Protocol>>
 
   constructor(params: ServerParams<Protocol>) {
+    if (params.signReply && (params.identity == null || !isSigningIdentity(params.identity))) {
+      throw new ReplySigningIdentityError()
+    }
     const streamHighWaterMark = params.streamHighWaterMark ?? 1
     if (!Number.isSafeInteger(streamHighWaterMark) || streamHighWaterMark <= 0) {
       throw new RangeError('streamHighWaterMark must be a positive finite integer')
@@ -1216,6 +1299,9 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
       },
       signal: params.signal,
     })
+    this.#identity =
+      params.identity != null && isSigningIdentity(params.identity) ? params.identity : undefined
+    this.#signReply = params.signReply
     this.#abortController = new AbortController()
     this.#events = new EventEmitter<ServerEvents>()
     this.#runtime = params.runtime ?? createRuntime()
@@ -1345,6 +1431,8 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
       logger,
       onInvocation: options.onInvocation ?? this.#onInvocation,
       redact: this.#redact,
+      identity: this.#identity,
+      signReply: this.#signReply,
       replay: this.#replay,
       runtime: this.#runtime,
       signal: this.#abortController.signal,

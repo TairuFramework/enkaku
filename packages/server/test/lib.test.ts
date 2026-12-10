@@ -77,7 +77,7 @@ describe('serve()', () => {
     await transports.dispose()
 
     expect(handler).toHaveBeenCalledWith({
-      message,
+      message: expect.objectContaining({ ...message, verifiedPublicKey: signer.publicKey }),
       data: { hello: 'world' },
     })
   })
@@ -126,7 +126,7 @@ describe('serve()', () => {
     await transports.dispose()
 
     expect(handler).toHaveBeenCalledWith({
-      message,
+      message: expect.objectContaining({ ...message, verifiedPublicKey: signer.publicKey }),
       data: { hello: 'world' },
     })
   })
