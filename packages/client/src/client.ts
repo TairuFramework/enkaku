@@ -18,6 +18,7 @@ import type {
 import { ErrorCodes } from '@enkaku/protocol'
 import { createUnsignedToken, type Identity, isSigningIdentity } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
+import { toB64U } from '@sozai/codec'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -166,6 +167,8 @@ type RequestController<Result> = AbortController &
     aborted: (signal: AbortSignal) => void
     header?: AnyHeader
     written: boolean
+    verifyReply: boolean
+    requestJti?: string
     abortSignal?: AbortSignal
     readonly settled: boolean
   }
@@ -180,6 +183,7 @@ type AnyClientController =
 
 type CreateControllerParams = RequestMeta & {
   header?: AnyHeader
+  verifyReply: boolean
 }
 
 function createController<T>(
@@ -305,6 +309,18 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   ) as CreateMessage<Protocol>
 }
 
+type AssertAvailableIDParams = {
+  rid: string
+  verifyReply: boolean
+}
+
+type WriteParams<Protocol extends ProtocolDefinition> = {
+  payload: AnyClientPayloadOf<Protocol>
+  header?: AnyHeader
+  rid?: string
+  owner?: AnyClientController
+}
+
 export type ClientParams<Protocol extends ProtocolDefinition> = {
   runtime?: Runtime
   // biome-ignore lint/suspicious/noConfusingVoidType: return type
@@ -315,6 +331,7 @@ export type ClientParams<Protocol extends ProtocolDefinition> = {
   tracer?: Tracer
   transport: ClientTransportOf<Protocol>
   serverID?: string
+  verifyReply?: boolean | ((procedure: string) => boolean)
   identity?: Identity | Promise<Identity>
   now?: () => number
   requestTimeoutMs?: number
@@ -348,6 +365,7 @@ export class Client<
   #events: ClientEmitter = new EventEmitter<ClientEvents>()
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
+  #verifyReply: boolean | ((procedure: string) => boolean)
 
   constructor(params: ClientParams<Protocol>) {
     super({
@@ -359,6 +377,19 @@ export class Client<
         this.#logger.debug('disposed')
       },
     })
+    this.#verifyReply = params.verifyReply ?? false
+    if (this.#verifyReply !== false) {
+      if (params.serverID == null) {
+        throw new Error('Reply verification requires a configured serverID')
+      }
+      if (
+        params.identity == null ||
+        !('id' in params.identity) ||
+        !isSigningIdentity(params.identity)
+      ) {
+        throw new Error('Reply verification requires a resolved signing identity')
+      }
+    }
     this.#runtime = params.runtime ?? createRuntime()
     this.#createMessage = getCreateMessage<Protocol>({
       identity: params.identity,
@@ -583,19 +614,30 @@ export class Client<
     }
   }
 
-  async #write(
-    payload: AnyClientPayloadOf<Protocol>,
-    header?: AnyHeader,
-    rid?: string,
-    owner?: AnyClientController,
-  ): Promise<void> {
+  #assertAvailableID({ rid, verifyReply }: AssertAvailableIDParams): void {
+    const existing = this.#controllers[rid]
+    if (existing != null && (verifyReply || existing.verifyReply)) {
+      throw new Error(`Request ID is already active: ${rid}`)
+    }
+  }
+
+  async #write({ payload, header, rid, owner }: WriteParams<Protocol>): Promise<void> {
     if (this.signal.aborted) {
       throw new Error('Client aborted', { cause: this.signal.reason })
     }
     const baseHeader = header ?? {}
     const enrichedHeader = otelInjectTraceContext(baseHeader)
     const finalHeader = Object.keys(enrichedHeader).length > 0 ? enrichedHeader : undefined
-    const message = await this.#createMessage(payload, finalHeader)
+    const selectedRequest = owner?.verifyReply === true && payload.typ === 'request'
+    const message = await this.#createMessage(
+      selectedRequest
+        ? { ...payload, jti: toB64U(crypto.getRandomValues(new Uint8Array(16))) }
+        : payload,
+      finalHeader,
+    )
+    if (selectedRequest && 'jti' in message.payload && typeof message.payload.jti === 'string') {
+      owner.requestJti = message.payload.jti
+    }
     if (owner?.settled && payload.typ !== 'abort') return
     await safeWrite({
       transport: this.#transport as unknown as WriteTarget,
@@ -632,8 +674,8 @@ export class Client<
   ): void {
     void (async () => {
       try {
-        await this.#write(
-          {
+        await this.#write({
+          payload: {
             typ: 'abort',
             rid,
             rsn: reason,
@@ -641,7 +683,7 @@ export class Client<
           header,
           rid,
           owner,
-        )
+        })
       } catch (error) {
         if (!this.signal.aborted) {
           await this.#events.emit('requestError', { rid, error: error as Error })
@@ -729,7 +771,10 @@ export class Client<
         } else {
           this.#logger.trace('send event {procedure} with data: {data}', { procedure, data })
         }
-        await this.#write(payload as unknown as AnyClientPayloadOf<Protocol>, config.header)
+        await this.#write({
+          payload: payload as unknown as AnyClientPayloadOf<Protocol>,
+          header: config.header,
+        })
       },
     )
   }
@@ -743,6 +788,9 @@ export class Client<
   ): RequestCall<T['Result']> & Promise<T['Result']> {
     const config = args[0] ?? {}
     const rid = config.id ?? this.#runtime.getRandomID()
+    const verifyReply =
+      typeof this.#verifyReply === 'function' ? this.#verifyReply(procedure) : this.#verifyReply
+    this.#assertAvailableID({ rid, verifyReply })
 
     const span = this.#tracer.startSpan(EnkakuSpanNames.CLIENT_CALL, {
       attributes: {
@@ -756,6 +804,7 @@ export class Client<
 
     const controller = createController<T['Result']>({
       type: 'request',
+      verifyReply,
       procedure,
       header: config.header,
     })
@@ -790,12 +839,12 @@ export class Client<
     }
     this.#events.emit('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
-      this.#write(
-        payload as unknown as AnyClientPayloadOf<Protocol>,
-        config.header,
+      this.#write({
+        payload: payload as unknown as AnyClientPayloadOf<Protocol>,
+        header: config.header,
         rid,
-        controller,
-      ),
+        owner: controller,
+      }),
     )
 
     this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
@@ -861,6 +910,12 @@ export class Client<
   ): StreamCall<T['Receive'], T['Result']> {
     const config = args[0] ?? {}
     const rid = config.id ?? this.#runtime.getRandomID()
+    const verifyReply =
+      typeof this.#verifyReply === 'function' ? this.#verifyReply(procedure) : this.#verifyReply
+    if (verifyReply) {
+      throw new Error('Reply verification only supports requests')
+    }
+    this.#assertAvailableID({ rid, verifyReply })
 
     const span = this.#tracer.startSpan(EnkakuSpanNames.CLIENT_CALL, {
       attributes: {
@@ -876,7 +931,7 @@ export class Client<
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
-        { type: 'stream', procedure, header: config.header },
+        { type: 'stream', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
       { receive: writer },
@@ -920,12 +975,12 @@ export class Client<
     }
     this.#events.emit('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
-      this.#write(
-        payload as unknown as AnyClientPayloadOf<Protocol>,
-        config.header,
+      this.#write({
+        payload: payload as unknown as AnyClientPayloadOf<Protocol>,
+        header: config.header,
         rid,
-        controller,
-      ),
+        owner: controller,
+      }),
     )
 
     this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
@@ -982,6 +1037,12 @@ export class Client<
   ): ChannelCall<T['Receive'], T['Send'], T['Result']> {
     const config = args[0] ?? {}
     const rid = config.id ?? this.#runtime.getRandomID()
+    const verifyReply =
+      typeof this.#verifyReply === 'function' ? this.#verifyReply(procedure) : this.#verifyReply
+    if (verifyReply) {
+      throw new Error('Reply verification only supports requests')
+    }
+    this.#assertAvailableID({ rid, verifyReply })
 
     const span = this.#tracer.startSpan(EnkakuSpanNames.CLIENT_CALL, {
       attributes: {
@@ -997,7 +1058,7 @@ export class Client<
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
-        { type: 'channel', procedure, header: config.header },
+        { type: 'channel', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
       { receive: writer },
@@ -1045,12 +1106,12 @@ export class Client<
     }
     this.#events.emit('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
-      this.#write(
-        payload as unknown as AnyClientPayloadOf<Protocol>,
-        config.header,
+      this.#write({
+        payload: payload as unknown as AnyClientPayloadOf<Protocol>,
+        header: config.header,
         rid,
-        controller,
-      ),
+        owner: controller,
+      }),
     )
 
     this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
@@ -1073,12 +1134,17 @@ export class Client<
         rid,
         value: val,
       })
-      await this.#write(
-        { typ: 'send', prc: procedure, rid, val } as unknown as AnyClientPayloadOf<Protocol>,
-        config.header,
+      await this.#write({
+        payload: {
+          typ: 'send',
+          prc: procedure,
+          rid,
+          val,
+        } as unknown as AnyClientPayloadOf<Protocol>,
+        header: config.header,
         rid,
-        controller,
-      )
+        owner: controller,
+      })
     }
 
     const call = Object.assign(
