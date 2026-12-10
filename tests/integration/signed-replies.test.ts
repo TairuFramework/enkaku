@@ -1,7 +1,12 @@
 import { Client, type ClientParams, RequestError, ServerAuthenticationError } from '@enkaku/client'
 import { ClientTransport, type FetchFunction } from '@enkaku/http-fetch'
 import { ServerTransport } from '@enkaku/http-serve'
-import { type AnyClientMessageOf, type AnyServerMessageOf, ErrorCodes } from '@enkaku/protocol'
+import {
+  type AnyClientMessageOf,
+  type AnyServerMessageOf,
+  createServerMessageSchema,
+  ErrorCodes,
+} from '@enkaku/protocol'
 import {
   HandlerError,
   InvocationRejectedError,
@@ -25,6 +30,7 @@ import {
   type Token,
   verifyToken,
 } from '@kokuin/token'
+import { createValidator, isType } from '@sozai/schema'
 import { describe, expect, test, vi } from 'vitest'
 
 const protocol = {
@@ -193,6 +199,24 @@ const failures = [
 ] as const
 
 describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportKind) => {
+  test('accepts a signed bound valueless request reply', async () => {
+    const context = await createSignedReplyContext({ transportKind })
+    try {
+      await expect(context.client.request('empty')).resolves.toBeUndefined()
+      expect(context.replies).toHaveLength(1)
+      const reply = context.replies[0] as Token
+      expect(isSignedToken(reply)).toBe(true)
+      const validator = createValidator(createServerMessageSchema(protocol))
+      expect(isType(validator, JSON.parse(JSON.stringify(reply)))).toBe(true)
+      expect(reply.payload.val).toBeUndefined()
+      expect(context.requests[0]?.payload.jti).toEqual(expect.any(String))
+      expect(reply.payload.req).toBe(context.requests[0]?.payload.jti)
+      expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
+    } finally {
+      await context.dispose()
+    }
+  })
+
   test('authenticates the same round trip over direct and HTTP transports', async () => {
     const identity = await createIdentity({
       keys: [

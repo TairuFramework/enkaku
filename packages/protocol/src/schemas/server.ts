@@ -128,10 +128,18 @@ export function createServerMessageSchema(
           type,
         )
       case 'request':
-        if (def.result != null || def.type === 'request') {
+        if (def.result != null) {
           schemasRecord[def.result?.$id ?? `${procedure}:result`] = createResultMessageSchema(
             def,
             type,
+          )
+        } else if (def.type === 'request' && type !== 'unsigned') {
+          schemasRecord[`${procedure}:result`] = createMessageSchema(
+            {
+              ...resultMessageWithoutValuePayload,
+              required: [...resultMessageWithoutValuePayload.required, 'req'],
+            },
+            'signed',
           )
         }
     }

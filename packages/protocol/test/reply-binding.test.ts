@@ -1,4 +1,4 @@
-import { createUnsignedToken, randomIdentity } from '@kokuin/token'
+import { createUnsignedToken, isSignedToken, randomIdentity } from '@kokuin/token'
 import { createValidator, isType } from '@sozai/schema'
 import { describe, expect, expectTypeOf, test } from 'vitest'
 
@@ -37,6 +37,21 @@ describe('reply request binding', () => {
     }
   })
 
+  test.each(['any', 'signed', 'unsigned'] as const)(
+    'rejects unsigned and unbound signed valueless request results in %s schemas',
+    async (type) => {
+      const validator = createValidator(createServerMessageSchema(protocol, type))
+      for (const payload of [valueless, { ...valueless, req: 'request-token-1' }]) {
+        expect(isType(validator, createUnsignedToken({ payload }))).toBe(false)
+      }
+      expect(isType(validator, await identity.signToken({ payload: valueless }))).toBe(false)
+      const bound = await identity.signToken({
+        payload: { ...valueless, req: 'request-token-1' },
+      })
+      expect(isType(validator, bound)).toBe(type !== 'unsigned')
+    },
+  )
+
   test('accepts a valueless bound result', async () => {
     for (const payload of [valueless, { ...valueless, req: 'request-token-1' }]) {
       for (const reply of [
@@ -44,7 +59,7 @@ describe('reply request binding', () => {
         await identity.signToken({ payload }),
       ]) {
         expect(isType(upgradedValueless, reply)).toBe(true)
-        expect(isType(upgraded, reply)).toBe(true)
+        expect(isType(upgraded, reply)).toBe(isSignedToken(reply) && 'req' in payload)
       }
     }
   })
@@ -58,7 +73,9 @@ describe('reply request binding', () => {
           await identity.signToken({ payload }),
         ]) {
           const expected = typeof req === 'string' && req.length === 128
-          expect(isType(upgraded, reply)).toBe(expected)
+          expect(isType(upgraded, reply)).toBe(
+            expected && (legacy !== valueless || isSignedToken(reply)),
+          )
           if (legacy === valueless) {
             expect(isType(upgradedValueless, reply)).toBe(expected)
           }
