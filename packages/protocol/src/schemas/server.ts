@@ -15,6 +15,7 @@ export const errorMessagePayload: Schema = {
   properties: {
     typ: { type: 'string', const: 'error' },
     rid: { type: 'string', maxLength: 128 },
+    req: { type: 'string', maxLength: 128 },
     code: { type: 'string', maxLength: 128 },
     msg: { type: 'string', maxLength: 4096 },
     data: { type: 'object', maxProperties: 64 },
@@ -59,6 +60,7 @@ export function createResultMessageWithValueSchema(
       properties: {
         typ: { type: 'string', const: 'result' },
         rid: { type: 'string', maxLength: 128 },
+        req: { type: 'string', maxLength: 128 },
         val: valueSchema,
         jti: { type: 'string', maxLength: 128 },
       },
@@ -75,6 +77,7 @@ export const resultMessageWithoutValuePayload = {
   properties: {
     typ: { type: 'string', const: 'result' },
     rid: { type: 'string', maxLength: 128 },
+    req: { type: 'string', maxLength: 128 },
     jti: { type: 'string', maxLength: 128 },
   },
   required: ['typ', 'rid'],
@@ -125,12 +128,10 @@ export function createServerMessageSchema(
           type,
         )
       case 'request':
-        if (def.result != null) {
-          schemasRecord[def.result?.$id ?? `${procedure}:result`] = createResultMessageSchema(
-            def,
-            type,
-          )
-        }
+        schemasRecord[def.result?.$id ?? `${procedure}:result`] = createResultMessageSchema(
+          def,
+          type,
+        )
     }
   }
   const schema = rebaseDefinitionReferences({ anyOf: Object.values(schemasRecord) })
