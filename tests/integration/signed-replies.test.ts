@@ -5,6 +5,7 @@ import { type AnyClientMessageOf, type AnyServerMessageOf, ErrorCodes } from '@e
 import {
   HandlerError,
   InvocationRejectedError,
+  MemoryReplayCache,
   type ProcedureHandlers,
   Server,
   type ServerBaseParams,
@@ -230,17 +231,20 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
     async (trigger, code, msg) => {
       const release = Promise.withResolvers<string>()
       const signer = randomIdentity()
+      const replayCache = new MemoryReplayCache()
       const caller: SigningIdentity =
         trigger === 'replay'
           ? {
               id: signer.id,
               alg: signer.alg,
               publicKey: signer.publicKey,
-              signToken: (params) =>
-                signer.signToken({
-                  ...params,
-                  payload: { ...params.payload, jti: 'replayed-outer-challenge' },
-                }),
+              signToken: (params) => {
+                replayCache.checkAndRecord(
+                  `${normalizeDID(signer.id)}:${params.payload.jti}`,
+                  Date.now() + 60_000,
+                )
+                return signer.signToken(params)
+              },
             }
           : signer
       const context = await createSignedReplyContext({
@@ -254,6 +258,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
                 caller.signToken({ payload: { ...message.payload, aud: randomIdentity().id } })
             : undefined,
         server: {
+          ...(trigger === 'replay' ? { replay: { cache: replayCache } } : {}),
           ...(trigger === 'encryption' ? { encryptionPolicy: 'required' } : {}),
           ...(trigger === 'controller limit' ? { limits: { maxControllers: 0 } } : {}),
           ...(trigger === 'handler limit' ? { limits: { maxConcurrentHandlers: 0 } } : {}),
@@ -281,7 +286,6 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         },
       })
       try {
-        if (trigger === 'replay') await context.client.request('echo', { param: 'first' })
         const error = await context.client
           .request('echo', { param: 'failure' })
           .catch((error: unknown) => {

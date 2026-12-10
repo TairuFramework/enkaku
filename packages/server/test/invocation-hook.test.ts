@@ -97,10 +97,7 @@ test('hook sees verified caller and procedure and transport context before handl
     })
     expect(seen[0]?.transport).toBe(transportContext)
     expect(seen[0]?.message).not.toBe(message)
-    expect(seen[0]?.message).toMatchObject({
-      ...message,
-      verifiedPublicKey: fixture.caller.publicKey,
-    })
+    expect(seen[0]?.message).toEqual(message)
     expect(await seen[0]?.verifyDelegation()).toBe(false)
   } finally {
     await fixture.server.dispose()

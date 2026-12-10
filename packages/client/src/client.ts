@@ -664,14 +664,18 @@ export class Client<
     const enrichedHeader = otelInjectTraceContext(baseHeader)
     const finalHeader = Object.keys(enrichedHeader).length > 0 ? enrichedHeader : undefined
     const selectedRequest = owner?.verifyReply === true && payload.typ === 'request'
+    const challenge = selectedRequest
+      ? toB64U(crypto.getRandomValues(new Uint8Array(16)))
+      : undefined
     const message = await this.#createMessage(
-      selectedRequest
-        ? { ...payload, jti: toB64U(crypto.getRandomValues(new Uint8Array(16))) }
-        : payload,
+      selectedRequest ? { ...payload, jti: challenge } : payload,
       finalHeader,
     )
-    if (selectedRequest && 'jti' in message.payload && typeof message.payload.jti === 'string') {
-      owner.requestJti = message.payload.jti
+    if (selectedRequest) {
+      if (!('jti' in message.payload) || message.payload.jti !== challenge) {
+        throw new Error('Signed request challenge does not match')
+      }
+      owner.requestJti = challenge
     }
     if (owner?.settled && payload.typ !== 'abort') return
     await safeWrite({

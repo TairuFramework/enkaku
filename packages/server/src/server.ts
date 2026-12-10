@@ -766,7 +766,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             resolver: params.resolver,
             methods: params.methods,
           })
-          message = verified as unknown as ProcessMessageOf<Protocol>
+          message = {
+            header: verified.header,
+            payload: verified.payload,
+            signature: verified.signature,
+            data: verified.data,
+          } as unknown as ProcessMessageOf<Protocol>
           if (message.payload.typ === 'request') {
             reply = Object.freeze({
               procedure: message.payload.prc,

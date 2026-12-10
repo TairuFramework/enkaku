@@ -51,7 +51,7 @@ describe('standalone', () => {
       })
       expect(handler).toHaveBeenCalledWith({
         data: { hello: 'world' },
-        message: expect.objectContaining({ ...message, verifiedPublicKey: identity.publicKey }),
+        message,
       })
     })
   })

@@ -488,6 +488,27 @@ describe('signed request replies', () => {
 })
 
 describe('unsigned reply regression guards', () => {
+  test('forwards handler messages to a validating server with reply signing omitted', async () => {
+    const downstream = setup({ signReply: undefined })
+    const upstream = setup({
+      identity: downstream.identity,
+      signReply: undefined,
+      handlers: {
+        echo: async ({ message }) => {
+          await downstream.write(message)
+          const response = await downstream.read()
+          if (response.payload.typ !== 'result' || typeof response.payload.val !== 'string') {
+            throw new Error('Forwarded message rejected')
+          }
+          return response.payload.val
+        },
+      },
+    })
+    const reply = await upstream.call()
+    expect(reply.payload).toMatchObject({ typ: 'result', val: 'verified input' })
+    assertUnsigned(reply)
+  })
+
   test.each(['schema', 'signature', 'size'] as const)(
     'leaves pre-verification failures unsigned: %s',
     async (trigger) => {

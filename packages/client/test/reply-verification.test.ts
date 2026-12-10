@@ -218,33 +218,77 @@ describe('reply authentication', () => {
     await expect(call).rejects.toBeInstanceOf(ServerAuthenticationError)
   })
 
-  test.each([
-    ['regression guard: accepts the written challenge', false],
-    ['rejects the generated candidate challenge', true],
-  ] as const)('%s', async (_name, candidateBinding) => {
+  test.each(['replacement', 'missing'] as const)(
+    'rejects a signer that returns a %s challenge before writing',
+    async (change) => {
+      const identity = randomIdentity()
+      const signer: SigningIdentity = {
+        ...identity,
+        signToken: (params) => {
+          return identity.signToken({
+            ...params,
+            payload: { ...params.payload, jti: change === 'missing' ? undefined : 'fixed' },
+          })
+        },
+      }
+      const fixture = setup({ identity: signer })
+      const written = defer<void>()
+      const originalWrite = fixture.transports.client.write.bind(fixture.transports.client)
+      const write = vi
+        .spyOn(fixture.transports.client, 'write')
+        .mockImplementation(async (message) => {
+          await originalWrite(message)
+          written.resolve()
+        })
+      const call = fixture.client.request('echo')
+      const rejected = expect(call).rejects.toThrow('Signed request challenge does not match')
+      await Promise.race([written.promise, call.catch(() => {})])
+      await fixture.write(
+        await fixture.signer.signToken({
+          payload: {
+            typ: 'result',
+            rid: call.id,
+            req: change === 'missing' ? undefined : 'fixed',
+            val: 'bad',
+          },
+        }),
+      )
+      await rejected
+      expect(write).not.toHaveBeenCalled()
+      expect(fixture.client.verifiedServerID).toBeUndefined()
+    },
+  )
+
+  test('rejects signer challenge reuse before an earlier reply can resolve a reused ID', async () => {
     const identity = randomIdentity()
-    let candidate: unknown
+    let previousJti: unknown
     const signer: SigningIdentity = {
       ...identity,
       signToken: (params) => {
-        candidate = params.payload.jti
-        return identity.signToken({
-          ...params,
-          payload: { ...params.payload, jti: 'custom-written-challenge' },
-        })
+        const jti = previousJti ?? params.payload.jti
+        previousJti = jti
+        return identity.signToken({ ...params, payload: { ...params.payload, jti } })
       },
     }
     const fixture = setup({ identity: signer })
-    const call = fixture.client.request('echo')
-    const observed = candidateBinding
-      ? expect(call).rejects.toMatchObject({ code: 'unbound' })
-      : expect(call).resolves.toBe('ok')
-    const request = await fixture.read()
-    expect('jti' in request.payload ? request.payload.jti : undefined).toBe(
-      'custom-written-challenge',
-    )
-    await fixture.write(await fixture.signed(request, candidateBinding ? { req: candidate } : {}))
-    await observed
+    const written = defer<void>()
+    const originalWrite = fixture.transports.client.write.bind(fixture.transports.client)
+    const write = vi
+      .spyOn(fixture.transports.client, 'write')
+      .mockImplementation(async (message) => {
+        await originalWrite(message)
+        if (write.mock.calls.length === 2) written.resolve()
+      })
+    const first = fixture.client.request('echo', { id: 'reused' })
+    const previous = await fixture.signed(await fixture.read(), { val: 'first' })
+    await fixture.write(previous)
+    await expect(first).resolves.toBe('first')
+    const second = fixture.client.request('echo', { id: 'reused' })
+    const rejected = expect(second).rejects.toThrow('Signed request challenge does not match')
+    await Promise.race([written.promise, second.catch(() => {})])
+    await fixture.write(previous)
+    await rejected
+    expect(write).toHaveBeenCalledTimes(1)
   })
 
   test('rejects a previous signed reply after sequential ID reuse', async () => {
@@ -327,6 +371,33 @@ describe('reply authentication', () => {
 })
 
 describe('verification completion gate', () => {
+  test('drops an outcome when the captured controller does not own the reply route', async () => {
+    const fixture = setup()
+    const first = fixture.client.request('echo', { id: 'first' })
+    const firstRequest = await fixture.read()
+    const second = fixture.client.request('echo', { id: 'second' })
+    const secondRequest = await fixture.read()
+    const outcomes: Array<unknown> = []
+    void first.catch((error) => outcomes.push(error))
+    void second.catch((error) => outcomes.push(error))
+    let reads = 0
+    const reply = createUnsignedToken({
+      payload: {
+        typ: 'result' as const,
+        get rid() {
+          return reads++ === 0 ? 'first' : 'second'
+        },
+        val: 'untrusted',
+      },
+    })
+    await fixture.write(reply)
+    await fixture.write(await fixture.signed(firstRequest, { val: 'first result' }))
+    await expect(first).resolves.toBe('first result')
+    await fixture.write(await fixture.signed(secondRequest, { val: 'second result' }))
+    await expect(second).resolves.toBe('second result')
+    expect(outcomes).toEqual([])
+  })
+
   test.each(['abort', 'transport', 'owner', 'settled'] as const)(
     'drops late verification outcomes after %s',
     async (change) => {
@@ -538,22 +609,6 @@ describe('verification transport lifetime', () => {
 })
 
 describe('reply authentication regression guards', () => {
-  test('rejects replies without a recorded challenge', async () => {
-    const identity = randomIdentity()
-    const signer: SigningIdentity = {
-      ...identity,
-      signToken: (params) =>
-        identity.signToken({ ...params, payload: { ...params.payload, jti: undefined } }),
-    }
-    const fixture = setup({ identity: signer })
-    const call = fixture.client.request('echo')
-    const rejected = expect(call).rejects.toMatchObject({ code: 'unbound' })
-    const request = await fixture.read()
-    expect('jti' in request.payload ? request.payload.jti : undefined).toBeUndefined()
-    await fixture.write(await fixture.signed(request, { req: undefined }))
-    await rejected
-  })
-
   test('does not let an unsigned abort-message error impersonate an acknowledgement', async () => {
     const fixture = setup()
     const call = fixture.client.request('echo', { id: 'abort-target' })
