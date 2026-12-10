@@ -1,8 +1,8 @@
 ---
-"@enkaku/protocol": minor
-"@enkaku/server": minor
-"@enkaku/client": minor
-"@enkaku/http-fetch": minor
+"@enkaku/protocol": patch
+"@enkaku/server": patch
+"@enkaku/client": patch
+"@enkaku/http-fetch": patch
 ---
 
 Add opt-in request reply signing with server `signReply` and client `verifyReply`.

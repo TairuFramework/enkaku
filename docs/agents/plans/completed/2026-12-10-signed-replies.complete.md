@@ -23,7 +23,7 @@ Origin: kumiai Spec H chain transport. The kumiai hub client signs proof stateme
   - `packages/server/test/signed-replies.test.ts`.
   - `packages/client/test/reply-selection.test.ts`, `reply-verification.test.ts`, `replay-claims.test.ts`.
   - `tests/integration/signed-replies.test.ts`, which runs over the direct and HTTP transports.
-- Server, client and protocol READMEs, and one minor changeset for the four packages.
+- Server, client and protocol READMEs, and one patch changeset for the four packages.
 
 ## Key design decisions
 
