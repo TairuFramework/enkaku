@@ -1,5 +1,5 @@
 import type { AnyClientMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { createTransportStream } from '../src/index.js'
 
@@ -30,31 +30,20 @@ describe('http-fetch no-content responses', () => {
       fetch: async () => new Response(null, { status: 204 }),
     })
     const reader = stream.readable.getReader()
-    let received: unknown
 
     try {
       await stream.send(request)
-      const read = reader.read().then((result) => {
-        received = result
-      })
-
-      await vi.waitFor(
-        () => {
-          expect(received).toMatchObject({
-            done: false,
-            value: {
-              payload: {
-                typ: 'error',
-                rid: 'request',
-                code: 'EK_HTTP_REQUEST_FAILED',
-                data: { status: 204 },
-              },
-            },
-          })
+      await expect(reader.read()).resolves.toMatchObject({
+        done: false,
+        value: {
+          payload: {
+            typ: 'error',
+            rid: 'request',
+            code: 'EK_HTTP_REQUEST_FAILED',
+            data: { status: 204 },
+          },
         },
-        { timeout: 500 },
-      )
-      await read
+      })
     } finally {
       await reader.cancel()
       await stream.writable.getWriter().close()

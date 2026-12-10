@@ -72,7 +72,7 @@ function setup({ signer = randomIdentity(), ...params }: SetupParams = {}) {
 describe('reply authentication', () => {
   test('rejects a settlement exception without affecting another request', async () => {
     const fixture = setup()
-    const failed = fixture.client.request('echo', { timeout: 100 })
+    const failed = fixture.client.request('echo')
     const rejected = expect(failed).rejects.toBeInstanceOf(TypeError)
     const request = await fixture.read()
     const good = fixture.client.request('echo')
@@ -91,7 +91,7 @@ describe('reply authentication', () => {
 
   test.each(['receive', 'unknown'])('rejects a bound signed %s reply as unbound', async (typ) => {
     const fixture = setup()
-    const call = fixture.client.request('echo', { id: 'reusable', timeout: 100 })
+    const call = fixture.client.request('echo', { id: 'reusable' })
     const rejected = expect(call).rejects.toMatchObject({
       name: 'ServerAuthenticationError',
       code: ErrorCodes.REPLY_UNBOUND,
@@ -107,11 +107,15 @@ describe('reply authentication', () => {
   test.each([false, true])(
     'settles a verified abort acknowledgement before the cleanup timer: malformed %s',
     async (malformed) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
       const fixture = setup({ abortCleanupTimeout: 30_000 })
       const call = fixture.client.request('echo')
       const outcome = call.catch((error: unknown) => error)
       const request = await fixture.read()
-      await vi.waitFor(() => expect(call.signal.aborted).toBe(false))
+      expect(call.signal.aborted).toBe(false)
       call.abort('Stop')
       await fixture.read()
       await fixture.write(
@@ -121,9 +125,6 @@ describe('reply authentication', () => {
           msg: malformed ? { toString: null, valueOf: null } : 'Aborted',
         }),
       )
-      const settled = vi.fn()
-      void outcome.then(settled)
-      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith('Stop'), { timeout: 200 })
       await expect(outcome).resolves.toBe('Stop')
     },
   )
@@ -644,7 +645,7 @@ describe('verification transport lifetime', () => {
     >()
     onTestFinished(() => replacement.dispose())
     const fixture = setup({
-      abortCleanupTimeout: 100,
+      abortCleanupTimeout: 0,
       handleTransportDisposed: () => replacement.client,
     })
     const call = fixture.client.request('echo', { id: 'reused' })
@@ -662,27 +663,34 @@ describe('verification transport lifetime', () => {
       },
     )
     const entered = defer<void>()
-    const read = fixture.transports.client.read.bind(fixture.transports.client)
-    fixture.transports.client.read = async () => {
-      const next = await read()
-      if (next.value === reply) {
-        queueMicrotask(() => {
-          return queueMicrotask(() => {
-            expect(settled).toBe(false)
-            if (change === 'abort') call.abort('cancel')
-            else void fixture.transports.client.dispose()
-            entered.resolve()
-          })
-        })
-      }
-      return next
-    }
-    await fixture.write(
-      createUnsignedToken({ payload: { typ: 'result', rid: 'barrier', val: 'barrier' } }),
-    )
+    const release = defer<void>()
+    const completed = defer<void>()
+    const verification = await import('../src/reply-verification.js')
+    const complete = verification.completeReplyVerification
+    const gate = vi
+      .spyOn(verification, 'completeReplyVerification')
+      .mockImplementationOnce(async (params) => {
+        entered.resolve()
+        await release.promise
+        await complete(params)
+        completed.resolve()
+      })
+    onTestFinished(() => {
+      release.resolve()
+      gate.mockRestore()
+    })
     await fixture.write(reply)
     await entered.promise
+    expect(settled).toBe(false)
+    if (change === 'abort') call.abort('cancel')
+    else {
+      const replaced = fixture.client.events.once('transportReplaced')
+      await fixture.transports.client.dispose()
+      await replaced
+    }
     await rejected
+    release.resolve()
+    await completed.promise
     expect(fixture.client.verifiedServerID).toBeUndefined()
     const current = fixture.client.request('echo', { id: 'reused' })
     if (change === 'replacement') {

@@ -65,6 +65,7 @@ type SignedReplyContextParams = {
   client?: Partial<Omit<ClientParams<Protocol>, 'transport'>>
   rewrite?: (message: ClientMessage, caller: SigningIdentity) => Promise<Token>
   fetchAdapter?: FetchAdapter
+  onReply?: (message: Token) => void
   denied?: boolean
 }
 type SignedReplyContext = {
@@ -88,6 +89,7 @@ async function createSignedReplyContext({
   client: clientOptions = {},
   rewrite,
   fetchAdapter,
+  onReply,
   denied = false,
   missingHandler = false,
 }: SignedReplyContextParams): Promise<SignedReplyContext> {
@@ -103,6 +105,7 @@ async function createSignedReplyContext({
   const serverWrite = serverTransport.write.bind(serverTransport)
   serverTransport.write = async (message) => {
     replies.push(message)
+    onReply?.(message)
     await serverWrite(message)
   }
   const handlers: ProcedureHandlers<Protocol> = {
@@ -153,7 +156,6 @@ async function createSignedReplyContext({
     identity: caller,
     serverID: identity.id,
     verifyReply: true,
-    requestTimeoutMs: 2000,
     ...clientOptions,
   })
   return {
@@ -254,6 +256,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
     'preserves signed server failures through client verification: %s',
     async (trigger, code, msg) => {
       const release = Promise.withResolvers<string>()
+      const started = Promise.withResolvers<void>()
+      if (trigger === 'timeout') vi.useFakeTimers()
       const signer = randomIdentity()
       const replayCache = new MemoryReplayCache()
       const caller: SigningIdentity =
@@ -290,7 +294,15 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
           ...(trigger === 'controller limit' ? { limits: { maxControllers: 0 } } : {}),
           ...(trigger === 'handler limit' ? { limits: { maxConcurrentHandlers: 0 } } : {}),
           ...(trigger === 'timeout'
-            ? { limits: { controllerTimeoutMs: 30 }, handlers: { echo: () => release.promise } }
+            ? {
+                limits: { controllerTimeoutMs: 100 },
+                handlers: {
+                  echo: () => {
+                    started.resolve()
+                    return release.promise
+                  },
+                },
+              }
             : {}),
           ...(trigger === 'handler throw'
             ? {
@@ -313,12 +325,17 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         },
       })
       try {
-        const error = await context.client
+        const outcome = context.client
           .request('echo', { param: 'failure' })
           .catch((error: unknown) => {
             expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
             return error
           })
+        if (trigger === 'timeout') {
+          await started.promise
+          await vi.advanceTimersByTimeAsync(200)
+        }
+        const error = await outcome
         expect(error).toBeInstanceOf(RequestError)
         expect(error).not.toBeInstanceOf(ServerAuthenticationError)
         expect(error).toMatchObject({
@@ -328,6 +345,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         })
       } finally {
         release.resolve('released')
+        if (trigger === 'timeout') vi.useRealTimers()
         await context.dispose()
       }
     },
@@ -580,8 +598,12 @@ describe.each(['direct', 'HTTP'] as const)(
   (transportKind) => {
     test('keeps abort-message errors distinct from execution acknowledgement', async () => {
       const release = Promise.withResolvers<string>()
+      const acknowledgementReady = Promise.withResolvers<void>()
       const context = await createSignedReplyContext({
         transportKind,
+        onReply: (message) => {
+          if (message.payload.code === ErrorCodes.REQUEST_ABORTED) acknowledgementReady.resolve()
+        },
         server: { handlers: { echo: () => release.promise } },
       })
       try {
@@ -610,7 +632,8 @@ describe.each(['direct', 'HTTP'] as const)(
         )
         await aborted
         release.resolve('released')
-        await vi.waitFor(() => expect(context.replies).toHaveLength(2), { timeout: 1000 })
+        await acknowledgementReady.promise
+        expect(context.replies).toHaveLength(2)
         const [abortError, acknowledgement] = context.replies
         expect(abortError?.payload).toMatchObject({
           typ: 'error',

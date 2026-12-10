@@ -222,7 +222,7 @@ describe('reply selection regression guards', () => {
   )
 
   test('preserves unselected collisions', async () => {
-    const fixture = setup()
+    const fixture = setup({ abortCleanupTimeout: 0 })
     const first = fixture.client.request('plain', { id: 'shared' })
     void first.catch(() => {})
     await fixture.read()
