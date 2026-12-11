@@ -1,12 +1,15 @@
 import type { AnyServerPayloadOf, ProtocolDefinition, ServerTransportOf } from '@enkaku/protocol'
-import { createUnsignedToken } from '@kokuin/token'
+import { createUnsignedToken, type SigningIdentity } from '@kokuin/token'
 import { isBenignTeardownError } from '@sozai/async'
 
-import type { HandlerContext } from './types.js'
+import type { HandlerContext, ReplyMetadata } from './types.js'
 
 export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
   transport: ServerTransportOf<Protocol>
   payload: AnyServerPayloadOf<Protocol>
+  reply?: ReplyMetadata
+  identity?: SigningIdentity
+  signReply?: boolean | ((procedure: string) => boolean)
   rid?: string
   ctx: HandlerContext<Protocol>
 }
@@ -14,9 +17,21 @@ export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
 export async function safeWrite<Protocol extends ProtocolDefinition>(
   params: SafeWriteParams<Protocol>,
 ): Promise<void> {
-  const { transport, payload, rid, ctx } = params
+  const { transport, payload, rid, ctx, reply, identity, signReply } = params
+  let writing = false
   try {
-    await transport.write(createUnsignedToken({ payload }) as never)
+    const selected =
+      reply?.signatureVerified === true &&
+      reply.jti != null &&
+      identity != null &&
+      (typeof signReply === 'function' ? signReply(reply.procedure) : signReply === true)
+    const token = selected
+      ? await identity.signToken({
+          payload: { ...payload, req: reply.jti, iat: Math.floor(Date.now() / 1000) },
+        })
+      : createUnsignedToken({ payload })
+    writing = true
+    await transport.write(token as never)
     return
   } catch (error) {
     const controller = rid != null ? ctx.controllers[rid] : undefined
@@ -25,7 +40,9 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
     const reasonBenign = isBenignTeardownError(controllerReason)
     const disposing = ctx.signal.aborted
     const swallow =
-      (errorBenign || reasonBenign) && (disposing || (controller?.signal.aborted && reasonBenign))
+      writing &&
+      (errorBenign || reasonBenign) &&
+      (disposing || (controller?.signal.aborted && reasonBenign))
 
     if (swallow) {
       const reason = disposing ? 'disposing' : controller?.signal.aborted ? 'aborted' : 'benign'

@@ -1,6 +1,13 @@
-import type { ClientMessage, ProtocolDefinition, RequestPayloadOf } from '@enkaku/protocol'
+import {
+  type AnyServerPayloadOf,
+  type ClientMessage,
+  ErrorCodes,
+  type ProtocolDefinition,
+  type RequestPayloadOf,
+} from '@enkaku/protocol'
 
-import type { HandlerContext, RequestController, RequestHandler } from '../types.js'
+import { HandlerError } from '../error.js'
+import type { HandlerContext, ReplyMetadata, RequestController, RequestHandler } from '../types.js'
 import { executeHandler, isRedacted } from '../utils.js'
 
 export type RequestMessageOf<
@@ -8,13 +15,23 @@ export type RequestMessageOf<
   Procedure extends keyof Protocol & string = keyof Protocol & string,
 > = ClientMessage<RequestPayloadOf<Procedure, Protocol[Procedure]>>
 
+export type HandleRequestParams<
+  Protocol extends ProtocolDefinition,
+  Procedure extends keyof Protocol & string,
+> = {
+  context: HandlerContext<Protocol>
+  message: RequestMessageOf<Protocol, Procedure>
+  reply?: ReplyMetadata
+}
+
 export function handleRequest<
   Protocol extends ProtocolDefinition,
   Procedure extends keyof Protocol & string,
->(
-  ctx: HandlerContext<Protocol>,
-  msg: RequestMessageOf<Protocol, Procedure>,
-): Error | Promise<void> {
+>({
+  context: ctx,
+  message: msg,
+  reply,
+}: HandleRequestParams<Protocol, Procedure>): Error | Promise<void> {
   const handler = ctx.handlers[msg.payload.prc] as unknown as RequestHandler<Protocol, Procedure>
   if (handler == null) {
     return new Error(`No handler for procedure: ${msg.payload.prc}`)
@@ -39,6 +56,13 @@ export function handleRequest<
   const controller: RequestController = Object.assign(new AbortController(), {
     issuer,
     procedure: msg.payload.prc,
+    sendTimeout: () => {
+      const error = new HandlerError({ code: ErrorCodes.TIMEOUT, message: 'Request timeout' })
+      return ctx.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
+        rid: msg.payload.rid,
+        reply,
+      })
+    },
   })
   ctx.controllers[msg.payload.rid] = controller
 
@@ -50,6 +74,7 @@ export function handleRequest<
   return executeHandler({
     context: ctx,
     payload: msg.payload,
+    reply,
     // @ts-expect-error handler context types
     execute: () => handler(handlerContext),
   })

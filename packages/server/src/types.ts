@@ -36,6 +36,7 @@ export type InvocationContext = {
 export type InvocationHook = (ctx: InvocationContext) => void | Promise<void>
 
 export type RequestController = AbortController & {
+  sendTimeout?: () => Promise<void>
   clientAborted?: boolean
   issuer?: string
   procedure?: string
@@ -226,13 +227,24 @@ export type ServerEvents = {
 
 export type ServerEmitter = EventEmitter<ServerEvents>
 
+export type ReplyMetadata = {
+  procedure: string
+  signatureVerified: boolean
+  jti?: string
+}
+
+export type ReplyWriteOptions = {
+  rid?: string
+  reply?: ReplyMetadata
+}
+
 export type HandlerContext<Protocol extends ProtocolDefinition> = {
   controllers: Record<string, HandlerController>
   events: ServerEmitter
   handlers: ProcedureHandlers<Protocol>
   logger: Logger
   redact?: (procedure: string) => boolean
-  send: (payload: AnyServerPayloadOf<Protocol>, options?: { rid?: string }) => Promise<void>
+  send: (payload: AnyServerPayloadOf<Protocol>, options?: ReplyWriteOptions) => Promise<void>
   signal: AbortSignal
   streamHighWaterMark?: number
 }

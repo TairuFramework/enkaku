@@ -9,6 +9,16 @@ export const ErrorCodes = {
   INVALID_MESSAGE: 'EK08',
   REPLAY_DETECTED: 'EK09',
   REQUEST_ABORTED: 'EK10',
+  REPLY_UNSIGNED: 'EK11',
+  REPLY_INVALID_SIGNATURE: 'EK12',
+  REPLY_IDENTITY_MISMATCH: 'EK13',
+  REPLY_UNBOUND: 'EK14',
 } as const
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes]
+
+export type ServerAuthenticationErrorCode = (typeof ErrorCodes)[
+  | 'REPLY_UNSIGNED'
+  | 'REPLY_INVALID_SIGNATURE'
+  | 'REPLY_IDENTITY_MISMATCH'
+  | 'REPLY_UNBOUND']
