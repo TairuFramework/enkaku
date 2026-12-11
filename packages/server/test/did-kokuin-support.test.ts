@@ -171,7 +171,16 @@ describe('RPC signing identities via the methods registry', () => {
     await transports.dispose()
   })
 
-  it('refuses a composite controller-signed request at the signature bound', async () => {
+  it.each([
+    {
+      name: 'refuses a controller-signed request at the signature bound with a protocol',
+      withProtocol: true,
+    },
+    {
+      name: 'without a protocol, resolves and accepts a controller-signed request through the methods registry',
+      withProtocol: false,
+    },
+  ])('$name', async ({ withProtocol }) => {
     const seed = new Uint8Array(32).fill(4)
     const inception = await createInception({ seed, profile: 0 })
     const did = didFromInception(inception.event)
@@ -184,11 +193,18 @@ describe('RPC signing identities via the methods registry', () => {
       AnyClientMessageOf<Protocol>
     >()
     const server = serve<Protocol>({
-      protocol,
+      protocol: withProtocol ? protocol : undefined,
       handlers: { ping: handler } as ProcedureHandlers<Protocol>,
       identity: serverIdentity,
       accessRules: { ping: { allow: [did] } },
-      methods: [createControllerResolver({ loadLog: async () => log })],
+      methods: [
+        createControllerResolver({
+          loadLog: async (asked) => {
+            expect(asked).toBe(did)
+            return log
+          },
+        }),
+      ],
       transport: transports.server,
     })
     const message = await identity.signToken({
@@ -204,8 +220,13 @@ describe('RPC signing identities via the methods registry', () => {
     expect(message.signature).toHaveLength(4498)
     await transports.client.write(message as AnyClientMessageOf<Protocol>)
     const response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK08' })
-    expect(handler).not.toHaveBeenCalled()
+    if (withProtocol) {
+      expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK08' })
+      expect(handler).not.toHaveBeenCalled()
+    } else {
+      expect(response.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
+      expect(handler).toHaveBeenCalledTimes(1)
+    }
     await server.dispose()
     await transports.dispose()
   })
