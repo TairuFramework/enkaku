@@ -223,7 +223,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
     const identity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
     for (const serverID of [identity.id, getPeer4ShortForm(identity.id)]) {
