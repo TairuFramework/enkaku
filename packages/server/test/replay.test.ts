@@ -49,21 +49,16 @@ function signatureBytes(fill: number): Uint8Array {
   return new Uint8Array(64).fill(fill)
 }
 
-const urlAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-
-function nextInAlphabet(char: string): string {
-  return urlAlphabet[urlAlphabet.indexOf(char) + 1] as string
-}
-
 function makeMessage(payload: {
   iss?: string
   jti?: string
   exp?: number
   iat?: number
   signature?: string
+  data?: string
 }): SignedToken {
   return {
-    data: 'x',
+    data: payload.data ?? 'x',
     header: {} as SignedToken['header'],
     payload: {
       iss: payload.iss ?? 'did:key:alice',
@@ -113,25 +108,48 @@ describe('checkReplay', () => {
     })
   })
 
-  test('keys on signature when jti is absent', async () => {
+  test('accepts distinct signed inputs when jti is absent', async () => {
     const resolved = resolveOrThrow({ now: base.now })
     const a = makeMessage({ exp: base.exp, signature: toB64U(signatureBytes(1)) })
-    const b = makeMessage({ exp: base.exp, signature: toB64U(signatureBytes(2)) })
+    const b = makeMessage({ exp: base.exp, data: 'y', signature: toB64U(signatureBytes(2)) })
     expect(await checkReplay(a, resolved)).toEqual({ ok: true })
     expect(await checkReplay(a, resolved)).toEqual({ ok: false, reason: 'replay_detected' })
     expect(await checkReplay(b, resolved)).toEqual({ ok: true })
   })
 
-  test('keys on the received signature verbatim, trusting upstream canonicalization', async () => {
+  test('refuses the same message without jti when its signature differs', async () => {
     const resolved = resolveOrThrow({ now: base.now })
-    const canonical = toB64U(signatureBytes(3))
-    const respelled = `${canonical.slice(0, -1)}${nextInAlphabet(canonical.at(-1) as string)}`
-    expect(respelled).not.toBe(canonical)
-
-    const first = makeMessage({ exp: base.exp, signature: canonical })
-    const second = makeMessage({ exp: base.exp, signature: respelled })
+    const first = makeMessage({ exp: base.exp, signature: toB64U(signatureBytes(3)) })
+    const second = makeMessage({ exp: base.exp, signature: toB64U(signatureBytes(4)) })
+    expect(first.data).toBe(second.data)
+    expect(first.signature).not.toBe(second.signature)
     expect(await checkReplay(first, resolved)).toEqual({ ok: true })
-    expect(await checkReplay(second, resolved)).toEqual({ ok: true })
+    expect(await checkReplay(second, resolved)).toEqual({ ok: false, reason: 'replay_detected' })
+  })
+
+  test('records the SHA-256 multihash of the signed input under the issuer', async () => {
+    const checkAndRecord = vi.fn(() => true)
+    const resolved = resolveOrThrow({ now: base.now, cache: { checkAndRecord } })
+    expect(await checkReplay(makeMessage({ exp: base.exp }), resolved)).toEqual({ ok: true })
+    expect(checkAndRecord).toHaveBeenCalledWith(
+      'did:key:alice:zQmRQ353oFNqt8zfZ9X1HgRUszwv9RkEEwmMZZkbkYEsybn',
+      1_205_000,
+    )
+  })
+
+  test('a jti matching a digest only refuses messages from the same issuer', async () => {
+    const resolved = resolveOrThrow({ now: base.now })
+    const digest = 'zQmRQ353oFNqt8zfZ9X1HgRUszwv9RkEEwmMZZkbkYEsybn'
+    expect(await checkReplay(makeMessage({ exp: base.exp }), resolved)).toEqual({ ok: true })
+    expect(
+      await checkReplay(makeMessage({ exp: base.exp, data: 'y', jti: digest }), resolved),
+    ).toEqual({ ok: false, reason: 'replay_detected' })
+    expect(
+      await checkReplay(
+        makeMessage({ iss: 'did:key:bob', exp: base.exp, data: 'y', jti: digest }),
+        resolved,
+      ),
+    ).toEqual({ ok: true })
   })
 
   test('rejects a message whose exp is in the past', async () => {
