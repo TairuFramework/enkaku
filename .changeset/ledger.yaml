@@ -31,6 +31,10 @@
   intents:
     - kokuin-0-9
     - signed-replies
+"@enkaku/client@0.23.12":
+  dir: packages/client
+  intents:
+    - omit-signed-data
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
@@ -276,6 +280,10 @@
   intents:
     - kokuin-0-9
     - signed-replies
+"@enkaku/server@0.23.9":
+  dir: packages/server
+  intents:
+    - omit-signed-data
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:
