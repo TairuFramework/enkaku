@@ -55,6 +55,9 @@ Backlog:
 - **Bluetooth (BLE) transport** — evaluation of GATT serial-pipe vs L2CAP/RFCOMM/P2P options for
   Node/Electron ↔ Expo/RN RPC; recommends GATT pipe reusing JSON-lines framing, bleno peripheral +
   ble-plx central first. Needs packaging decision. `backlog/2026-12-11-bluetooth-transport-evaluation.md`
+- **LAN discovery & transport** — mDNS/DNS-SD discovery (ciao/bonjour-service, react-native-zeroconf)
+  + QR fallback; reuse HTTP for desktop→phone, make `@enkaku/socket` portable for RN TCP / phone-as-server.
+  `backlog/2026-12-11-lan-discovery-transport-evaluation.md`
 - **Transport typed constructors** — additive DX helpers so consumers can't drop transport
   type args and fall back to `as unknown as` casts. `backlog/transport-typed-constructors.md`
 
