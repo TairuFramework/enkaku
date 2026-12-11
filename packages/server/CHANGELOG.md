@@ -1,5 +1,11 @@
 # @enkaku/server
 
+## 0.23.9
+
+### Patch Changes
+
+- Add opt-in `omitSignedData` to clients, servers and `serve()` to omit duplicate signed text from outgoing messages while preserving signed tokens and nested capabilities. Keep existing wire output by default.
+
 ## 0.23.8
 
 ### Patch Changes

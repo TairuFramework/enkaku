@@ -127,6 +127,9 @@ await client.dispose()
 - Request returns `Promise<Result>` with abort support
 - Streams return `StreamCall` with readable stream and result promise
 - Client handles message routing and error handling automatically
+- `omitSignedData: true` omits duplicate signed text on all outgoing signed messages (default false).
+  Receivers rebuild canonical JSON; custom signers and other-language peers must match that encoding
+  or retain `data`. Nested capabilities and the original signed token are preserved.
 - Always dispose client to clean up resources
 
 ### Pattern 3: Creating a Server with Handlers
@@ -194,6 +197,8 @@ Bun.serve({
 - Closing the writer is optional -- the server drains and closes the pipe once the handler
   settles
 - Server validates messages against protocol schema when `protocol` is provided
+- `Server` and `serve()` accept `omitSignedData: true` for replies signed through `signReply`
+  (default false). It does not enable signing; the same canonical JSON requirement applies.
 - An access option is **required**: `requireAuth: false` for a public API, or an `identity`.
   Omitting both throws at construction
 

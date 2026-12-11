@@ -72,3 +72,22 @@ Forwarding `signReply`, `verifyReply` and the `verifiedServerID` getter through 
 Downstream callers must resolve promised signing identities before enabling `verifyReply`.
 Kumiai versions with normalised proof-audience comparison accept any textual form of the DID.
 Older versions require the hub's exact DID string as their audience.
+
+## Smaller signed messages
+
+`Client` accepts `omitSignedData?: boolean`, default `false`. Set it to `true` to omit only the
+outer signed message's `data` field from requests, events, streams, channels, channel sends and
+aborts. The signing identity's token and any nested capability tokens are preserved. Unsigned
+messages are unchanged. The default preserves the existing wire output.
+
+A signed message normally repeats its header and payload in base64url `data`. Omitting it saves
+that duplicate text - around 57% of the JSON request body for a 1 MiB text payload. The receiver
+rebuilds the signed text from the header and payload using Kokuin's canonical JSON encoding.
+Built-in Kokuin signers use that encoding. A custom signer that signs different text will be
+refused; there is no fallback. A peer in another language must produce the same canonical JSON
+or keep `data`. Client and server can enable the option independently, provided the receiving
+peer supports reconstruction when `data` is absent.
+
+```typescript
+const client = new Client<MyProtocol>({ transport, identity, serverID, omitSignedData: true })
+```

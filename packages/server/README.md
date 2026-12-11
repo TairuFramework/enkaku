@@ -148,3 +148,28 @@ Events have no reply. Clients must enable `verifyReply` separately to require au
 Signed replies prove possession of the expected signing key and bind a reply to its request.
 They do not provide confidentiality or prevent a live relay from forwarding requests and returning the real server's signed replies.
 Servers sharing one signing identity are indistinguishable to this check.
+
+## Smaller signed replies
+
+`Server` and `serve()` accept `omitSignedData?: boolean`, default `false`. When enabled, replies
+signed through `signReply` omit only the outer token's `data` field. The signing identity's
+token and nested capability tokens are preserved. Unsigned replies are unchanged. The default
+preserves the existing wire output. This option does not enable reply signing.
+
+The saving is the duplicate base64url header and payload - around 57% for a large text payload.
+The receiver rebuilds the signed text using Kokuin's canonical JSON encoding, as used by its
+built-in signers. A custom signer that signs different text will be refused; there is no
+fallback. A peer in another language must produce the same canonical JSON or keep `data`.
+Client and server can enable omission independently, provided the receiving peer supports
+reconstruction when `data` is absent.
+
+```typescript
+const server = serve<MyProtocol>({
+  transport,
+  protocol,
+  handlers,
+  identity,
+  signReply: true,
+  omitSignedData: true,
+})
+```

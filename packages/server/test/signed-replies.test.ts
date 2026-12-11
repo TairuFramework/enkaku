@@ -136,6 +136,74 @@ function assertUnsigned(token: Token) {
 
 describe('signed request replies', () => {
   test.each(['Server', 'serve'] as const)(
+    'preserves signed tokens with omission through %s',
+    async (api) => {
+      for (const omitSignedData of [undefined, false, true]) {
+        const signer = randomIdentity()
+        const signed: Array<Token> = []
+        const identity: SigningIdentity = {
+          ...signer,
+          signToken: async (params) => {
+            const token = Object.freeze(await signer.signToken(params))
+            signed.push(token)
+            return token
+          },
+        }
+        const transports = new DirectTransports<
+          AnyServerMessageOf<Protocol>,
+          AnyClientMessageOf<Protocol>
+        >()
+        const params = {
+          identity,
+          signReply: true,
+          omitSignedData,
+          accessRules: { '*': { allow: true as const } },
+          handlers: {
+            echo: ({ param }) => param,
+            empty: () => {},
+            watch: () => 'done',
+            chat: () => 'done',
+          } satisfies ProcedureHandlers<Protocol>,
+        }
+        const server =
+          api === 'serve'
+            ? serve<Protocol>({ ...params, transport: transports.server })
+            : new Server<Protocol>({ ...params, transports: [transports.server] })
+        try {
+          const request = await randomIdentity().signToken({
+            payload: {
+              typ: 'request' as const,
+              prc: 'echo' as const,
+              prm: 'value',
+              rid: crypto.randomUUID(),
+              aud: identity.id,
+              jti: crypto.randomUUID(),
+              iat: Math.floor(Date.now() / 1000),
+            },
+          })
+          await transports.client.write(request)
+          const { value } = await transports.client.read()
+          expect(value?.payload).toMatchObject({ typ: 'result', val: 'value' })
+          expect(signed).toHaveLength(1)
+          expect(signed[0]).toHaveProperty('data', expect.any(String))
+          if (omitSignedData) {
+            expect(value).not.toHaveProperty('data')
+            expect({ ...value, data: signed[0]?.data }).toEqual(signed[0])
+          } else {
+            expect(value).toBe(signed[0])
+            expect(JSON.stringify(value)).toBe(JSON.stringify(signed[0]))
+          }
+          if (value == null) throw new Error('Missing reply')
+          await expect(verifyToken({ token: value })).resolves.toHaveProperty('signature')
+        } finally {
+          await server.dispose()
+          await transports.dispose()
+        }
+      }
+    },
+  )
+
+  test.each(['Server', 'serve'] as const)(
     'requires a signing server identity through %s',
     (api) => {
       const transports = new DirectTransports<

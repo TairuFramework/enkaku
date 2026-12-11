@@ -279,6 +279,7 @@ type GetCreateMessageParams = {
   getRandomID: () => string
   now?: () => number
   embedLongForm?: boolean
+  omitSignedData?: boolean
 }
 
 function getCreateMessage<Protocol extends ProtocolDefinition>({
@@ -287,6 +288,7 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   getRandomID,
   now = Date.now,
   embedLongForm,
+  omitSignedData,
 }: GetCreateMessageParams): CreateMessage<Protocol> {
   if (identity == null) {
     return (payload, header) => createUnsignedToken({ payload, header })
@@ -294,15 +296,20 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
 
   const identityPromise = Promise.resolve(identity)
   const createToken = (payload: Record<string, unknown>, header?: AnyHeader) => {
-    return identityPromise.then((id) => {
+    return identityPromise.then(async (id) => {
       if (!isSigningIdentity(id)) {
         throw new Error('Identity does not support signing')
       }
-      return id.signToken<Record<string, unknown>>({
+      const token = await id.signToken<Record<string, unknown>>({
         payload: { jti: getRandomID(), iat: Math.floor(now() / 1000), ...payload },
         header,
         embedLongForm,
       })
+      if (omitSignedData) {
+        const { data: _data, ...message } = token
+        return message
+      }
+      return token
     })
   }
 
@@ -339,6 +346,7 @@ export type ClientParams<Protocol extends ProtocolDefinition> = {
   requestTimeoutMs?: number
   abortCleanupTimeout?: number
   embedLongForm?: boolean
+  omitSignedData?: boolean
 }
 
 export class Client<
@@ -402,6 +410,7 @@ export class Client<
       getRandomID: this.#runtime.getRandomID,
       now: params.now,
       embedLongForm: params.embedLongForm,
+      omitSignedData: params.omitSignedData,
     })
     this.#handleTransportDisposed = params.handleTransportDisposed
     this.#handleTransportError = params.handleTransportError
