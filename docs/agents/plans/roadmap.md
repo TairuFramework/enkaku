@@ -52,6 +52,9 @@ Backlog:
 - **Sibling-repo skill plugins** — `kokuin` and `sozai` carry the same unwired `docs/skills/`
   enkaku just migrated; verify content against source before serving it.
   `backlog/2026-07-18-sibling-repo-skill-plugins.md`
+- **Bluetooth (BLE) transport** — evaluation of GATT serial-pipe vs L2CAP/RFCOMM/P2P options for
+  Node/Electron ↔ Expo/RN RPC; recommends GATT pipe reusing JSON-lines framing, bleno peripheral +
+  ble-plx central first. Needs packaging decision. `backlog/2026-12-11-bluetooth-transport-evaluation.md`
 - **Transport typed constructors** — additive DX helpers so consumers can't drop transport
   type args and fall back to `as unknown as` casts. `backlog/transport-typed-constructors.md`
 
