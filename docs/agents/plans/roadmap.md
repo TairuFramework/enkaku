@@ -58,6 +58,8 @@ Backlog:
 - **LAN discovery & transport** — mDNS/DNS-SD discovery (ciao/bonjour-service, react-native-zeroconf)
   + QR fallback; reuse HTTP for desktop→phone, make `@enkaku/socket` portable for RN TCP / phone-as-server.
   `backlog/2026-12-11-lan-discovery-transport-evaluation.md`
+- **Wi-Fi direct / P2P** — Wi-Fi Direct, Wi-Fi Aware, AWDL/Multipeer, Nearby, hotspot fallback; same-OS
+  pairs work, iOS↔Android needs BLE + LocalOnlyHotspot. `backlog/2026-12-11-wifi-direct-p2p-evaluation.md`
 - **Transport typed constructors** — additive DX helpers so consumers can't drop transport
   type args and fall back to `as unknown as` casts. `backlog/transport-typed-constructors.md`
 
