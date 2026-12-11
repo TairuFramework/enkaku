@@ -34,6 +34,10 @@ import { createValidator, isType } from '@sozai/schema'
 import { describe, expect, test, vi } from 'vitest'
 
 const protocol = {
+  notice: {
+    type: 'event',
+    data: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] },
+  },
   echo: { type: 'request', param: { type: 'string' }, result: { type: 'string' } },
   empty: { type: 'request' },
   legacy: { type: 'request', result: { type: 'string' } },
@@ -99,7 +103,13 @@ async function createSignedReplyContext({
   const statuses: Array<number> = []
   const direct =
     transportKind === 'direct' ? new DirectTransports<ServerMessage, ClientMessage>() : undefined
-  const http = transportKind === 'HTTP' ? new ServerTransport<Protocol>() : undefined
+  const http =
+    transportKind === 'HTTP'
+      ? new ServerTransport<Protocol>({
+          maxRequestBodySize: 4_194_304,
+          maxSessionBufferBytes: 4_194_304,
+        })
+      : undefined
   const serverTransport = direct?.server ?? http
   if (serverTransport == null) throw new Error('Missing server transport')
   const serverWrite = serverTransport.write.bind(serverTransport)
@@ -109,6 +119,7 @@ async function createSignedReplyContext({
     await serverWrite(message)
   }
   const handlers: ProcedureHandlers<Protocol> = {
+    notice: () => {},
     echo: ({ param }) => param,
     empty: () => {},
     legacy: () => 'legacy',
@@ -176,6 +187,61 @@ async function createSignedReplyContext({
   }
 }
 
+test('rebuilds canonical signed text for built-in key and peer identities', async () => {
+  const peer = await createIdentity({ keys: [{ purpose: 'sig', alg: 'EdDSA' }] })
+  for (const identity of [randomIdentity(), peer]) {
+    for (const embedLongForm of [false, true]) {
+      const capability = await createCapability({
+        signer: identity,
+        payload: { sub: identity.id, aud: randomIdentity().id, act: '*', res: identity.id },
+      })
+      const token = await identity.signToken({
+        embedLongForm,
+        header: { cap: capability, missing: undefined, '10': 'ten', '2': 'two' },
+        payload: {
+          cap: stringifyToken(capability),
+          missing: undefined,
+          nested: { z: undefined, a: [undefined, -0, 1e-7, 1e21, 0.000001, 1.2345678901234567] },
+          '10': 'ten',
+          '2': 'two',
+          text: '日本語 é 🐈',
+        },
+      })
+      const { data: _data, ...outgoing } = token
+      const wire: Token = JSON.parse(JSON.stringify(outgoing))
+      wire.payload = Object.fromEntries(Object.entries(wire.payload).reverse())
+      await expect(
+        verifyToken({
+          token: wire,
+          resolver: (did) => (did === normalizeDID(peer.id) ? peer.doc : undefined),
+        }),
+      ).resolves.toHaveProperty('signature', token.signature)
+      expect(capability).toHaveProperty('data', expect.any(String))
+    }
+  }
+})
+
+test('measures HTTP request bytes for a one MiB payload', async () => {
+  const sizes: Array<number> = []
+  for (const omitSignedData of [false, true]) {
+    const context = await createSignedReplyContext({
+      transportKind: 'HTTP',
+      client: { omitSignedData },
+      server: { omitSignedData },
+    })
+    try {
+      const param = 'x'.repeat(1_048_576)
+      await expect(context.client.request('echo', { param })).resolves.toBe(param)
+      sizes.push(new TextEncoder().encode(context.bodies[0]).byteLength)
+    } finally {
+      await context.dispose()
+    }
+  }
+  expect(sizes[0]).toBeGreaterThan(2_400_000)
+  expect(sizes[1]).toBeLessThan(1_050_000)
+  console.log('HTTP request bytes, full and omitted:', sizes)
+})
+
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
   const error = await Promise.resolve(call).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(ServerAuthenticationError)
@@ -201,6 +267,228 @@ const failures = [
 ] as const
 
 describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportKind) => {
+  test.each([
+    [undefined, undefined],
+    [false, false],
+    [true, undefined],
+    [undefined, true],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])('omits only outgoing signed data: client %s server %s', async (clientOmit, serverOmit) => {
+    const signed: Array<Token> = []
+    const signer = randomIdentity()
+    const identity = randomIdentity()
+    const capability = await createCapability({
+      signer: identity,
+      payload: { sub: identity.id, aud: signer.id, act: '*', res: identity.id },
+    })
+    const caller: SigningIdentity = {
+      ...signer,
+      signToken: async (params) => {
+        const token = await signer.signToken({
+          ...params,
+          payload: { ...params.payload, sub: identity.id, cap: stringifyToken(capability) },
+        })
+        signed.push(token)
+        return token
+      },
+    }
+    const noticed = Promise.withResolvers<string>()
+    const context = await createSignedReplyContext({
+      transportKind,
+      identity,
+      caller,
+      client: {
+        omitSignedData: clientOmit,
+        verifyReply: (procedure) => procedure === 'echo',
+      },
+      server: {
+        omitSignedData: serverOmit,
+        handlers: {
+          notice: ({ data }) => {
+            noticed.resolve(data.value)
+          },
+        },
+      },
+    })
+    try {
+      await expect(context.client.request('echo', { param: '日本語 é' })).resolves.toBe('日本語 é')
+      await context.client.sendEvent('notice', { data: { value: 'event' } })
+      expect(await noticed.promise).toBe('event')
+      const stream = context.client.createStream('watch')
+      expect(await stream.readable.getReader().read()).toMatchObject({ value: 'stream value' })
+      await expect(stream).resolves.toBe('stream end')
+      const channel = context.client.createChannel('chat')
+      await channel.send('channel value')
+      expect(await channel.readable.getReader().read()).toMatchObject({ value: 'channel value' })
+      await expect(channel).resolves.toBe('channel end')
+      expect(context.requests.map((message) => message.payload.typ)).toEqual([
+        'request',
+        'event',
+        'stream',
+        'channel',
+        'send',
+      ])
+      for (const [index, message] of context.requests.entries()) {
+        expect(message.payload.cap).toBe(stringifyToken(capability))
+        const original = signed[index]
+        expect(original).toHaveProperty('data', expect.any(String))
+        if (clientOmit) {
+          expect(message).not.toHaveProperty('data')
+          expect({ ...message, data: original?.data }).toEqual(original)
+        } else {
+          expect(message).toBe(original)
+          expect(JSON.stringify(message)).toBe(JSON.stringify(original))
+        }
+        await expect(verifyToken({ token: message })).resolves.toHaveProperty('signature')
+      }
+      const reply = context.replies[0]
+      if (serverOmit) expect(reply).not.toHaveProperty('data')
+      else expect(reply).toHaveProperty('data', expect.any(String))
+      expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
+      if (transportKind === 'HTTP') {
+        const request = JSON.parse(context.bodies[0] ?? '')
+        expect(Object.hasOwn(request, 'data')).toBe(!clientOmit)
+      }
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test('authenticates delegated messages and preserves nested tokens', async () => {
+    const identity = randomIdentity()
+    const signer = randomIdentity()
+    const capability = await createCapability({
+      signer: identity,
+      payload: { sub: identity.id, aud: signer.id, act: '*', res: identity.id },
+    })
+    const signed: Array<Token> = []
+    const caller: SigningIdentity = {
+      ...signer,
+      signToken: async (params) => {
+        const token = await signer.signToken({
+          ...params,
+          payload: { ...params.payload, sub: identity.id, cap: stringifyToken(capability) },
+          header: { ...params.header, cap: capability },
+        })
+        signed.push(token)
+        return token
+      },
+    }
+    const hookMessages: Array<Token> = []
+    const context = await createSignedReplyContext({
+      transportKind,
+      identity,
+      caller,
+      client: { omitSignedData: true },
+      server: {
+        omitSignedData: true,
+        replay: { cache: new MemoryReplayCache() },
+        onInvocation: ({ message }) => {
+          hookMessages.push(message)
+        },
+      },
+    })
+    try {
+      await expect(context.client.request('echo', { param: 'delegated' })).resolves.toBe(
+        'delegated',
+      )
+      expect(context.requests[0]).not.toHaveProperty('data')
+      expect(context.requests[0]?.payload.cap).toBe(stringifyToken(capability))
+      expect(context.requests[0]?.header.cap).toBe(capability)
+      expect(capability).toHaveProperty('data', expect.any(String))
+      expect(signed[0]).toHaveProperty('data', expect.any(String))
+      expect(hookMessages).toHaveLength(1)
+      expect(hookMessages[0]?.payload.cap).toBe(stringifyToken(capability))
+      const replayed = context.events.once('handlerError')
+      const request = context.requests[0]
+      if (request == null) throw new Error('Missing request')
+      await context.write(request)
+      expect(await replayed).toMatchObject({
+        category: 'auth',
+        error: { code: ErrorCodes.REPLAY_DETECTED },
+      })
+      expect(hookMessages).toHaveLength(1)
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test('omits signed data on abort and authenticates cancellation', async () => {
+    const started = Promise.withResolvers<void>()
+    const aborted = Promise.withResolvers<void>()
+    const context = await createSignedReplyContext({
+      transportKind,
+      client: { omitSignedData: true, verifyReply: false },
+      server: {
+        handlers: {
+          watch: ({ signal }) => {
+            started.resolve()
+            signal.addEventListener(
+              'abort',
+              () => {
+                aborted.resolve()
+              },
+              { once: true },
+            )
+            return aborted.promise.then(() => 'aborted')
+          },
+        },
+      },
+    })
+    try {
+      const stream = context.client.createStream('watch')
+      const rejection = expect(stream).rejects.toBe('cancel')
+      await started.promise
+      stream.abort('cancel')
+      await rejection
+      await aborted.promise
+      expect(context.requests.map((message) => message.payload.typ)).toEqual(['stream', 'abort'])
+      for (const message of context.requests) {
+        expect(message).not.toHaveProperty('data')
+        await expect(verifyToken({ token: message })).resolves.toHaveProperty('signature')
+      }
+    } finally {
+      await context.dispose()
+    }
+  })
+
+  test.each([false, true])('rejects tampered payloads with omission %s', async (omitSignedData) => {
+    const requestContext = await createSignedReplyContext({
+      transportKind,
+      client: { omitSignedData },
+      server: { omitSignedData },
+      rewrite: async (message) => {
+        if (!isSignedToken(message)) throw new Error('Expected signed request')
+        return { ...message, payload: { ...message.payload, prm: 'changed' } }
+      },
+    })
+    try {
+      await assertUnsignedFailure(requestContext.client.request('echo', { param: 'original' }))
+    } finally {
+      await requestContext.dispose()
+    }
+    const replyContext = await createSignedReplyContext({
+      transportKind,
+      client: { omitSignedData },
+      server: { omitSignedData },
+      onReply: (message) => {
+        message.payload.val = 'changed'
+      },
+    })
+    try {
+      await expect(
+        replyContext.client.request('echo', { param: 'original' }),
+      ).rejects.toMatchObject({
+        name: 'ServerAuthenticationError',
+        code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+      })
+    } finally {
+      await replyContext.dispose()
+    }
+  })
+
   test('accepts a signed bound valueless request reply', async () => {
     const context = await createSignedReplyContext({ transportKind })
     try {

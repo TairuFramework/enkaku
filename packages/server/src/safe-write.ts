@@ -10,6 +10,7 @@ export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
   reply?: ReplyMetadata
   identity?: SigningIdentity
   signReply?: boolean | ((procedure: string) => boolean)
+  omitSignedData?: boolean
   rid?: string
   ctx: HandlerContext<Protocol>
 }
@@ -31,7 +32,12 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
         })
       : createUnsignedToken({ payload })
     writing = true
-    await transport.write(token as never)
+    let message: Omit<typeof token, 'data'> = token
+    if (selected && params.omitSignedData) {
+      const { data: _data, ...outgoing } = token
+      message = outgoing
+    }
+    await transport.write(message as never)
     return
   } catch (error) {
     const controller = rid != null ? ctx.controllers[rid] : undefined
