@@ -27,7 +27,7 @@ describe('ClientParams.embedLongForm', () => {
       didMethod: 'peer:4',
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
 
@@ -54,7 +54,7 @@ describe('ClientParams.embedLongForm', () => {
       didMethod: 'peer:4',
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
 

@@ -52,7 +52,7 @@ describe('peer4 handshake integration', () => {
     clientIdentity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
     clientShortForm = getPeer4ShortForm(clientIdentity.id)
@@ -612,7 +612,7 @@ describe('peer4 handshake integration', () => {
     const clientBIdentity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
     const clientBShortForm = getPeer4ShortForm(clientBIdentity.id)
@@ -738,7 +738,7 @@ describe('peer4 handshake integration', () => {
     const clientBIdentity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
     const clientBShortForm = getPeer4ShortForm(clientBIdentity.id)

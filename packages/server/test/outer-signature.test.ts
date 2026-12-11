@@ -174,7 +174,7 @@ describe('outer-message signature verification', () => {
     const peer4Identity = await createIdentity({
       keys: [
         { purpose: 'sig', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X25519' },
+        { purpose: 'kem', alg: 'X-Wing' },
       ],
     })
     expect(isPeer4(peer4Identity.id)).toBe(true)
