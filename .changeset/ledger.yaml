@@ -26,6 +26,11 @@
   dir: packages/client
   intents:
     - promise-request-client
+"@enkaku/client@0.23.11":
+  dir: packages/client
+  intents:
+    - kokuin-0-9
+    - signed-replies
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
@@ -86,6 +91,10 @@
   dir: packages/http-fetch
   intents:
     - fast-doors-rule
+"@enkaku/http-fetch@0.23.5":
+  dir: packages/http-fetch
+  intents:
+    - signed-replies
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -117,6 +126,10 @@
   dir: packages/http-serve
   intents:
     - sozai-package-split
+"@enkaku/http-serve@0.23.5":
+  dir: packages/http-serve
+  intents:
+    - kokuin-0-9
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -166,6 +179,12 @@
   dir: packages/protocol
   intents:
     - abort-cleanup-terminal
+"@enkaku/protocol@0.23.7":
+  dir: packages/protocol
+  intents:
+    - kokuin-0-9
+    - peer4-xwing-did-bound
+    - signed-replies
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -190,6 +209,10 @@
   dir: packages/react
   intents:
     - react-hook-lifecycle
+"@enkaku/react@0.24.0":
+  dir: packages/react
+  intents:
+    - react-receive-latest-errors
 "@enkaku/server@0.21.0":
   dir: packages/server
   intents:
@@ -248,6 +271,11 @@
   dir: packages/server
   intents:
     - abort-cleanup-terminal
+"@enkaku/server@0.23.8":
+  dir: packages/server
+  intents:
+    - kokuin-0-9
+    - signed-replies
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:
@@ -277,6 +305,10 @@
   dir: packages/standalone
   intents:
     - client-request-diagnostics-events
+"@enkaku/standalone@0.23.5":
+  dir: packages/standalone
+  intents:
+    - kokuin-0-9
 "@enkaku/transport@0.21.0":
   dir: packages/transport
   intents:

@@ -1,5 +1,11 @@
 # @enkaku/standalone
 
+## 0.23.5
+
+### Patch Changes
+
+- Move to @kokuin/capability, @kokuin/crypto and @kokuin/token 0.9. Identities with classical X25519 agreement keys are no longer supported - use X-Wing.
+
 ## 0.23.4
 
 ### Patch Changes
