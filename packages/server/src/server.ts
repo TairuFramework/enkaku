@@ -119,6 +119,7 @@ export type HandleMessagesParams<Protocol extends ProtocolDefinition> = AccessCo
   redact?: (procedure: string) => boolean
   identity?: SigningIdentity
   signReply?: boolean | ((procedure: string) => boolean)
+  omitSignedData?: boolean
   replay?: ResolvedReplay | null
   runtime: Runtime
   signal: AbortSignal
@@ -150,6 +151,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         reply: options?.reply,
         identity: params.identity,
         signReply: params.signReply,
+        omitSignedData: params.omitSignedData,
         ctx: context,
       })
     },
@@ -1219,6 +1221,7 @@ export type ServerBaseParams<Protocol extends ProtocolDefinition> = {
   redactProcedures?: RedactProcedures
   replay?: ReplayOptions
   signReply?: boolean | ((procedure: string) => boolean)
+  omitSignedData?: boolean
   crypto?: CryptoProvider
   resolver?: DIDResolver
   methods?: MethodRegistry
@@ -1257,6 +1260,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
   #replay: ResolvedReplay | null
   #tracer: Tracer
   #identity?: SigningIdentity
+  #omitSignedData: boolean
   #signReply?: boolean | ((procedure: string) => boolean)
   #streamHighWaterMark: number
   #validator?: Validator<AnyClientMessageOf<Protocol>>
@@ -1317,6 +1321,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     })
     this.#identity =
       params.identity != null && isSigningIdentity(params.identity) ? params.identity : undefined
+    this.#omitSignedData = params.omitSignedData ?? false
     this.#signReply = params.signReply
     this.#abortController = new AbortController()
     this.#events = new EventEmitter<ServerEvents>()
@@ -1449,6 +1454,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
       redact: this.#redact,
       identity: this.#identity,
       signReply: this.#signReply,
+      omitSignedData: this.#omitSignedData,
       replay: this.#replay,
       runtime: this.#runtime,
       signal: this.#abortController.signal,
