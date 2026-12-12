@@ -78,3 +78,11 @@ Initial and periodic heartbeat comments contain `:\n\n` and count as three bytes
 Every enqueued SSE frame produces a callback, including the frame triggering buffer overflow. Frames rejected before enqueueing produce no callback.
 Counts exclude HTTP headers and network overhead. Resolving a response or enqueueing a frame does not confirm delivery to the client.
 Synchronous callback exceptions are logged and swallowed so writes continue.
+
+`maxRequestBodySize` limits each request body (1 MiB by default).
+`maxBufferedBodyBytes` bounds the total received body bytes held by one bridge until parsing and handover or refusal.
+Its default is the larger of 64 MiB and four times `maxRequestBodySize`.
+Only arriving chunks consume this budget. An excess body is cancelled immediately with HTTP 503.
+Bodies exceeding the per-request limit still receive HTTP 413.
+A body with no new chunk within `requestTimeoutMs` (30 seconds by default) is cancelled with HTTP 408.
+Client abort and bridge disposal cancel active readers and release their budgets.

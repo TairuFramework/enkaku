@@ -68,6 +68,7 @@ export type ServerBridgeOptions = {
   sessionTimeoutMs?: number
   maxInflightRequests?: number
   requestTimeoutMs?: number
+  maxBufferedBodyBytes?: number
   maxRequestBodySize?: number
   maxSessionBufferBytes?: number
   heartbeatIntervalMs?: number
@@ -84,39 +85,6 @@ function isValidOrigin(origin: string): boolean {
   } catch {
     return false
   }
-}
-
-async function readBodyWithLimit(request: Request, maxBytes: number): Promise<string | null> {
-  const contentLength = request.headers.get('content-length')
-  if (contentLength != null) {
-    const declared = Number(contentLength)
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return null
-    }
-  }
-  const body = request.body
-  if (body == null) {
-    const text = await request.text()
-    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text
-  }
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let received = 0
-  let result = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) {
-      break
-    }
-    received += value.byteLength
-    if (received > maxBytes) {
-      await reader.cancel()
-      return null
-    }
-    result += decoder.decode(value, { stream: true })
-  }
-  result += decoder.decode()
-  return result
 }
 
 export function createServerBridge<Protocol extends ProtocolDefinition>(
@@ -136,6 +104,10 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
   const maxInflightRequests = options.maxInflightRequests ?? 10_000
   const requestTimeoutMs = options.requestTimeoutMs ?? 30_000
   const maxRequestBodySize = options.maxRequestBodySize ?? 1_048_576
+  const maxBufferedBodyBytes =
+    options.maxBufferedBodyBytes ?? Math.max(64 * 1024 * 1024, 4 * maxRequestBodySize)
+  let bufferedBodyBytes = 0
+  const activeBodyReaders = new Set<() => void>()
   const maxSessionBufferBytes = options.maxSessionBufferBytes ?? 1_048_576
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
   const sessions: Map<string, ActiveSession> = new Map()
@@ -239,6 +211,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       return
     }
     disposed = true
+    for (const cancel of activeBodyReaders) cancel()
     clearInterval(cleanupInterval)
     if (heartbeatInterval != null) clearInterval(heartbeatInterval)
     for (const timer of inflightTimers.values()) {
@@ -380,15 +353,77 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     if (disposed) {
       return Response.json({ error: 'Server shutting down' }, { headers, status: 503 })
     }
-    try {
-      const raw = await readBodyWithLimit(request, maxRequestBodySize)
-      if (raw == null) {
+    let received = 0
+    async function readMessage(): Promise<Incoming | Response> {
+      const declared = Number(request.headers.get('content-length'))
+      if (Number.isFinite(declared) && declared > maxRequestBodySize) {
+        void request.body?.cancel().catch(() => {})
         return Response.json({ error: 'Request body too large' }, { headers, status: 413 })
       }
+      if (request.body == null) {
+        return Response.json({ error: 'Invalid request' }, { headers, status: 400 })
+      }
+      const reader = request.body.getReader()
+      const interrupted = defer<Response>()
+      let stopped = false
+      function stop(status: number, error: string): Response {
+        const response = Response.json({ error }, { headers, status })
+        if (!stopped) {
+          stopped = true
+          interrupted.resolve(response)
+          void reader.cancel().catch(() => {})
+        }
+        return response
+      }
+      const abort = () => {
+        stop(499, 'Client disconnected')
+      }
+      const shutdown = () => {
+        stop(503, 'Server shutting down')
+      }
+      activeBodyReaders.add(shutdown)
+      request.signal.addEventListener('abort', abort, { once: true })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const decoder = new TextDecoder()
+      let text = ''
+      try {
+        if (request.signal.aborted) return stop(499, 'Client disconnected')
+        while (true) {
+          timer = setTimeout(() => {
+            stop(408, 'Request body timeout')
+          }, requestTimeoutMs)
+          if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+          const chunk = await Promise.race([reader.read(), interrupted.promise])
+          clearTimeout(timer)
+          if (stopped) return interrupted.promise
+          if (chunk instanceof Response) return chunk
+          if (chunk.done) break
+          if (received + chunk.value.byteLength > maxRequestBodySize) {
+            return stop(413, 'Request body too large')
+          }
+          if (bufferedBodyBytes + chunk.value.byteLength > maxBufferedBodyBytes) {
+            return stop(503, 'Request body budget exhausted')
+          }
+          received += chunk.value.byteLength
+          bufferedBodyBytes += chunk.value.byteLength
+          text += decoder.decode(chunk.value, { stream: true })
+        }
+        text += decoder.decode()
+        return JSON.parse(text) as Incoming
+      } finally {
+        text = ''
+        clearTimeout(timer)
+        activeBodyReaders.delete(shutdown)
+        request.signal.removeEventListener('abort', abort)
+        reader.releaseLock()
+      }
+    }
+    try {
+      const message = await readMessage()
+      if (message instanceof Response) return message
       if (disposed) {
         return Response.json({ error: 'Server shutting down' }, { headers, status: 503 })
       }
-      const message = JSON.parse(raw) as Incoming
       if (!VALID_PAYLOAD_TYPES.has(message?.payload?.typ)) {
         return Response.json({ error: 'Invalid message type' }, { headers, status: 400 })
       }
@@ -555,6 +590,8 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       }
     } catch {
       return Response.json({ error: 'Invalid request' }, { headers, status: 400 })
+    } finally {
+      bufferedBodyBytes -= received
     }
   }
 
@@ -621,6 +658,7 @@ export type ServerTransportOptions = {
   sessionTimeoutMs?: number
   maxInflightRequests?: number
   requestTimeoutMs?: number
+  maxBufferedBodyBytes?: number
   maxRequestBodySize?: number
   maxSessionBufferBytes?: number
   heartbeatIntervalMs?: number
@@ -641,6 +679,7 @@ export class ServerTransport<Protocol extends ProtocolDefinition> extends Transp
       sessionTimeoutMs: options.sessionTimeoutMs,
       maxInflightRequests: options.maxInflightRequests,
       requestTimeoutMs: options.requestTimeoutMs,
+      maxBufferedBodyBytes: options.maxBufferedBodyBytes,
       maxRequestBodySize: options.maxRequestBodySize,
       maxSessionBufferBytes: options.maxSessionBufferBytes,
       heartbeatIntervalMs: options.heartbeatIntervalMs,
