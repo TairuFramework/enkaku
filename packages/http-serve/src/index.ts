@@ -364,16 +364,13 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         return Response.json({ error: 'Invalid request' }, { headers, status: 400 })
       }
       const reader = request.body.getReader()
-      const interrupted = defer<Response>()
-      let stopped = false
+      let stopped: Response | undefined
       function stop(status: number, error: string): Response {
-        const response = Response.json({ error }, { headers, status })
-        if (!stopped) {
-          stopped = true
-          interrupted.resolve(response)
+        if (stopped == null) {
+          stopped = Response.json({ error }, { headers, status })
           void reader.cancel().catch(() => {})
         }
-        return response
+        return stopped
       }
       const abort = () => {
         stop(499, 'Client disconnected')
@@ -393,10 +390,9 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             stop(408, 'Request body timeout')
           }, requestTimeoutMs)
           if (typeof timer === 'object' && 'unref' in timer) timer.unref()
-          const chunk = await Promise.race([reader.read(), interrupted.promise])
+          const chunk = await reader.read()
           clearTimeout(timer)
-          if (stopped) return interrupted.promise
-          if (chunk instanceof Response) return chunk
+          if (stopped != null) return stopped
           if (chunk.done) break
           if (received + chunk.value.byteLength > maxRequestBodySize) {
             return stop(413, 'Request body too large')

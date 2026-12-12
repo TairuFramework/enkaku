@@ -1,3 +1,4 @@
+import { promiseHooks } from 'node:v8'
 import { defer } from '@sozai/async'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -60,6 +61,59 @@ function body(params: { chunk?: Uint8Array; declared?: number; signal?: AbortSig
 function post(value = event) {
   return new Request('http://localhost/', { method: 'POST', body: value })
 }
+
+test('many small chunks do not accumulate reactions on a pending promise', async () => {
+  const chunkCount = 1024
+  const server = createServerBridge({
+    maxRequestBodySize: chunkCount + bytes.length,
+    maxBufferedBodyBytes: chunkCount + bytes.length,
+  })
+  bridges.push(server)
+  const consumed = defer<void>()
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+  let sent = 0
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(value) {
+        controller = value
+      },
+      pull(value) {
+        if (sent++ < chunkCount) value.enqueue(Uint8Array.of(32))
+        else consumed.resolve()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  const request = new Request('http://localhost/', {
+    method: 'POST',
+    body: stream,
+    duplex: 'half',
+  } as RequestInit & { duplex: 'half' })
+  const reactions = new WeakMap<Promise<unknown>, number>()
+  let maximumReactions = 0
+  const stopHook = promiseHooks.createHook({
+    init(promise, parent) {
+      reactions.set(promise, 0)
+      if (parent == null || !reactions.has(parent)) return
+      const count = (reactions.get(parent) ?? 0) + 1
+      reactions.set(parent, count)
+      maximumReactions = Math.max(maximumReactions, count)
+    },
+    settled(promise) {
+      reactions.delete(promise)
+    },
+  })
+  const pending = server.handleRequest(request)
+  try {
+    await consumed.promise
+    expect(sent).toBe(chunkCount + 1)
+    expect(maximumReactions).toBeLessThanOrEqual(2)
+  } finally {
+    stopHook()
+    controller?.close()
+    expect((await pending).status).toBe(400)
+  }
+})
 
 test('concurrent chunked bodies refuse the excess immediately and release after handover', async () => {
   const server = bridge()
