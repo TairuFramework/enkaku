@@ -1,16 +1,18 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import {
-  authorityPath,
-  type ControllerLog,
+  createControllerIdentity,
   createControllerResolver,
   createInception,
-  deriveKeyPair,
   didFromInception,
-  encodeKey,
 } from '@kokuin/controller'
 import { type CryptoProvider, nobleCrypto, type VerifyItem } from '@kokuin/crypto'
-import { createSigningIdentityForDID, type MethodRegistry, randomIdentity } from '@kokuin/token'
+import {
+  createIdentity,
+  createPeer4DocumentMethod,
+  type MethodRegistry,
+  randomIdentity,
+} from '@kokuin/token'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type ProcedureHandlers, serve } from '../src/index.js'
@@ -26,34 +28,24 @@ type Protocol = typeof protocol
 
 const expiresAt = () => Math.floor(Date.now() / 1000) + 300
 
-async function makeController(seedFill: number) {
-  const seed = new Uint8Array(32).fill(seedFill)
-  const inception = await createInception({ seed, profile: 0 })
-  const did = didFromInception(inception.event)
-  const pair = deriveKeyPair({
-    seed,
-    path: authorityPath({ profile: 0, gen: 0, seq: 0 }),
-    alg: 'EdDSA',
+async function makeDevice(seedFill: number) {
+  const identity = await createIdentity({
+    didMethod: 'peer:4',
+    keys: [{ purpose: 'sig', alg: 'EdDSA', privateKey: new Uint8Array(32).fill(seedFill) }],
   })
-  const identity = createSigningIdentityForDID({ id: did as never, privateKey: pair.privateKey })
-  const kid = `#${encodeKey({ publicKey: pair.publicKey, alg: 'EdDSA' })}`
-  const log: ControllerLog = { chain: [inception], events: [] }
-  return { did, identity, kid, log }
+  return { did: identity.id, identity, longForm: identity.longForm }
 }
 
-function registryFor(did: string, log: ControllerLog, crypto?: CryptoProvider): MethodRegistry {
+function registryFor(did: string, longForm: string): MethodRegistry {
   return [
-    createControllerResolver({
-      crypto,
-      loadLog: async (asked) => (asked === did ? log : undefined),
-    }),
+    createPeer4DocumentMethod({ load: async (asked) => (asked === did ? longForm : undefined) }),
   ]
 }
 
-describe('did:kokuin support via the methods registry', () => {
-  it('verifies a did:kokuin issued request when a methods registry is supplied', async () => {
+describe('RPC signing identities via the methods registry', () => {
+  it('verifies a device-issued request when a methods registry is supplied', async () => {
     const serverIdentity = randomIdentity()
-    const client = await makeController(1)
+    const client = await makeDevice(1)
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
@@ -63,14 +55,16 @@ describe('did:kokuin support via the methods registry', () => {
     >()
 
     const server = serve<Protocol>({
+      protocol,
       handlers,
       identity: serverIdentity,
       accessRules: { ping: { allow: [client.did] } },
-      methods: registryFor(client.did, client.log),
+      methods: registryFor(client.did, client.longForm),
       transport: transports.server,
     })
 
     const msg = await client.identity.signToken({
+      embedLongForm: false,
       payload: {
         typ: 'request',
         prc: 'ping',
@@ -79,7 +73,6 @@ describe('did:kokuin support via the methods registry', () => {
         aud: serverIdentity.id,
         exp: expiresAt(),
       },
-      header: { kid: client.kid },
     })
 
     await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
@@ -94,9 +87,9 @@ describe('did:kokuin support via the methods registry', () => {
   it.each([
     ['accepts', true, 'result'],
     ['refuses', false, 'error'],
-  ])('%s a did:kokuin issued request by the resolver provider verdict', async (_, verdict, typ) => {
+  ])('%s a device-issued request by the crypto provider verdict', async (_, verdict, typ) => {
     const serverIdentity = randomIdentity()
-    const client = await makeController(3)
+    const client = await makeDevice(3)
     const verify = vi.fn(async (item: VerifyItem) => verdict && (await nobleCrypto.verify(item)))
     const crypto: CryptoProvider = {
       ...nobleCrypto,
@@ -108,15 +101,17 @@ describe('did:kokuin support via the methods registry', () => {
       AnyClientMessageOf<Protocol>
     >()
     const server = serve<Protocol>({
+      protocol,
       crypto,
       handlers: { ping: vi.fn(async () => 'pong') } as unknown as ProcedureHandlers<Protocol>,
       identity: serverIdentity,
       accessRules: { ping: { allow: [client.did] } },
-      methods: registryFor(client.did, client.log, crypto),
+      methods: registryFor(client.did, client.longForm),
       transport: transports.server,
     })
 
     const msg = await client.identity.signToken({
+      embedLongForm: false,
       payload: {
         typ: 'request',
         prc: 'ping',
@@ -125,7 +120,6 @@ describe('did:kokuin support via the methods registry', () => {
         aud: serverIdentity.id,
         exp: expiresAt(),
       },
-      header: { kid: client.kid },
     })
     await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
     const response = await transports.client.read()
@@ -137,9 +131,9 @@ describe('did:kokuin support via the methods registry', () => {
     await transports.dispose()
   })
 
-  it('rejects a did:kokuin issued request when no methods registry is supplied', async () => {
+  it('rejects a device-issued request when no methods registry is supplied', async () => {
     const serverIdentity = randomIdentity()
-    const client = await makeController(2)
+    const client = await makeDevice(2)
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
@@ -149,6 +143,7 @@ describe('did:kokuin support via the methods registry', () => {
     >()
 
     const server = serve<Protocol>({
+      protocol,
       handlers,
       identity: serverIdentity,
       accessRules: { ping: { allow: [client.did] } },
@@ -156,6 +151,7 @@ describe('did:kokuin support via the methods registry', () => {
     })
 
     const msg = await client.identity.signToken({
+      embedLongForm: false,
       payload: {
         typ: 'request',
         prc: 'ping',
@@ -164,7 +160,6 @@ describe('did:kokuin support via the methods registry', () => {
         aud: serverIdentity.id,
         exp: expiresAt(),
       },
-      header: { kid: client.kid },
     })
 
     await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
@@ -172,6 +167,66 @@ describe('did:kokuin support via the methods registry', () => {
     expect(response.value?.payload.typ).toBe('error')
     expect(handler).not.toHaveBeenCalled()
 
+    await server.dispose()
+    await transports.dispose()
+  })
+
+  it.each([
+    {
+      name: 'refuses a controller-signed request at the signature bound with a protocol',
+      withProtocol: true,
+    },
+    {
+      name: 'without a protocol, resolves and accepts a controller-signed request through the methods registry',
+      withProtocol: false,
+    },
+  ])('$name', async ({ withProtocol }) => {
+    const seed = new Uint8Array(32).fill(4)
+    const inception = await createInception({ seed, profile: 0 })
+    const did = didFromInception(inception.event)
+    const log = { chain: [inception], events: [] }
+    const identity = await createControllerIdentity({ seed, profile: 0, log })
+    const serverIdentity = randomIdentity()
+    const handler = vi.fn(async () => 'pong')
+    const transports = new DirectTransports<
+      AnyServerMessageOf<Protocol>,
+      AnyClientMessageOf<Protocol>
+    >()
+    const server = serve<Protocol>({
+      protocol: withProtocol ? protocol : undefined,
+      handlers: { ping: handler } as ProcedureHandlers<Protocol>,
+      identity: serverIdentity,
+      accessRules: { ping: { allow: [did] } },
+      methods: [
+        createControllerResolver({
+          loadLog: async (asked) => {
+            expect(asked).toBe(did)
+            return log
+          },
+        }),
+      ],
+      transport: transports.server,
+    })
+    const message = await identity.signToken({
+      payload: {
+        typ: 'request',
+        prc: 'ping',
+        rid: 'controller-request',
+        prm: 'hello',
+        aud: serverIdentity.id,
+        exp: expiresAt(),
+      },
+    })
+    expect(message.signature).toHaveLength(4498)
+    await transports.client.write(message as AnyClientMessageOf<Protocol>)
+    const response = await transports.client.read()
+    if (withProtocol) {
+      expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK08' })
+      expect(handler).not.toHaveBeenCalled()
+    } else {
+      expect(response.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
+      expect(handler).toHaveBeenCalledTimes(1)
+    }
     await server.dispose()
     await transports.dispose()
   })

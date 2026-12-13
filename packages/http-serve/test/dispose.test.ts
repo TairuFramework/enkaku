@@ -1,6 +1,7 @@
 import type { ProtocolDefinition } from '@enkaku/protocol'
 import { type ProcedureHandlers, serve } from '@enkaku/server'
-import { describe, expect, test } from 'vitest'
+import { defer } from '@sozai/async'
+import { describe, expect, test, vi } from 'vitest'
 
 import { createServerBridge, ServerTransport } from '../src/index.js'
 
@@ -89,28 +90,28 @@ describe('bridge dispose', () => {
 
   test('a request whose body is still being read at dispose is rejected with 503', async () => {
     const bridge = createServerBridge({ requestTimeoutMs: 60_000 })
-    const body = JSON.stringify({ header: {}, payload: { typ: 'request', rid: 'r1', prc: 'p' } })
-    let push: ReadableStreamDefaultController<Uint8Array> | undefined
+    const reading = defer<void>()
+    const cancelled = vi.fn()
     const pending = bridge.handleRequest(
       new Request('http://localhost/', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: new ReadableStream<Uint8Array>({
-          start(ctrl) {
-            push = ctrl
+          pull() {
+            reading.resolve()
           },
+          cancel: cancelled,
         }),
         // @ts-expect-error required by Node for streamed bodies
         duplex: 'half',
       }),
     )
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await reading.promise
 
     bridge.dispose()
-    push?.enqueue(new TextEncoder().encode(body))
-    push?.close()
 
     expect((await pending).status).toBe(503)
+    expect(cancelled).toHaveBeenCalledOnce()
   })
 
   test('Server dispose settles an in-flight HTTP request promptly', async () => {

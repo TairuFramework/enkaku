@@ -1,4 +1,4 @@
-import { normalizeDID, type SignedToken } from '@kokuin/token'
+import { encodeMultibase, multihashSHA256, normalizeDID, type SignedToken } from '@kokuin/token'
 
 export type ReplayCache = {
   checkAndRecord(key: string, expiresAt: number): boolean | Promise<boolean>
@@ -126,7 +126,8 @@ export async function checkReplay(
   }
 
   const expiresAt = validUntil + resolved.leeway
-  const identifier = payload.jti ?? message.signature
+  const identifier =
+    payload.jti ?? encodeMultibase(multihashSHA256(new TextEncoder().encode(message.data)))
   const key = `${normalizeDID(payload.iss)}:${identifier}`
   const fresh = await resolved.cache.checkAndRecord(key, expiresAt)
   return fresh ? { ok: true } : { ok: false, reason: 'replay_detected' }

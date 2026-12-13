@@ -3,6 +3,7 @@ import {
   type AbortCallPayload,
   type AnyClientMessageOf,
   type AnyServerPayloadOf,
+  type ClientMessage,
   createClientMessageSchema,
   ErrorCodes,
   type ProtocolDefinition,
@@ -938,42 +939,49 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       switch (msg.payload.typ) {
         case 'abort': {
+          let message = msg as ClientMessage<AbortCallPayload>
           if (params.requireAuth) {
-            if (!isSignedToken(msg as Token)) {
+            if (!isSignedToken(message as Token)) {
               const error = new HandlerError({
                 code: ErrorCodes.ACCESS_DENIED,
                 message: 'Abort message must be signed',
               })
-              context.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: msg.payload.rid,
+              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+                rid: message.payload.rid,
               })
-              emitHandlerError(events, 'auth', error, msg.payload)
+              emitHandlerError(events, 'auth', error, message.payload)
               break
             }
             try {
-              await verifyToken({
-                token: msg as SignedToken,
+              const verified = await verifyToken({
+                token: message as SignedToken,
                 cache: params.cache,
                 crypto: params.crypto,
                 resolver: params.resolver,
                 methods: params.methods,
               })
+              message = {
+                header: verified.header,
+                payload: verified.payload,
+                signature: verified.signature,
+                data: verified.data,
+              } as typeof message
             } catch (cause) {
               const error = new HandlerError({
                 cause,
                 code: ErrorCodes.ACCESS_DENIED,
                 message: (cause as Error).message ?? 'Access denied',
               })
-              context.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: msg.payload.rid,
+              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+                rid: message.payload.rid,
               })
-              emitHandlerError(events, 'auth', error, msg.payload)
+              emitHandlerError(events, 'auth', error, message.payload)
               break
             }
             if (replay != null) {
               let replayResult: ReplayCheckResult
               try {
-                replayResult = await checkReplay(msg as unknown as SignedToken, replay)
+                replayResult = await checkReplay(message as unknown as SignedToken, replay)
               } catch (cause) {
                 const error = new Error('Replay cache check failed', { cause })
                 logger.warn('replay cache check failed', { cause })
@@ -982,12 +990,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 return
               }
               if (!replayResult.ok) {
-                rejectReplay(msg.payload.rid, msg.payload)
+                rejectReplay(message.payload.rid, message.payload)
                 break
               }
             }
           }
-          const abortPayload = msg.payload as AbortCallPayload
+          const abortPayload = message.payload as AbortCallPayload
           const abortRID = abortPayload.rid
           deliverInOrder(abortRID, abortPayload, () => {
             const controller = controllers[abortRID]
@@ -995,7 +1003,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               return
             }
             if (params.requireAuth) {
-              const abortIssuer = (msg as unknown as SignedToken).payload.iss
+              const abortIssuer = (message as unknown as SignedToken).payload.iss
               if (
                 controller.issuer != null &&
                 normalizeDID(abortIssuer) !== normalizeDID(controller.issuer)
@@ -1056,42 +1064,49 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           break
         }
         case 'send': {
+          let message = msg as ClientMessage<SendCallPayload<string, unknown>>
           if (params.requireAuth) {
-            if (!isSignedToken(msg as Token)) {
+            if (!isSignedToken(message as Token)) {
               const error = new HandlerError({
                 code: ErrorCodes.ACCESS_DENIED,
                 message: 'Channel send message must be signed',
               })
-              context.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: msg.payload.rid,
+              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+                rid: message.payload.rid,
               })
-              emitHandlerError(events, 'auth', error, msg.payload)
+              emitHandlerError(events, 'auth', error, message.payload)
               break
             }
             try {
-              await verifyToken({
-                token: msg as SignedToken,
+              const verified = await verifyToken({
+                token: message as SignedToken,
                 cache: params.cache,
                 crypto: params.crypto,
                 resolver: params.resolver,
                 methods: params.methods,
               })
+              message = {
+                header: verified.header,
+                payload: verified.payload,
+                signature: verified.signature,
+                data: verified.data,
+              } as typeof message
             } catch (cause) {
               const error = new HandlerError({
                 cause,
                 code: ErrorCodes.ACCESS_DENIED,
                 message: (cause as Error).message ?? 'Access denied',
               })
-              context.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: msg.payload.rid,
+              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+                rid: message.payload.rid,
               })
-              emitHandlerError(events, 'auth', error, msg.payload)
+              emitHandlerError(events, 'auth', error, message.payload)
               break
             }
             if (replay != null) {
               let replayResult: ReplayCheckResult
               try {
-                replayResult = await checkReplay(msg as unknown as SignedToken, replay)
+                replayResult = await checkReplay(message as unknown as SignedToken, replay)
               } catch (cause) {
                 const error = new Error('Replay cache check failed', { cause })
                 logger.warn('replay cache check failed', { cause })
@@ -1100,12 +1115,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 return
               }
               if (!replayResult.ok) {
-                rejectReplay(msg.payload.rid, msg.payload)
+                rejectReplay(message.payload.rid, message.payload)
                 break
               }
             }
           }
-          const sendPayload = msg.payload as SendCallPayload<string, unknown>
+          const sendPayload = message.payload as SendCallPayload<string, unknown>
           const sendRID = sendPayload.rid
           deliverInOrder(sendRID, sendPayload, () => {
             const controller = controllers[sendRID] as ChannelController | undefined
@@ -1114,7 +1129,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               return
             }
             if (params.requireAuth) {
-              const sendIssuer = (msg as unknown as SignedToken).payload.iss
+              const sendIssuer = (message as unknown as SignedToken).payload.iss
               if (
                 controller.issuer != null &&
                 normalizeDID(sendIssuer) !== normalizeDID(controller.issuer)
@@ -1132,7 +1147,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             }
             if (!('writer' in controller) || sendPayload.prc !== controller.procedure) {
               reportInvalidMessage({
-                message: msg,
+                message,
                 raw: sendPayload,
                 cause: new Error('Send procedure does not match the channel procedure'),
                 redacted: isRedactedMessage(sendPayload),

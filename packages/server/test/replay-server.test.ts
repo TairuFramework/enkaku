@@ -854,3 +854,115 @@ test('a rejecting async replay cache surfaces transportError and disposes (abort
   await server.dispose()
   await transports.dispose()
 })
+
+test.each(
+  (['abort', 'send'] as const).flatMap((typ) =>
+    (['data first', 'data omitted first', 'distinct without data'] as const).map((mode) => ({
+      typ,
+      mode,
+    })),
+  ),
+)('$typ uses verified signed input: $mode', async ({ typ, mode }) => {
+  const signer = randomIdentity()
+  const received: Array<string> = []
+  let ready = Promise.withResolvers<void>()
+  const handlers: ProcedureHandlers<Protocol> = {
+    ping: () => 'pong',
+    notify: () => {},
+    chat: async (ctx) => {
+      ready.resolve()
+      for await (const value of ctx.readable) {
+        received.push(value)
+      }
+      return 'done'
+    },
+  }
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const server = serve<Protocol>({
+    protocol,
+    handlers,
+    identity: signer,
+    accessRules: { chat: { allow: true }, ping: { allow: true } },
+    transport: transports.server,
+  })
+  const errors = vi.fn()
+  const aborted = vi.fn()
+  server.events.on('handlerError', errors)
+  server.events.on('handlerAbort', aborted)
+  try {
+    for (const rid of ['first', 'second']) {
+      ready = Promise.withResolvers<void>()
+      await transports.client.write(
+        (await signer.signToken({
+          payload: { typ: 'channel', prc: 'chat', rid, aud: signer.id, exp: nowSeconds() + 300 },
+        })) as AnyClientMessageOf<Protocol>,
+      )
+      await ready.promise
+    }
+    const first = await signer.signToken({
+      payload:
+        typ === 'send'
+          ? { typ, prc: 'chat', rid: 'first', val: 'hello', exp: nowSeconds() + 300 }
+          : { typ, rid: 'first', rsn: 'Close', exp: nowSeconds() + 300 },
+    })
+    const second =
+      mode === 'distinct without data'
+        ? await signer.signToken({ payload: { ...first.payload, rid: 'second' } })
+        : first
+    const withoutData = ({ header, payload, signature }: typeof first) => ({
+      header,
+      payload,
+      signature,
+    })
+    await transports.client.write(
+      (mode === 'data first' ? first : withoutData(first)) as AnyClientMessageOf<Protocol>,
+    )
+    await transports.client.write(
+      (mode === 'data omitted first'
+        ? second
+        : withoutData(second)) as AnyClientMessageOf<Protocol>,
+    )
+    await transports.client.write(
+      (await signer.signToken({
+        payload: {
+          typ: 'request',
+          prc: 'ping',
+          rid: 'barrier',
+          aud: signer.id,
+          exp: nowSeconds() + 300,
+        },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    let response = await transports.client.read()
+    const replies = []
+    while (response.value?.payload.rid !== 'barrier') {
+      replies.push(response.value?.payload)
+      response = await transports.client.read()
+    }
+    expect(response.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
+    const distinct = mode === 'distinct without data'
+    expect(errors, mode).toHaveBeenCalledTimes(distinct ? 0 : 1)
+    if (!distinct) {
+      expect(errors).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'auth',
+          error: expect.objectContaining({ code: 'EK09' }),
+        }),
+      )
+      expect(replies).toContainEqual(
+        expect.objectContaining({ typ: 'error', rid: 'first', code: 'EK09' }),
+      )
+    }
+    if (typ === 'send') {
+      expect(received, mode).toEqual(distinct ? ['hello', 'hello'] : ['hello'])
+    } else {
+      expect(aborted, mode).toHaveBeenCalledTimes(distinct ? 2 : 1)
+    }
+  } finally {
+    await server.dispose()
+    await transports.dispose()
+  }
+})
