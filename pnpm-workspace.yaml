@@ -39,7 +39,7 @@ catalog:
   '@opentelemetry/context-async-hooks': ^3.1.2
   '@opentelemetry/sdk-trace': ^3.1.2
   '@orama/plugin-docusaurus-v3': ^3.1.18
-  '@playwright/test': 1.65.2
+  '@playwright/test': 1.66.0
   '@sozai/async': ^0.4.6
   '@sozai/codec': ^0.5.1
   '@sozai/event': ^0.1.7

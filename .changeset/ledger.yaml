@@ -134,6 +134,10 @@
   dir: packages/http-serve
   intents:
     - kokuin-0-9
+"@enkaku/http-serve@0.23.6":
+  dir: packages/http-serve
+  intents:
+    - bounded-concurrent-http-bodies
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -254,6 +258,10 @@
   dir: packages/server
   intents:
     - invocation-hook
+"@enkaku/server@0.23.10":
+  dir: packages/server
+  intents:
+    - replay-signed-input
 "@enkaku/server@0.23.3":
   dir: packages/server
   intents:
