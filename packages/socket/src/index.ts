@@ -137,6 +137,8 @@ export async function createTransportStream<R, W>(
   const { highWaterMark = DEFAULT_HIGH_WATER_MARK, signal, ...jsonOptions } = options ?? {}
 
   let socketError: Error | null = null
+  let ending = false
+  let closeReadable = () => {}
   socket.on('error', (err: Error) => {
     socketError = err
   })
@@ -146,7 +148,7 @@ export async function createTransportStream<R, W>(
       start(controller) {
         let settled = false
         function onData(buffer: Buffer): void {
-          if (settled) {
+          if (settled || ending) {
             return
           }
           controller.enqueue(buffer)
@@ -165,6 +167,14 @@ export async function createTransportStream<R, W>(
           } catch {}
         }
         function onError(err: Error): void {
+          if (
+            (ending || socket.writableEnded || socket.readableEnded) &&
+            'code' in err &&
+            (err.code === 'EPIPE' || err.code === 'ECONNRESET')
+          ) {
+            onClose()
+            return
+          }
           if (settled) {
             return
           }
@@ -175,11 +185,18 @@ export async function createTransportStream<R, W>(
         function detach(): void {
           socket.off('data', onData)
           socket.off('close', onClose)
+          socket.off('end', onClose)
           socket.off('error', onError)
         }
         socket.on('data', onData)
         socket.on('close', onClose)
+        socket.on('end', onClose)
         socket.on('error', onError)
+        closeReadable = onClose
+      },
+      cancel() {
+        closeReadable()
+        socket.resume()
       },
       pull() {
         socket.resume()
@@ -212,17 +229,24 @@ export async function createTransportStream<R, W>(
       }
     },
     async () => {
+      ending = true
       await new Promise<void>((resolve) => {
-        if (socket.destroyed || socket.writableEnded || socketError != null) {
+        if (socket.destroyed || socketError != null) {
           resolve()
           return
         }
-        const timer = setTimeout(resolve, END_GRACE_MS)
-        timer.unref()
-        socket.end(() => {
+        function onClose(): void {
           clearTimeout(timer)
+          socket.off('close', onClose)
           resolve()
-        })
+        }
+        const timer = setTimeout(onClose, END_GRACE_MS)
+        timer.unref()
+        socket.once('close', onClose)
+        if (!socket.writableEnded) {
+          socket.end()
+        }
+        socket.resume()
       })
       releaseSocket()
     },
