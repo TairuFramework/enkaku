@@ -139,6 +139,7 @@ export async function createTransportStream<R, W>(
   let socketError: Error | null = null
   let ending = false
   let closeReadable = () => {}
+  let stopDecoding = () => {}
   socket.on('error', (err: Error) => {
     socketError = err
   })
@@ -203,7 +204,18 @@ export async function createTransportStream<R, W>(
       },
     },
     new ByteLengthQueuingStrategy({ highWaterMark }),
-  ).pipeThrough(fromJSONLines<R>(jsonOptions))
+  )
+    .pipeThrough(fromJSONLines<R>(jsonOptions))
+    .pipeThrough(
+      new TransformStream<R, R>({
+        start(controller) {
+          stopDecoding = () => controller.terminate()
+        },
+        transform(value, controller) {
+          controller.enqueue(value)
+        },
+      }),
+    )
 
   function releaseSocket(): void {
     if (!socket.destroyed) {
@@ -230,6 +242,7 @@ export async function createTransportStream<R, W>(
     },
     async () => {
       ending = true
+      stopDecoding()
       await new Promise<void>((resolve) => {
         if (socket.destroyed || socketError != null) {
           resolve()

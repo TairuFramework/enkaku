@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { connectSocket, createTransportStream, SocketTransport } from '../src/index.js'
 
@@ -30,6 +30,9 @@ test.each(['dispose', 'signal', 'writer', 'cancelled-reader'] as const)(
   async (mode) => {
     const { clientSocket, serverSocket, cleanup } = await createSocketPair()
     try {
+      const initialListeners = new Map(
+        ['data', 'end', 'close'].map((event) => [event, clientSocket.listeners(event)]),
+      )
       const errors: Array<Error> = []
       serverSocket.on('error', (error) => errors.push(error))
       const stream = await createTransportStream<unknown, { payload: string }>(serverSocket)
@@ -47,7 +50,24 @@ test.each(['dispose', 'signal', 'writer', 'cancelled-reader'] as const)(
           ? await createTransportStream<unknown, unknown>(clientSocket, { highWaterMark: 1 })
           : undefined
       if (mode === 'cancelled-reader') {
+        const paused = once(clientSocket, 'pause')
+        const sent = new Promise<void>((resolve, reject) => {
+          serverSocket.write('{"reply":true}\n'.repeat(300_000), (error) => {
+            if (error != null) {
+              reject(error)
+            } else {
+              resolve()
+            }
+          })
+        })
+        await paused
+        expect(clientSocket.isPaused()).toBe(true)
         await client?.readable.cancel()
+        await sent
+        expect(clientSocket.isPaused()).toBe(false)
+        for (const event of ['data', 'end', 'close']) {
+          expect(clientSocket.listeners(event)).toEqual(initialListeners.get(event))
+        }
       }
       const writer = client?.writable.getWriter()
       if (writer != null) {
@@ -84,6 +104,105 @@ test.each(['dispose', 'signal', 'writer', 'cancelled-reader'] as const)(
     }
   },
   5_000,
+)
+
+test.each(['default', 'custom'] as const)(
+  '%s invalid JSON handler ignores a frame abandoned during shutdown',
+  async (handler) => {
+    const { clientSocket, serverSocket, cleanup } = await createSocketPair()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const invalid: Array<string> = []
+    try {
+      const stream = await createTransportStream<unknown, unknown>(clientSocket, {
+        ...(handler === 'custom'
+          ? {
+              onInvalidJSON(value, controller) {
+                invalid.push(value)
+                controller.error(new Error('Invalid JSON'))
+              },
+            }
+          : {}),
+      })
+      const result = stream.readable
+        .getReader()
+        .read()
+        .catch((error: unknown) => error)
+      const prefixReceived = once(clientSocket, 'data')
+      serverSocket.write('{"payload":')
+      await prefixReceived
+      const peerEnded = once(serverSocket, 'end')
+      serverSocket.resume()
+      const closing = stream.writable.getWriter().close()
+      await peerEnded
+      serverSocket.end('"reply"}\n')
+      await closing
+      expect(await result).toEqual({ done: true, value: undefined })
+      expect(invalid).toEqual([])
+      expect(warning).not.toHaveBeenCalled()
+    } finally {
+      warning.mockRestore()
+      cleanup()
+    }
+  },
+)
+
+test('active connections report invalid JSON and continue reading', async () => {
+  const { clientSocket, serverSocket, cleanup } = await createSocketPair()
+  const invalid: Array<string> = []
+  try {
+    const stream = await createTransportStream<unknown, unknown>(clientSocket, {
+      onInvalidJSON(value) {
+        invalid.push(value)
+      },
+    })
+    const reader = stream.readable.getReader()
+    const result = reader.read()
+    serverSocket.write('invalid\n{"valid":true}\n')
+    expect(await result).toEqual({ done: false, value: { valid: true } })
+    expect(invalid).toEqual(['invalid'])
+    serverSocket.end()
+    expect(await reader.read()).toEqual({ done: true, value: undefined })
+  } finally {
+    cleanup()
+  }
+})
+
+test.each(['default', 'custom'] as const)(
+  '%s invalid JSON handler still validates partial frames at active peer EOF',
+  async (handler) => {
+    const { clientSocket, serverSocket, cleanup } = await createSocketPair()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const invalid: Array<string> = []
+    const error = new Error('Invalid JSON')
+    try {
+      const stream = await createTransportStream<unknown, unknown>(clientSocket, {
+        ...(handler === 'custom'
+          ? {
+              onInvalidJSON(value, controller) {
+                invalid.push(value)
+                controller.error(error)
+              },
+            }
+          : {}),
+      })
+      const result = stream.readable
+        .getReader()
+        .read()
+        .catch((error: unknown) => error)
+      serverSocket.end('{"payload":')
+      if (handler === 'custom') {
+        expect(await result).toBe(error)
+        expect(invalid).toEqual(['{"payload":'])
+        expect(warning).not.toHaveBeenCalled()
+      } else {
+        expect(await result).toEqual({ done: true, value: undefined })
+        expect(warning).toHaveBeenCalledOnce()
+      }
+    } finally {
+      warning.mockRestore()
+      cleanup()
+    }
+  },
 )
 
 test('disposal releases a half-open peer at the grace deadline', async () => {
