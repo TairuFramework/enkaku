@@ -160,13 +160,16 @@ describe('reply authentication', () => {
 
   test('verifies normalised peer4 identities', async () => {
     const identity = await createIdentity({
-      keys: [{ purpose: 'sig', alg: 'EdDSA' }],
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
       didMethod: 'peer:4',
     })
     const signer: SigningIdentity = {
       id: identity.id,
       alg: 'EdDSA',
-      publicKey: identity.publicKey,
       signToken: (params) => identity.signToken({ ...params, embedLongForm: false }),
     }
     const fixture = setup({ signer, serverID: identity.longForm })
@@ -206,7 +209,11 @@ describe('reply authentication', () => {
 
   test('rejects non-canonical configured peer4 documents', async () => {
     const identity = await createIdentity({
-      keys: [{ purpose: 'sig', alg: 'EdDSA' }],
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
       didMethod: 'peer:4',
     })
     const document = decodeMultibase(identity.longForm.slice(identity.id.length + 1))
@@ -576,8 +583,7 @@ describe('verification completion gate', () => {
 
 type VerifiedReply = { verified: true; serverID: string; payload: UnknownReplyPayload }
 type ReplyVerificationOutcome =
-  | VerifiedReply
-  | { verified: false; error: ServerAuthenticationError }
+  VerifiedReply | { verified: false; error: ServerAuthenticationError }
 
 function verificationOutcome(verified: boolean): ReplyVerificationOutcome {
   return verified

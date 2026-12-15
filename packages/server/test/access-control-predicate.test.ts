@@ -1,6 +1,6 @@
 import type { AnyClientPayloadOf, ProtocolDefinition } from '@enkaku/protocol'
 import { createCapability } from '@kokuin/capability'
-import { randomIdentity, stringifyToken } from '@kokuin/token'
+import { createIdentity, randomIdentity, stringifyToken } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
 import { type AllowContext, checkClientToken } from '../src/access-control.js'
@@ -178,7 +178,13 @@ describe('access control: predicate variant', () => {
   })
 
   test('verifyDelegation returns true on a valid chain', async () => {
-    const serverSigner = randomIdentity()
+    const serverSigner = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const clientSigner = randomIdentity()
     const delegation = await createCapability({
       signer: serverSigner,

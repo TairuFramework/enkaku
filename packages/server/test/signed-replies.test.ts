@@ -3,6 +3,7 @@ import { ErrorCodes } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createCapability } from '@kokuin/capability'
 import {
+  createIdentity,
   createUnsignedToken,
   isSignedToken,
   randomIdentity,
@@ -121,7 +122,7 @@ async function assertSigned({
   payload,
 }: AssertSignedParams) {
   expect(isSignedToken(token)).toBe(true)
-  const verified = await verifyToken({ token })
+  const verified = await verifyToken({ payloadType: 'rpc', token })
   expect(verified.payload.req).toBe(req)
   expect(verified.payload.iss).toBe(issuer)
   expect(Number.isInteger(verified.payload.iat)).toBe(true)
@@ -194,7 +195,9 @@ describe('signed request replies', () => {
             expect(JSON.stringify(value)).toBe(JSON.stringify(signed[0]))
           }
           if (value == null) throw new Error('Missing reply')
-          await expect(verifyToken({ token: value })).resolves.toHaveProperty('signature')
+          await expect(verifyToken({ payloadType: 'rpc', token: value })).resolves.toHaveProperty(
+            'signature',
+          )
         } finally {
           await server.dispose()
           await transports.dispose()
@@ -339,7 +342,14 @@ describe('signed request replies', () => {
   })
 
   test('binds capability replies to the outer token', async () => {
-    const fixture = setup()
+    const identity = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+    const fixture = setup({ identity })
     const capability = await createCapability({
       signer: fixture.identity,
       payload: {
@@ -352,7 +362,7 @@ describe('signed request replies', () => {
     })
     await assertSigned({
       token: await fixture.call({ sub: fixture.identity.id, cap: stringifyToken(capability) }),
-      issuer: fixture.identity.id,
+      issuer: identity.longForm,
       payload: { typ: 'result', val: 'verified input' },
     })
   })
@@ -499,7 +509,6 @@ describe('signed request replies', () => {
     const identity: SigningIdentity = {
       id: signer.id,
       alg: signer.alg,
-      publicKey: signer.publicKey,
       signToken: async () => {
         signing.resolve()
         await release.promise
@@ -532,7 +541,6 @@ describe('signed request replies', () => {
     const identity: SigningIdentity = {
       id: signer.id,
       alg: signer.alg,
-      publicKey: signer.publicKey,
       signToken: async () => {
         throw cause
       },

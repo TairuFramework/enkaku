@@ -1,6 +1,6 @@
 import type { AnyClientPayloadOf, ProtocolDefinition } from '@enkaku/protocol'
 import { createCapability } from '@kokuin/capability'
-import { randomIdentity, stringifyToken } from '@kokuin/token'
+import { createIdentity, randomIdentity, stringifyToken } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
 import { type AccessRule, checkClientToken } from '../src/access-control.js'
@@ -18,7 +18,13 @@ describe('access control', () => {
     })
 
     test('with delegation', async () => {
-      const serverSigner = randomIdentity()
+      const serverSigner = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+        ],
+      })
       const clientSigner = randomIdentity()
       const delegation = await createCapability({
         signer: serverSigner,
@@ -141,7 +147,13 @@ describe('access control', () => {
 
     test('with delegation', async () => {
       const serverSigner = randomIdentity()
-      const delegationSigner = randomIdentity()
+      const delegationSigner = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+        ],
+      })
       const clientSigner = randomIdentity()
       const delegation = await createCapability({
         signer: delegationSigner,
@@ -173,7 +185,13 @@ describe('access control', () => {
   describe('verifyToken hook', () => {
     test('checkClientToken passes verifyToken option to checkCapability', async () => {
       const serverSigner = randomIdentity()
-      const delegationSigner = randomIdentity()
+      const delegationSigner = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+        ],
+      })
       const clientSigner = randomIdentity()
 
       const delegation = await createCapability({
@@ -208,7 +226,13 @@ describe('access control', () => {
 
     test('checkClientToken rejects when verifyToken hook throws', async () => {
       const serverSigner = randomIdentity()
-      const delegationSigner = randomIdentity()
+      const delegationSigner = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+        ],
+      })
       const clientSigner = randomIdentity()
 
       const delegation = await createCapability({

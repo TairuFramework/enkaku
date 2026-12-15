@@ -1,5 +1,5 @@
 import { Server } from '@enkaku/server'
-import { createUnsignedToken, encodePeer4, randomIdentity } from '@kokuin/token'
+import { createIdentity, createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { describe, expect, test } from 'vitest'
 
 import type { HTTPMessageContext } from '../src/index.js'
@@ -59,12 +59,12 @@ describe('HTTP session owner', () => {
   test.each(['long', 'short'] as const)(
     'accepts the other DID form after binding the %s form',
     async (form) => {
-      const { longForm, shortForm } = encodePeer4({
-        '@context': ['https://www.w3.org/ns/did/v1'],
-        verificationMethod: [
-          { id: '#key-0', type: 'Multikey', publicKeyMultibase: OWNER.slice('did:key:'.length) },
+      const { longForm, id: shortForm } = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
         ],
-        authentication: ['#key-0'],
       })
       const owner = form === 'long' ? longForm : shortForm
       const issuer = form === 'long' ? shortForm : longForm

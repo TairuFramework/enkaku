@@ -772,6 +772,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             throw new Error('Message is not signed')
           }
           const verified = await verifyToken({
+            payloadType: 'rpc',
             token: message as SignedToken,
             cache: params.cache,
             crypto: params.crypto,
@@ -954,6 +955,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             }
             try {
               const verified = await verifyToken({
+                payloadType: 'rpc',
                 token: message as SignedToken,
                 cache: params.cache,
                 crypto: params.crypto,
@@ -1079,6 +1081,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             }
             try {
               const verified = await verifyToken({
+                payloadType: 'rpc',
                 token: message as SignedToken,
                 cache: params.cache,
                 crypto: params.crypto,

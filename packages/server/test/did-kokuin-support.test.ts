@@ -31,7 +31,11 @@ const expiresAt = () => Math.floor(Date.now() / 1000) + 300
 async function makeDevice(seedFill: number) {
   const identity = await createIdentity({
     didMethod: 'peer:4',
-    keys: [{ purpose: 'sig', alg: 'EdDSA', privateKey: new Uint8Array(32).fill(seedFill) }],
+    keys: [
+      { purpose: 'write', alg: 'EdDSA', privateKey: new Uint8Array(32).fill(seedFill) },
+      { purpose: 'kem', alg: 'X-Wing' },
+      { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+    ],
   })
   return { did: identity.id, identity, longForm: identity.longForm }
 }
@@ -177,7 +181,7 @@ describe('RPC signing identities via the methods registry', () => {
       withProtocol: true,
     },
     {
-      name: 'without a protocol, resolves and accepts a controller-signed request through the methods registry',
+      name: 'without a protocol, refuses a controller-signed RPC through the methods registry',
       withProtocol: false,
     },
   ])('$name', async ({ withProtocol }) => {
@@ -224,8 +228,8 @@ describe('RPC signing identities via the methods registry', () => {
       expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK08' })
       expect(handler).not.toHaveBeenCalled()
     } else {
-      expect(response.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
-      expect(handler).toHaveBeenCalledTimes(1)
+      expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK02' })
+      expect(handler).not.toHaveBeenCalled()
     }
     await server.dispose()
     await transports.dispose()

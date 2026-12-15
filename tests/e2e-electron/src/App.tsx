@@ -35,7 +35,7 @@ export default function App() {
       <Button
         title="Verify token"
         onPress={() => {
-          verifyToken<Data>({ token: signedToken }).then(setVerifiedToken)
+          verifyToken<Data>({ token: signedToken, payloadType: 'rpc' }).then(setVerifiedToken)
         }}
       />
     )

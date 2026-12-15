@@ -44,7 +44,11 @@ export async function verifyServerReply({
       resolver = (did) => (did === shortForm ? doc : undefined)
     }
 
-    const verified = await verifyToken<UnknownReplyPayload>({ token: message, resolver })
+    const verified = await verifyToken<UnknownReplyPayload>({
+      token: message,
+      resolver,
+      payloadType: 'rpc',
+    })
     const actual = normalizeDID(verified.payload.iss)
     if (actual !== expected) {
       return {

@@ -1,7 +1,7 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createCapability } from '@kokuin/capability'
-import { randomIdentity, stringifyToken } from '@kokuin/token'
+import { createIdentity, randomIdentity, type SigningIdentity, stringifyToken } from '@kokuin/token'
 import { defer } from '@sozai/async'
 import { expect, test, vi } from 'vitest'
 
@@ -28,11 +28,12 @@ const protocol = {
 
 function setup(params: {
   onInvocation: (ctx: InvocationContext) => void | Promise<void>
+  identity?: SigningIdentity
   auth?: boolean
   accessRules?: AccessRules
   handlers?: Partial<ProcedureHandlers<typeof protocol>>
 }) {
-  const identity = randomIdentity()
+  const identity = params.identity ?? randomIdentity()
   const caller = randomIdentity()
   const transports = new DirectTransports<
     AnyServerMessageOf<typeof protocol>,
@@ -168,7 +169,13 @@ test('per-transport hook overrides server hook', async () => {
 test.each(['valid', 'missing', 'self', 'wrong-procedure', 'wrong-resource'] as const)(
   'delegation proof: %s, shared with access predicate',
   async (proof) => {
-    const subject = randomIdentity()
+    const subject = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const checks: Array<boolean> = []
     const hook = vi.fn(async (ctx: InvocationContext) => {
       checks.push(...(await Promise.all([ctx.verifyDelegation(), ctx.verifyDelegation()])))
@@ -344,6 +351,13 @@ test.each([false, true])(
 test('server-subject access proof is reused by the invocation hook', async () => {
   const results: Array<boolean> = []
   const fixture = setup({
+    identity: await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    }),
     onInvocation: async (ctx) => {
       results.push(...(await Promise.all([ctx.verifyDelegation(), ctx.verifyDelegation()])))
     },

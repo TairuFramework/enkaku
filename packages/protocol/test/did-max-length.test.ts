@@ -13,16 +13,17 @@ describe('signed message DID claim length', () => {
   } as const
 
   test.each(['iss', 'sub', 'aud'] as const)(
-    'admits a real X-Wing long-form %s and enforces the peer4 bound',
+    'admits a real three-key device long-form %s and enforces the peer4 bound',
     async (claim) => {
       const identity = await createIdentity({
         didMethod: 'peer:4',
         keys: [
-          { purpose: 'sig', alg: 'EdDSA' },
+          { purpose: 'write', alg: 'EdDSA' },
           { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
         ],
       })
-      expect(identity.longForm.length).toBeGreaterThan(1024)
+      expect(identity.longForm.length).toBeGreaterThan(5680)
 
       const token = await identity.signToken({
         payload: { typ: 'request', prc: 'test/request', rid: '1' },

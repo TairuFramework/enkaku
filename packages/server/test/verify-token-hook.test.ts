@@ -1,7 +1,7 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createCapability } from '@kokuin/capability'
-import { randomIdentity, stringifyToken } from '@kokuin/token'
+import { createIdentity, randomIdentity, stringifyToken } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
 import { type ProcedureHandlers, serve } from '../src/index.js'
@@ -18,7 +18,13 @@ type Protocol = typeof protocol
 describe('Server verifyToken hook', () => {
   test('verifyToken hook is called during capability check', async () => {
     const serverSigner = randomIdentity()
-    const delegatorSigner = randomIdentity()
+    const delegatorSigner = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const clientSigner = randomIdentity()
 
     const verifyToken = vi.fn()
@@ -75,7 +81,13 @@ describe('Server verifyToken hook', () => {
 
   test('verifyToken hook rejection prevents handler execution', async () => {
     const serverSigner = randomIdentity()
-    const delegatorSigner = randomIdentity()
+    const delegatorSigner = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const clientSigner = randomIdentity()
 
     const verifyToken = vi.fn(() => {
