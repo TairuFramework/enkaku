@@ -18,6 +18,7 @@ It requires a configured `serverID` and an already resolved signing identity sat
 Missing configuration, an unsigned identity, or a promised identity causes a synchronous constructor error, even with a predicate.
 Resolve promised identities before constructing the client.
 `serverID` alone only sets the audience of outgoing signed requests. It does not authenticate replies.
+Pass `crypto` to verify replies with another `@kokuin/crypto` provider, such as `@kokuin/crypto-napi`. The default is strict noble.
 
 ```ts
 import { Client } from '@enkaku/client'

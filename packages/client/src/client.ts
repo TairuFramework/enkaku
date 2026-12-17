@@ -17,6 +17,7 @@ import type {
   StreamProcedureDefinition,
 } from '@enkaku/protocol'
 import { ErrorCodes } from '@enkaku/protocol'
+import type { CryptoProvider } from '@kokuin/crypto'
 import { createUnsignedToken, type Identity, isSigningIdentity } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { toB64U } from '@sozai/codec'
@@ -340,6 +341,7 @@ export type ClientParams<Protocol extends ProtocolDefinition> = {
   tracer?: Tracer
   transport: ClientTransportOf<Protocol>
   serverID?: string
+  crypto?: CryptoProvider
   verifyReply?: boolean | ((procedure: string) => boolean)
   identity?: Identity | Promise<Identity>
   now?: () => number
@@ -376,6 +378,7 @@ export class Client<
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
   #serverID?: string
+  #crypto?: CryptoProvider
   #verifiedServerID?: string
   #verifyReply: boolean | ((procedure: string) => boolean)
 
@@ -390,6 +393,7 @@ export class Client<
       },
     })
     this.#serverID = params.serverID
+    this.#crypto = params.crypto
     this.#verifyReply = params.verifyReply ?? false
     if (this.#verifyReply !== false) {
       if (params.serverID == null) {
@@ -585,6 +589,7 @@ export class Client<
               message: msg as ServerMessage,
               serverID: this.#serverID,
               requestJTI: controller.requestJTI,
+              crypto: this.#crypto,
             }),
             isCurrent: (outcome) => {
               return (

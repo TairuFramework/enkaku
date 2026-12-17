@@ -1,6 +1,7 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, UnknownReplyPayload } from '@enkaku/protocol'
 import { ErrorCodes } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
+import { type CryptoProvider, nobleCrypto } from '@kokuin/crypto'
 import {
   createIdentity,
   createUnsignedToken,
@@ -281,6 +282,36 @@ describe('reply authentication', () => {
     await fixture.write(reply)
     await rejected
     expect(fixture.client.verifiedServerID).toBeUndefined()
+  })
+
+  test('verifies replies with the configured crypto provider', async () => {
+    const verified: Array<number> = []
+    const crypto: CryptoProvider = {
+      ...nobleCrypto,
+      verify: async (item) => {
+        verified.push(item.signature.length)
+        return await nobleCrypto.verify(item)
+      },
+    }
+    const fixture = setup({ crypto })
+    const call = fixture.client.request('echo')
+    await fixture.write(structuredClone(await fixture.signed(await fixture.read())))
+    await expect(call).resolves.toBe('ok')
+    expect(verified).toEqual([64])
+  })
+
+  test('rejects a reply the configured crypto provider refuses', async () => {
+    const crypto: CryptoProvider = {
+      ...nobleCrypto,
+      verify: async () => false,
+    }
+    const fixture = setup({ crypto })
+    const call = fixture.client.request('echo')
+    const rejected = expect(call).rejects.toMatchObject({
+      code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+    })
+    await fixture.write(structuredClone(await fixture.signed(await fixture.read())))
+    await rejected
   })
 
   test('reports identity-mismatch metadata', async () => {
