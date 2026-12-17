@@ -1,4 +1,5 @@
 import { ErrorCodes, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
+import type { CryptoProvider } from '@kokuin/crypto'
 import {
   type DIDResolver,
   decodePeer4,
@@ -18,12 +19,14 @@ export type VerifyServerReplyParams = {
   message: ServerMessage
   serverID: string
   requestJTI?: string
+  crypto?: CryptoProvider
 }
 
 export async function verifyServerReply({
   message,
   serverID,
   requestJTI,
+  crypto,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
   if (!isSignedToken(message)) {
     return {
@@ -47,6 +50,7 @@ export async function verifyServerReply({
     const verified = await verifyToken<UnknownReplyPayload>({
       token: message,
       resolver,
+      crypto,
       payloadType: 'rpc',
     })
     const actual = normalizeDID(verified.payload.iss)
