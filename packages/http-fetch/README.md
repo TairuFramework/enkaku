@@ -79,3 +79,5 @@ Set `redirect: 'follow'` or `redirect: 'manual'` explicitly to override the defa
 Opaque, opaqueredirect, error-type, and status-0 responses reject before parsing with `UnreadableResponseError`.
 This exported error accepts `UnreadableResponseErrorParams` and exposes the original `response`.
 Both the send and the readable fail with this typed error.
+
+Signed response bodies and SSE data use compact token strings; receivers restore token objects before client verification. See the [signed wire format](../transport/README.md#signed-wire-messages) for the reserved `x.y.z` string rule and post-signing mutation errors.

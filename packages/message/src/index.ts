@@ -1,4 +1,5 @@
-import { Transport } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
+import { getLogger } from '@sozai/log'
 
 export type PortOrPromise = MessagePort | Promise<MessagePort>
 export type PortSource = PortOrPromise | (() => PortOrPromise)
@@ -21,7 +22,14 @@ export async function createTransportStream<R, W>(
     start(controller) {
       readableController = controller
       port.onmessage = (msg) => {
-        controller.enqueue(msg.data)
+        let message: R
+        try {
+          message = decodeMessage<R>(msg.data)
+        } catch (cause) {
+          getLogger(['enkaku', 'message']).warn('Invalid transport message dropped', { cause })
+          return
+        }
+        controller.enqueue(message)
       }
       port.start()
     },
@@ -33,7 +41,7 @@ export async function createTransportStream<R, W>(
 
   const writable = new WritableStream<W>({
     write(msg) {
-      port.postMessage(msg)
+      port.postMessage(encodeMessage(msg))
     },
     close() {
       shutdown()

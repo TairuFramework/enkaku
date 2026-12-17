@@ -1,6 +1,6 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { Transport, type TransportEvents } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport, type TransportEvents } from '@enkaku/transport'
 import { normalizeDID } from '@kokuin/token'
 import { type Deferred, defer } from '@sozai/async'
 import { AttributeKeys, extractW3CTraceContext, SpanStatusCode } from '@sozai/otel'
@@ -251,7 +251,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           clearTimeout(timer)
           inflightTimers.delete(rid)
         }
-        const body = JSON.stringify(msg)
+        const body = JSON.stringify(encodeMessage(msg))
         request.resolve(
           new Response(body, {
             headers: { ...request.headers, 'Content-Type': 'application/json' },
@@ -275,7 +275,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         }
         let frame: string
         try {
-          frame = `data: ${JSON.stringify(msg)}\n\n`
+          frame = `data: ${JSON.stringify(encodeMessage(msg))}\n\n`
           session.controller.enqueue(frame)
           session.lastAccess = Date.now()
         } catch (cause) {
@@ -405,7 +405,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           text += decoder.decode(chunk.value, { stream: true })
         }
         text += decoder.decode()
-        return JSON.parse(text) as Incoming
+        return decodeMessage<Incoming>(JSON.parse(text))
       } finally {
         text = ''
         clearTimeout(timer)

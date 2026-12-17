@@ -35,6 +35,7 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
+    "@kokuin/token": "catalog:",
     "@sozai/async": "catalog:",
     "@sozai/event": "catalog:",
     "@sozai/stream": "catalog:"

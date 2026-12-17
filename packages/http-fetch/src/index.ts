@@ -5,7 +5,7 @@ import type {
   ProtocolDefinition,
   TransportMessage,
 } from '@enkaku/protocol'
-import { Transport } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
 import {
   AttributeKeys,
   formatTraceparent,
@@ -55,6 +55,8 @@ export class ResponseError extends Error {
     return this.#response
   }
 }
+
+class ResponseParsingError extends Error {}
 
 const PEER_RESET_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'])
 
@@ -149,7 +151,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       const init: RequestInit = {
         method: 'POST',
         redirect: params.redirect ?? 'error',
-        body: JSON.stringify(msg),
+        body: JSON.stringify(encodeMessage(msg)),
         headers: requestHeaders,
         signal,
       }
@@ -209,10 +211,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       maxBufferSize: params.maxBufferSize,
       onEvent: (event) => {
         try {
-          const message = JSON.parse(event.data) as AnyServerMessageOf<Protocol>
+          const message = decodeMessage<AnyServerMessageOf<Protocol>>(JSON.parse(event.data))
           controller.enqueue(message)
         } catch (cause) {
-          throw new Error('Failed to parse SSE event data', { cause })
+          throw new ResponseParsingError('Failed to parse response', { cause })
         }
       },
       onError: (error) => {
@@ -248,7 +250,9 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         }
       } catch (cause) {
         handleSSEDisconnect(
-          cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
+          cause instanceof ResponseLimitError ||
+            cause instanceof ResponseDecodingError ||
+            cause instanceof ResponseParsingError
             ? cause
             : new Error('SSE session disconnected', { cause }),
         )
@@ -343,13 +347,14 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       if (res.status !== 204) {
         readingBody = true
         readResponseJSON(res, maxResponseBytes)
+          .then((reply) => decodeMessage<AnyServerMessageOf<Protocol>>(reply))
           .then(
             (reply) => {
               if (cancel?.signal.aborted) {
                 return
               }
               try {
-                controller.enqueue(reply as AnyServerMessageOf<Protocol>)
+                controller.enqueue(reply)
               } catch {}
             },
             (cause) => {

@@ -1,0 +1,138 @@
+import { Readable, Writable } from 'node:stream'
+import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
+import { serve } from '@enkaku/server'
+import { Transport } from '@enkaku/transport'
+import { isSignedToken, randomIdentity, stringifyToken, verifyToken } from '@kokuin/token'
+import { expect, test, vi } from 'vitest'
+
+import { createTransportStream } from '../src/index.js'
+
+async function signedMessage() {
+  return await randomIdentity().signToken({
+    payload: { typ: 'request', prc: 'echo', rid: 'r', prm: 'x'.repeat(1024 * 1024) },
+  })
+}
+
+async function checkWire(wire: unknown) {
+  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 1024 * 1024)
+  expect(typeof wire).toBe('string')
+  expect(wire).not.toContain('"data":')
+  await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
+    'payload.prm',
+    'x'.repeat(1024 * 1024),
+  )
+}
+
+test('node streams encode once and decode original signed bytes', async () => {
+  const token = await signedMessage()
+  const input = new Readable({ read() {} })
+  let output = ''
+  let completed: (() => void) | undefined
+  const written = new Promise<void>((resolve) => {
+    completed = resolve
+  })
+  const stream = await createTransportStream({
+    readable: input,
+    writable: new Writable({
+      write(chunk, _encoding, callback) {
+        output += chunk.toString()
+        callback()
+        completed?.()
+      },
+    }),
+  })
+  const writer = stream.writable.getWriter()
+  await writer.write(token)
+  await written
+  try {
+    await checkWire(JSON.parse(output))
+    input.push(output)
+    const reader = stream.readable.getReader()
+    const { value } = await reader.read()
+    if (!isSignedToken(value)) throw new Error('Missing signed message')
+    await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+      'data',
+      token.data,
+    )
+    reader.releaseLock()
+  } finally {
+    input.push(null)
+    await writer.close()
+  }
+})
+
+test('receive path rejects tampered signatures and reports malformed tokens without losing later input', async () => {
+  const protocol = {
+    echo: { type: 'request', param: { type: 'string' }, result: { type: 'string' } },
+  } as const
+  type Incoming = AnyClientMessageOf<typeof protocol>
+  type Outgoing = AnyServerMessageOf<typeof protocol>
+  const input = new Readable({ read() {} })
+  const stream = await createTransportStream<Incoming, Outgoing>({
+    readable: input,
+    writable: new Writable({
+      write(_chunk, _encoding, callback) {
+        callback()
+      },
+    }),
+  })
+  const inject = (wire: string) => input.push(`${JSON.stringify(wire)}\n`)
+  const cleanup = () => input.push(null)
+  const report = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const identity = randomIdentity()
+  let handled: (() => void) | undefined
+  const delivered = new Promise<void>((resolve) => {
+    handled = resolve
+  })
+  const handler = vi.fn(() => {
+    handled?.()
+    return 'ok'
+  })
+  const server = serve<typeof protocol>({
+    transport: new Transport({ stream }),
+    protocol,
+    identity,
+    accessRules: { echo: { allow: true } },
+    handlers: { echo: handler },
+  })
+  const token = await randomIdentity().signToken({
+    payload: {
+      typ: 'request',
+      prc: 'echo',
+      rid: 'r',
+      prm: 'original',
+      aud: identity.id,
+      exp: Math.floor(Date.now() / 1000) + 60,
+    },
+  })
+  const compact = stringifyToken(token)
+  const [header, payload, signature] = compact.split('.')
+  const changedHeader = Buffer.from(JSON.stringify({ ...token.header, kid: '#tampered' })).toString(
+    'base64url',
+  )
+  const changedPayload = Buffer.from(
+    JSON.stringify({ ...token.payload, prm: 'tampered' }),
+  ).toString('base64url')
+  try {
+    for (const wire of [
+      `${changedHeader}.${payload}.${signature}`,
+      `${header}.${changedPayload}.${signature}`,
+      `${header}.${payload}.${'A'.repeat(86)}`,
+    ]) {
+      const rejected = server.events.once('handlerError')
+      inject(wire)
+      expect(await rejected).toMatchObject({ category: 'auth', error: { code: 'EK02' } })
+    }
+    expect(handler).not.toHaveBeenCalled()
+    inject('a.b.c')
+    inject(`${header}.${Buffer.from('null').toString('base64url')}.${signature}`)
+    inject(compact)
+    await delivered
+    expect(report).toHaveBeenCalledTimes(2)
+    expect(handler).toHaveBeenCalledOnce()
+  } finally {
+    await server.dispose()
+    cleanup()
+    report.mockRestore()
+  }
+})

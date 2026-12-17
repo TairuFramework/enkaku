@@ -1,6 +1,7 @@
 import { Client, type ClientParams } from '@enkaku/client'
 import type { ClientTransportOf, ProtocolDefinition } from '@enkaku/protocol'
-import { Transport } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
+import { getLogger } from '@sozai/log'
 
 import { DEFAULT_BRIDGE_NAME } from './constants.js'
 import type { CreateProcess } from './types.js'
@@ -24,13 +25,22 @@ export async function createRendererTransportStream<R, W>(
     },
   })
   function onMessage(msg: R) {
-    controller.enqueue(msg)
+    let message: R
+    try {
+      message = decodeMessage<R>(msg)
+    } catch (cause) {
+      getLogger(['enkaku', 'electron', 'renderer']).warn('Invalid transport message dropped', {
+        cause,
+      })
+      return
+    }
+    controller.enqueue(message)
   }
 
   const sendMessage = await window.Enkaku.createProcess(name, onMessage)
   const writable = new WritableStream<W>({
     write(msg) {
-      sendMessage(msg)
+      sendMessage(encodeMessage(msg))
     },
   })
 
