@@ -296,6 +296,7 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   }
 
   const identityPromise = Promise.resolve(identity)
+  void identityPromise.catch(() => {})
   const createToken = (payload: Record<string, unknown>, header?: AnyHeader) => {
     return identityPromise.then(async (id) => {
       if (!isSigningIdentity(id)) {
