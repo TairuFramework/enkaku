@@ -38,6 +38,7 @@
   "dependencies": {
     "@enkaku/otel": "workspace:^",
     "@enkaku/protocol": "workspace:^",
+    "@kokuin/crypto": "catalog:",
     "@kokuin/token": "catalog:",
     "@sozai/async": "catalog:",
     "@sozai/codec": "catalog:",

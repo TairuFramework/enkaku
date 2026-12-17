@@ -371,6 +371,9 @@ importers:
       '@enkaku/protocol':
         specifier: workspace:^
         version: link:../protocol
+      '@kokuin/crypto':
+        specifier: 'catalog:'
+        version: 0.9.2
       '@kokuin/token':
         specifier: 'catalog:'
         version: 0.9.2(@logtape/logtape@2.3.11)
