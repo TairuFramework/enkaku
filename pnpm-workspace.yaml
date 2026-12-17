@@ -25,9 +25,9 @@ catalog:
   '@docusaurus/theme-mermaid': ^3.10.2
   '@docusaurus/tsconfig': ^3.10.2
   '@docusaurus/types': ^3.10.2
-  '@electron-forge/cli': ^8.0.1
-  '@electron-forge/plugin-vite': ^8.0.1
-  '@hono/node-server': ^2.1.12
+  '@electron-forge/cli': ^8.1.1
+  '@electron-forge/plugin-vite': ^8.1.1
+  '@hono/node-server': ^2.1.13
   '@kigu/dev': ^0.3.7
   '@kokuin/capability': ^0.9.1
   '@kokuin/controller': ^0.9.4
@@ -75,7 +75,7 @@ catalog:
   typedoc: ^0.28.20
   typedoc-plugin-markdown: ^4.14.1
   typescript: ^6.0.3
-  vite: ^8.4.3
+  vite: ^8.4.4
   vitest: ^5.1.2
 
 catalogMode: prefer

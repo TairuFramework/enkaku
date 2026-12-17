@@ -1,5 +1,11 @@
 # @enkaku/client
 
+## 0.23.13
+
+### Patch Changes
+
+- Accept an optional `crypto` provider and use it to verify signed replies, matching the server's `crypto` option.
+
 ## 0.23.12
 
 ### Patch Changes
