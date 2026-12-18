@@ -49,7 +49,7 @@ describe('ClientParams.embedLongForm', () => {
     await transports.dispose()
   })
 
-  test('did:peer:4 control: without embedLongForm, only the first token to an audience is long-form', async () => {
+  test('did:peer:4 control: without a successful reply, every token to an audience is long-form', async () => {
     const serverIdentity = randomIdentity()
     const clientIdentity = await createIdentity({
       didMethod: 'peer:4',
@@ -71,8 +71,31 @@ describe('ClientParams.embedLongForm', () => {
     await client.sendEvent('test/event')
 
     expect(await readIssuer(transports)).toBe(clientIdentity.longForm)
-    expect(await readIssuer(transports)).toBe(clientIdentity.id)
+    expect(await readIssuer(transports)).toBe(clientIdentity.longForm)
 
+    await transports.dispose()
+  })
+
+  test('an explicit false keeps every issuer short-form before confirmation', async () => {
+    const identity = await createIdentity({
+      didMethod: 'peer:4',
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+    const transports = createTransports()
+    const client = new Client<Protocol>({
+      identity,
+      transport: transports.client,
+      serverID: randomIdentity().id,
+      embedLongForm: false,
+    })
+    await client.sendEvent('test/event')
+    await client.sendEvent('test/event')
+    expect(await readIssuer(transports)).toBe(identity.id)
+    expect(await readIssuer(transports)).toBe(identity.id)
     await transports.dispose()
   })
 

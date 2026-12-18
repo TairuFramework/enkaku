@@ -1,0 +1,157 @@
+import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
+import { Server } from '@enkaku/server'
+import { DirectTransports } from '@enkaku/transport'
+import { createDeviceIdentity, randomIdentity } from '@kokuin/token'
+import { defer } from '@sozai/async'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
+
+import { Client } from '../src/client.js'
+
+const protocol = {
+  echo: { type: 'request', result: { type: 'string' } },
+  fail: { type: 'request' },
+  watch: { type: 'stream', receive: { type: 'string' } },
+} as const
+
+type Protocol = typeof protocol
+
+async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } = {}) {
+  const identity = await createDeviceIdentity({
+    writeSeed: crypto.getRandomValues(new Uint8Array(32)),
+    authoritySeed: crypto.getRandomValues(new Uint8Array(32)),
+    agreementSeed: crypto.getRandomValues(new Uint8Array(32)),
+  })
+  const serverIdentity = randomIdentity()
+  const issuers: Array<string | undefined> = []
+  const pairs: Array<DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>> =
+    []
+  const servers: Array<Server<Protocol>> = []
+  const twoWritten = defer<void>()
+  const streamDone = defer<void>()
+  function connect() {
+    const transports = new DirectTransports<
+      AnyServerMessageOf<Protocol>,
+      AnyClientMessageOf<Protocol>
+    >()
+    const write = transports.client.write.bind(transports.client)
+    transports.client.write = async (message) => {
+      issuers.push('iss' in message.payload ? message.payload.iss : undefined)
+      await write(message)
+      if (issuers.length === 2) twoWritten.resolve()
+    }
+    pairs.push(transports)
+    return transports
+  }
+  function serve(
+    transports: DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>,
+  ) {
+    const server = new Server<Protocol>({
+      identity: serverIdentity,
+      protocol,
+      signReply: true,
+      accessRules: { '*': { allow: true } },
+      transports: [transports.server],
+      handlers: {
+        echo: () => 'ok',
+        fail: () => {
+          throw new Error('deliberate refusal')
+        },
+        watch: async ({ writable }) => {
+          const writer = writable.getWriter()
+          await writer.write('ready')
+          await streamDone.promise
+          await writer.close()
+        },
+      },
+    })
+    servers.push(server)
+    return server
+  }
+  function replaceTransport() {
+    const replacement = connect()
+    serve(replacement)
+    return replacement.client
+  }
+  const transports = connect()
+  const client = new Client<Protocol>({
+    identity,
+    serverID: serverIdentity.id,
+    transport: transports.client,
+    handleTransportDisposed: replaceTransport,
+    handleTransportError: replaceTransport,
+    ...params,
+  })
+  onTestFinished(async () => {
+    streamDone.resolve()
+    await client.dispose()
+    for (const server of servers) await server.dispose()
+    for (const pair of pairs) await pair.dispose()
+  })
+  return { client, identity, issuers, transports, serve, twoWritten, streamDone }
+}
+
+describe('peer document confirmation', () => {
+  test('concurrent first requests succeed before the server has cached the sender document', async () => {
+    const fixture = await setup()
+    const calls = Promise.all([fixture.client.request('echo'), fixture.client.request('echo')])
+    const results = expect(calls).resolves.toEqual(['ok', 'ok'])
+    await fixture.twoWritten.promise
+    fixture.serve(fixture.transports)
+    await results
+    expect(fixture.issuers).toEqual([fixture.identity.longForm, fixture.identity.longForm])
+    await expect(fixture.client.request('echo')).resolves.toBe('ok')
+    await fixture.client.request('echo')
+    expect(fixture.issuers.at(-1)).toBe(fixture.identity.id)
+  })
+
+  test.each([false, true])(
+    'error replies do not confirm the document (verified: %s)',
+    async (verifyReply) => {
+      const fixture = await setup({ verifyReply })
+      fixture.serve(fixture.transports)
+      await expect(fixture.client.request('fail')).rejects.toThrow('Handler execution failed')
+      await expect(fixture.client.request('echo')).resolves.toBe('ok')
+      expect(fixture.issuers).toEqual([fixture.identity.longForm, fixture.identity.longForm])
+      await expect(fixture.client.request('echo')).resolves.toBe('ok')
+      await fixture.client.request('echo')
+      expect(fixture.issuers.at(-1)).toBe(fixture.identity.id)
+    },
+  )
+
+  test.each(['disposed', 'error'])(
+    'transport replacement (%s) requires a fresh confirmation from a server with an empty cache',
+    async (mode) => {
+      const fixture = await setup()
+      fixture.serve(fixture.transports)
+      await fixture.client.request('echo')
+      await fixture.client.request('echo')
+      await fixture.client.request('echo')
+      expect(fixture.issuers.at(-1)).toBe(fixture.identity.id)
+      const replaced = fixture.client.events.once('transportReplaced')
+      if (mode === 'disposed') {
+        await fixture.transports.dispose()
+      } else {
+        vi.spyOn(fixture.transports.client, 'read').mockRejectedValueOnce(
+          new Error('transport failure'),
+        )
+        await fixture.client.request('echo')
+      }
+      await replaced
+      await expect(fixture.client.request('echo')).resolves.toBe('ok')
+      expect(fixture.issuers.at(-1)).toBe(fixture.identity.longForm)
+    },
+  )
+
+  test('a stream receive confirms the document before its result', async () => {
+    const fixture = await setup()
+    fixture.serve(fixture.transports)
+    const stream = fixture.client.createStream('watch')
+    const reader = stream.readable.getReader()
+    expect(await reader.read()).toMatchObject({ value: 'ready' })
+    await fixture.client.request('echo')
+    await fixture.client.request('echo')
+    expect(fixture.issuers.at(-1)).toBe(fixture.identity.id)
+    fixture.streamDone.resolve()
+    await stream
+  })
+})
