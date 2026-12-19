@@ -251,13 +251,23 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           clearTimeout(timer)
           inflightTimers.delete(rid)
         }
-        const body = JSON.stringify(encodeMessage(msg))
+        inflight.delete(rid)
+        let body: string
+        try {
+          body = JSON.stringify(encodeMessage(msg))
+        } catch (cause) {
+          const error = new Error('Failed to encode response', { cause })
+          request.resolve(
+            Response.json({ error: error.message }, { headers: request.headers, status: 500 }),
+          )
+          reportWriteError(error, rid)
+          return
+        }
         request.resolve(
           new Response(body, {
             headers: { ...request.headers, 'Content-Type': 'application/json' },
           }),
         )
-        inflight.delete(msg.payload.rid)
         reportFrameWritten(body, { kind: 'response', rid })
       } else {
         if (msg.payload.typ === 'result' || msg.payload.typ === 'error') {

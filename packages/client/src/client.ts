@@ -159,8 +159,7 @@ export type RequestClient<
 }
 
 export type AnyRequestArguments =
-  | [config?: RequestOptions & { param?: never }]
-  | [config: RequestOptions & { param: unknown }]
+  [config?: RequestOptions & { param?: never }] | [config: RequestOptions & { param: unknown }]
 
 type RequestController<Result> = AbortController &
   RequestMeta & {
@@ -732,19 +731,25 @@ export class Client<
     const challenge = selectedRequest
       ? toB64U(crypto.getRandomValues(new Uint8Array(16)))
       : undefined
-    const message = await this.#createMessage(
-      selectedRequest ? { ...payload, jti: challenge } : payload,
-      finalHeader,
-    )
+    let transport: ClientTransportOf<Protocol>
+    let message: AnyClientMessageOf<Protocol>
+    do {
+      transport = this.#transport
+      message = await this.#createMessage(
+        selectedRequest ? { ...payload, jti: challenge } : payload,
+        finalHeader,
+      )
+      if (owner?.settled && payload.typ !== 'abort') return
+      if (this.signal.aborted) throw new Error('Client aborted', { cause: this.signal.reason })
+    } while (transport !== this.#transport)
     if (selectedRequest) {
       if (!('jti' in message.payload) || message.payload.jti !== challenge) {
         throw new Error('Signed request challenge does not match')
       }
       owner.requestJTI = challenge
     }
-    if (owner?.settled && payload.typ !== 'abort') return
     await safeWrite({
-      transport: this.#transport as unknown as WriteTarget,
+      transport: transport as WriteTarget,
       message,
       rid,
       events: this.#events,

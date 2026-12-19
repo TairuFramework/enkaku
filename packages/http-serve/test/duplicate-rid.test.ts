@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'vitest'
+import { randomIdentity } from '@kokuin/token'
+import { describe, expect, test, vi } from 'vitest'
 
 import { createServerBridge } from '../src/index.js'
 
@@ -73,4 +74,32 @@ describe('duplicate request IDs', () => {
     const secondBody = await secondRes.json()
     expect(secondBody.payload.val).toBe('second')
   })
+})
+
+test('an encoding failure releases the request ID and leaves the writer usable', async () => {
+  const onWriteError = vi.fn()
+  const bridge = createServerBridge({ onWriteError })
+  const reader = bridge.stream.readable.getReader()
+  const writer = bridge.stream.writable.getWriter()
+  const header = { typ: 'JWT', alg: 'none' } as const
+  const payload = { typ: 'result', rid: 'r1', val: 'ok' } as const
+  try {
+    const failed = bridge.handleRequest(createRequestPost('r1'))
+    await reader.read()
+    const signed = await randomIdentity().signToken({ payload })
+    Reflect.deleteProperty(signed, 'data')
+    await writer.write({ ...signed, payload: { ...signed.payload, val: 1n } })
+    expect((await failed).status).toBe(500)
+    expect(onWriteError).toHaveBeenCalledExactlyOnceWith({ rid: 'r1', error: expect.any(Error) })
+    const next = bridge.handleRequest(createRequestPost('r1'))
+    await reader.read()
+    await writer.write({ header, payload })
+    const response = await next
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ header, payload })
+  } finally {
+    reader.releaseLock()
+    writer.releaseLock()
+    bridge.dispose()
+  }
 })

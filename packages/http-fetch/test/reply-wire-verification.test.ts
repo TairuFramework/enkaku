@@ -94,3 +94,19 @@ for (const format of ['JSON', 'SSE'] as const) {
     },
   )
 }
+
+test('a JSON string without a message payload rejects the request', async () => {
+  const stream = createTransportStream<typeof protocol>({
+    url: 'http://localhost',
+    fetch: async () => Response.json('abc.def'),
+  })
+  const client = new Client<typeof protocol>({ transport: new Transport({ stream }) })
+  try {
+    await expect(client.request('echo')).rejects.toMatchObject({
+      message: 'Transport read failed',
+      cause: { message: 'Failed to parse response', cause: expect.any(Error) },
+    })
+  } finally {
+    await client.dispose()
+  }
+})

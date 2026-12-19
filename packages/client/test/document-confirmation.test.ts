@@ -8,6 +8,7 @@ import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { Client } from '../src/client.js'
 
 const protocol = {
+  notify: { type: 'event' },
   echo: { type: 'request', result: { type: 'string' } },
   fail: { type: 'request' },
   watch: { type: 'stream', receive: { type: 'string' } },
@@ -22,11 +23,13 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
     agreementSeed: crypto.getRandomValues(new Uint8Array(32)),
   })
   const serverIdentity = randomIdentity()
+  const types: Array<string> = []
   const issuers: Array<string | undefined> = []
   const pairs: Array<DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>> =
     []
   const servers: Array<Server<Protocol>> = []
   const twoWritten = defer<void>()
+  const abortWritten = defer<void>()
   const streamDone = defer<void>()
   function connect() {
     const transports = new DirectTransports<
@@ -35,8 +38,10 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
     >()
     const write = transports.client.write.bind(transports.client)
     transports.client.write = async (message) => {
+      types.push(message.payload.typ)
       issuers.push('iss' in message.payload ? message.payload.iss : undefined)
       await write(message)
+      if (message.payload.typ === 'abort') abortWritten.resolve()
       if (issuers.length === 2) twoWritten.resolve()
     }
     pairs.push(transports)
@@ -52,6 +57,7 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
       accessRules: { '*': { allow: true } },
       transports: [transports.server],
       handlers: {
+        notify: () => {},
         echo: () => 'ok',
         fail: () => {
           throw new Error('deliberate refusal')
@@ -87,7 +93,17 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
     for (const server of servers) await server.dispose()
     for (const pair of pairs) await pair.dispose()
   })
-  return { client, identity, issuers, transports, serve, twoWritten, streamDone }
+  return {
+    client,
+    identity,
+    types,
+    issuers,
+    transports,
+    serve,
+    twoWritten,
+    streamDone,
+    abortWritten,
+  }
 }
 
 describe('peer document confirmation', () => {
@@ -155,3 +171,47 @@ describe('peer document confirmation', () => {
     await stream
   })
 })
+
+test.each(['event', 'request', 'abort'])(
+  'handles transport replacement while signing an outgoing %s',
+  async (kind) => {
+    const { client, identity, types, issuers, transports, serve, abortWritten } = await setup()
+    serve(transports)
+    await client.request('echo')
+    await client.request('echo')
+    const signing = defer<void>()
+    const abortSigning = defer<void>()
+    const resume = defer<void>()
+    const sign = identity.signToken.bind(identity)
+    identity.signToken = async (params) => {
+      const token = await sign(params)
+      if (token.payload.typ === 'abort') abortSigning.resolve()
+      else signing.resolve()
+      await resume.promise
+      return token
+    }
+    const controller = new AbortController()
+    const pending =
+      kind === 'event'
+        ? client.sendEvent('notify')
+        : expect(client.request('echo', { signal: controller.signal })).rejects.toBe(
+            kind === 'abort' ? 'Cancelled' : 'TransportDisposed',
+          )
+    await signing.promise
+    if (kind === 'abort') {
+      controller.abort('Cancelled')
+      await abortSigning.promise
+    }
+    const replaced = client.events.once('transportReplaced')
+    await transports.dispose()
+    await replaced
+    resume.resolve()
+    await pending
+    if (kind !== 'event') {
+      await abortWritten.promise
+      await expect(client.request('echo')).resolves.toBe('ok')
+    }
+    expect(types.slice(2)).toEqual(kind === 'event' ? ['event'] : ['abort', 'request'])
+    expect(issuers.slice(2)).toEqual(types.slice(2).map(() => identity.longForm))
+  },
+)

@@ -347,7 +347,17 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       if (res.status !== 204) {
         readingBody = true
         readResponseJSON(res, maxResponseBytes)
-          .then((reply) => decodeMessage<AnyServerMessageOf<Protocol>>(reply))
+          .then((reply) => {
+            const message = decodeMessage<AnyServerMessageOf<Protocol>>(reply)
+            if (
+              message?.payload == null ||
+              typeof message.payload !== 'object' ||
+              Array.isArray(message.payload)
+            ) {
+              throw new Error('Invalid response message payload')
+            }
+            return message
+          })
           .then(
             (reply) => {
               if (cancel?.signal.aborted) {
