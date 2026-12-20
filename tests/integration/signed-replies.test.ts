@@ -225,7 +225,7 @@ test('rebuilds canonical signed text for built-in key and peer identities', asyn
       wire.payload = Object.fromEntries(Object.entries(wire.payload).reverse())
       await expect(
         verifyToken({
-          payloadType: 'rpc',
+          keyPurpose: 'write',
           token: wire,
           resolver: (did) => (did === normalizeDID(peer.id) ? peer.doc : undefined),
         }),
@@ -362,7 +362,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
           expect(message).toBe(original)
           expect(JSON.stringify(message)).toBe(JSON.stringify(original))
         }
-        await expect(verifyToken({ payloadType: 'rpc', token: message })).resolves.toHaveProperty(
+        await expect(verifyToken({ keyPurpose: 'write', token: message })).resolves.toHaveProperty(
           'signature',
         )
       }
@@ -477,7 +477,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       expect(context.requests.map((message) => message.payload.typ)).toEqual(['stream', 'abort'])
       for (const message of context.requests) {
         expect(message).not.toHaveProperty('data')
-        await expect(verifyToken({ payloadType: 'rpc', token: message })).resolves.toHaveProperty(
+        await expect(verifyToken({ keyPurpose: 'write', token: message })).resolves.toHaveProperty(
           'signature',
         )
       }
@@ -980,7 +980,7 @@ describe.each(['direct', 'HTTP'] as const)(
         expect(isSignedToken(abortError as Token)).toBe(false)
         expect(abortError?.payload.req).toBeUndefined()
         expect(isSignedToken(acknowledgement as Token)).toBe(true)
-        const verified = await verifyToken({ payloadType: 'rpc', token: acknowledgement as Token })
+        const verified = await verifyToken({ keyPurpose: 'write', token: acknowledgement as Token })
         expect(verified.payload).toMatchObject({
           typ: 'error',
           rid: call.id,

@@ -47,5 +47,5 @@ test('decoding preserves header tampering for signature verification to reject',
   parts[0] = Buffer.from(JSON.stringify({ ...token.header, kid: '#changed' })).toString('base64url')
   const decoded = decodeMessage(parts.join('.'))
   if (!isSignedToken(decoded)) throw new Error('Missing signed token')
-  await expect(verifyToken({ token: decoded, payloadType: 'rpc' })).rejects.toThrow()
+  await expect(verifyToken({ token: decoded, keyPurpose: 'write' })).rejects.toThrow()
 })

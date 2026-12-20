@@ -46,7 +46,7 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
     const result = await request(compact)
     expect(JSON.stringify(result).length).toBeLessThan(JSON.stringify(token.payload).length * 1.5)
     expect(typeof result).toBe('string')
-    const reply = await verifyToken({ token: result, payloadType: 'rpc' })
+    const reply = await verifyToken({ token: result, keyPurpose: 'write' })
     expect(reply.payload.val).toBe(token.payload.prm)
     const parts = compact.split('.')
     parts[1] = Buffer.from(JSON.stringify({ ...token.payload, prm: 'tampered' })).toString(
@@ -54,14 +54,15 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
     )
     const payloadReply = await request(parts.join('.'))
     expect(
-      (await verifyToken({ token: payloadReply, payloadType: 'rpc', allowUnsigned: true })).payload,
+      (await verifyToken({ token: payloadReply, keyPurpose: 'write', allowUnsigned: true }))
+        .payload,
     ).toMatchObject({ typ: 'error', code: 'EK02' })
     const header = Buffer.from(JSON.stringify({ ...token.header, kid: '#tampered' })).toString(
       'base64url',
     )
     const headerReply = await request(`${header}.${compact.split('.')[1]}.${token.signature}`)
     expect(
-      (await verifyToken({ token: headerReply, payloadType: 'rpc', allowUnsigned: true })).payload,
+      (await verifyToken({ token: headerReply, keyPurpose: 'write', allowUnsigned: true })).payload,
     ).toMatchObject({ typ: 'error', code: 'EK02' })
     for (const malformed of [
       'a.b.c',
@@ -78,7 +79,7 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
     }
     const signatureReply = await request(`${token.data}.${'A'.repeat(86)}`)
     expect(
-      (await verifyToken({ token: signatureReply, payloadType: 'rpc', allowUnsigned: true }))
+      (await verifyToken({ token: signatureReply, keyPurpose: 'write', allowUnsigned: true }))
         .payload,
     ).toMatchObject({ typ: 'error', code: 'EK02' })
   } finally {
@@ -123,7 +124,7 @@ test('HTTP SSE carries signed frames once and preserves their exact bytes', asyn
     expect(data.length).toBeLessThan(JSON.stringify(token.payload).length * 1.5)
     expect(typeof JSON.parse(data)).toBe('string')
     await expect(
-      verifyToken({ token: JSON.parse(data), payloadType: 'rpc' }),
+      verifyToken({ token: JSON.parse(data), keyPurpose: 'write' }),
     ).resolves.toHaveProperty('data', token.data)
   } finally {
     bridge.dispose()

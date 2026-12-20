@@ -12,9 +12,9 @@ const protocol = {
 } as const
 
 test.each(['write', 'authority'] as const)(
-  'RPC verification selects the write key for a device %s signature',
+  'RPC verification selects the write key for a multi-key %s signature',
   async (signer) => {
-    const device = await createIdentity({
+    const peer = await createIdentity({
       keys: [
         { purpose: 'write', alg: 'EdDSA' },
         { purpose: 'kem', alg: 'X-Wing' },
@@ -40,20 +40,20 @@ test.each(['write', 'authority'] as const)(
       await transports.dispose()
     })
     const payload = {
-      iss: device.longForm,
+      iss: peer.longForm,
       typ: 'request' as const,
       prc: 'ping' as const,
       prm: null,
-      rid: 'device-rpc',
+      rid: 'peer-rpc',
       aud: identity.id,
       exp: Math.floor(Date.now() / 1000) + 300,
     }
     const message = await (signer === 'write'
-      ? device.signToken({ payload, embedLongForm: true })
-      : device.signAuthorityToken({ payload, embedLongForm: true }))
+      ? peer.signToken({ payload, embedLongForm: true })
+      : peer.signAuthorityToken({ payload, embedLongForm: true }))
     await transports.client.write(message)
     const reply = await transports.client.read()
-    expect(verification).toHaveBeenCalledWith(expect.objectContaining({ payloadType: 'rpc' }))
+    expect(verification).toHaveBeenCalledWith(expect.objectContaining({ keyPurpose: 'write' }))
     if (signer === 'write') {
       expect(reply.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
       expect(handler).toHaveBeenCalledOnce()

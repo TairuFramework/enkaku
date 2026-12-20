@@ -30,7 +30,7 @@ import type { MessageFunc } from '../src/types.js'
 async function checkWire(wire: unknown) {
   expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 64 * 1024)
   expect(typeof wire).toBe('string')
-  await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
+  await expect(verifyToken({ token: String(wire), keyPurpose: 'write' })).resolves.toHaveProperty(
     'payload.prm',
     'x'.repeat(64 * 1024),
   )
@@ -50,7 +50,7 @@ test('Electron main encodes once and restores signed bytes', async () => {
   const reader = stream.readable.getReader()
   const { value } = await reader.read()
   if (!isSignedToken(value)) throw new Error('Missing signed message')
-  await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+  await expect(verifyToken({ token: value, keyPurpose: 'write' })).resolves.toHaveProperty(
     'data',
     token.data,
   )
@@ -85,7 +85,7 @@ test('Electron preload forwards wire values while renderer restores signed bytes
     port2.postMessage(wire)
     const { value } = await reader.read()
     if (!isSignedToken(value)) throw new Error('Missing signed message')
-    await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+    await expect(verifyToken({ token: value, keyPurpose: 'write' })).resolves.toHaveProperty(
       'data',
       token.data,
     )

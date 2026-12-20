@@ -20,7 +20,7 @@ async function checkWire(wire: unknown) {
   expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 64 * 1024)
   expect(typeof wire).toBe('string')
   expect(wire).not.toContain('"data":')
-  await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
+  await expect(verifyToken({ token: String(wire), keyPurpose: 'write' })).resolves.toHaveProperty(
     'payload.prm',
     'x'.repeat(64 * 1024),
   )
@@ -52,7 +52,7 @@ test('socket encodes once and decodes original signed bytes', async () => {
     const reader = stream.readable.getReader()
     const { value } = await reader.read()
     if (!isSignedToken(value)) throw new Error('Missing signed message')
-    await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+    await expect(verifyToken({ token: value, keyPurpose: 'write' })).resolves.toHaveProperty(
       'data',
       token.data,
     )

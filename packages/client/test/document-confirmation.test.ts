@@ -1,7 +1,7 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { Server } from '@enkaku/server'
 import { DirectTransports } from '@enkaku/transport'
-import { createDeviceIdentity, randomIdentity } from '@kokuin/token'
+import { createMultiKeyIdentity, randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
@@ -17,7 +17,7 @@ const protocol = {
 type Protocol = typeof protocol
 
 async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } = {}) {
-  const identity = await createDeviceIdentity({
+  const identity = await createMultiKeyIdentity({
     writeSeed: crypto.getRandomValues(new Uint8Array(32)),
     authoritySeed: crypto.getRandomValues(new Uint8Array(32)),
     agreementSeed: crypto.getRandomValues(new Uint8Array(32)),
