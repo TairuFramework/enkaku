@@ -4,7 +4,7 @@ import {
   createIdentity,
   createInMemoryDIDCache,
   getPeer4ShortForm,
-  isPeer4,
+  isPeer4DID,
   randomIdentity,
 } from '@kokuin/token'
 import { describe, expect, test } from 'vitest'
@@ -178,7 +178,7 @@ describe('outer-message signature verification', () => {
         { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
-    expect(isPeer4(peer4Identity.id)).toBe(true)
+    expect(isPeer4DID(peer4Identity.id)).toBe(true)
 
     const handler = async () => 'ok'
     const handlers = { test: handler } as unknown as ProcedureHandlers<Protocol>

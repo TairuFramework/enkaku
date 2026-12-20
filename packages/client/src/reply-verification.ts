@@ -51,7 +51,7 @@ export async function verifyServerReply({
       token: message,
       resolver,
       crypto,
-      payloadType: 'rpc',
+      keyPurpose: 'write',
     })
     const actual = normalizeDID(verified.payload.iss)
     if (actual !== expected) {

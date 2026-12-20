@@ -13,7 +13,7 @@ describe('signed message DID claim length', () => {
   } as const
 
   test.each(['iss', 'sub', 'aud'] as const)(
-    'admits a real three-key device long-form %s and enforces the peer4 bound',
+    'admits a real three-key long-form %s and enforces the peer4 bound',
     async (claim) => {
       const identity = await createIdentity({
         didMethod: 'peer:4',

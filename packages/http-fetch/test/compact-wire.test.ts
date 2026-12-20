@@ -22,7 +22,7 @@ test('signed HTTP request carries its payload once and verifies after decoding',
   expect(typeof JSON.parse(body)).toBe('string')
   expect(body).not.toContain('"data":')
   await expect(
-    verifyToken({ token: JSON.parse(body), payloadType: 'rpc' }),
+    verifyToken({ token: JSON.parse(body), keyPurpose: 'write' }),
   ).resolves.toHaveProperty('payload', token.payload)
   await stream.writable.getWriter().close()
 })
@@ -47,7 +47,7 @@ test('decodes signed JSON replies before exposing them to the client', async () 
   try {
     const { value } = await reader.read()
     if (value == null) throw new Error('Missing reply')
-    await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+    await expect(verifyToken({ token: value, keyPurpose: 'write' })).resolves.toHaveProperty(
       'data',
       token.data,
     )
@@ -84,7 +84,7 @@ test('decodes compact signed SSE frames before exposing them to the client', asy
     source?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(stringifyToken(token))}\n\n`))
     const { value } = await reader.read()
     if (value == null) throw new Error('Missing frame')
-    await expect(verifyToken({ token: value, payloadType: 'rpc' })).resolves.toHaveProperty(
+    await expect(verifyToken({ token: value, keyPurpose: 'write' })).resolves.toHaveProperty(
       'data',
       token.data,
     )

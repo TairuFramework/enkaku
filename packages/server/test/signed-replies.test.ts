@@ -122,7 +122,7 @@ async function assertSigned({
   payload,
 }: AssertSignedParams) {
   expect(isSignedToken(token)).toBe(true)
-  const verified = await verifyToken({ payloadType: 'rpc', token })
+  const verified = await verifyToken({ keyPurpose: 'write', token })
   expect(verified.payload.req).toBe(req)
   expect(verified.payload.iss).toBe(issuer)
   expect(Number.isInteger(verified.payload.iat)).toBe(true)
@@ -195,7 +195,7 @@ describe('signed request replies', () => {
             expect(JSON.stringify(value)).toBe(JSON.stringify(signed[0]))
           }
           if (value == null) throw new Error('Missing reply')
-          await expect(verifyToken({ payloadType: 'rpc', token: value })).resolves.toHaveProperty(
+          await expect(verifyToken({ keyPurpose: 'write', token: value })).resolves.toHaveProperty(
             'signature',
           )
         } finally {

@@ -48,7 +48,7 @@ test.each([undefined, false, true])(
         expect(JSON.stringify(value)).toBe(JSON.stringify(signed[0]))
       }
       if (value == null) throw new Error('Missing event')
-      await expect(verifyToken({ payloadType: 'rpc', token: value })).resolves.toHaveProperty(
+      await expect(verifyToken({ keyPurpose: 'write', token: value })).resolves.toHaveProperty(
         'signature',
       )
     } finally {

@@ -28,7 +28,7 @@ type Protocol = typeof protocol
 
 const expiresAt = () => Math.floor(Date.now() / 1000) + 300
 
-async function makeDevice(seedFill: number) {
+async function makePeer(seedFill: number) {
   const identity = await createIdentity({
     didMethod: 'peer:4',
     keys: [
@@ -47,9 +47,9 @@ function registryFor(did: string, longForm: string): MethodRegistry {
 }
 
 describe('RPC signing identities via the methods registry', () => {
-  it('verifies a device-issued request when a methods registry is supplied', async () => {
+  it('verifies a peer-issued request when a methods registry is supplied', async () => {
     const serverIdentity = randomIdentity()
-    const client = await makeDevice(1)
+    const client = await makePeer(1)
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
@@ -91,9 +91,9 @@ describe('RPC signing identities via the methods registry', () => {
   it.each([
     ['accepts', true, 'result'],
     ['refuses', false, 'error'],
-  ])('%s a device-issued request by the crypto provider verdict', async (_, verdict, typ) => {
+  ])('%s a peer-issued request by the crypto provider verdict', async (_, verdict, typ) => {
     const serverIdentity = randomIdentity()
-    const client = await makeDevice(3)
+    const client = await makePeer(3)
     const verify = vi.fn(async (item: VerifyItem) => verdict && (await nobleCrypto.verify(item)))
     const crypto: CryptoProvider = {
       ...nobleCrypto,
@@ -135,9 +135,9 @@ describe('RPC signing identities via the methods registry', () => {
     await transports.dispose()
   })
 
-  it('rejects a device-issued request when no methods registry is supplied', async () => {
+  it('rejects a peer-issued request when no methods registry is supplied', async () => {
     const serverIdentity = randomIdentity()
-    const client = await makeDevice(2)
+    const client = await makePeer(2)
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
