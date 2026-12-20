@@ -614,7 +614,8 @@ describe('verification completion gate', () => {
 
 type VerifiedReply = { verified: true; serverID: string; payload: UnknownReplyPayload }
 type ReplyVerificationOutcome =
-  VerifiedReply | { verified: false; error: ServerAuthenticationError }
+  | VerifiedReply
+  | { verified: false; error: ServerAuthenticationError }
 
 function verificationOutcome(verified: boolean): ReplyVerificationOutcome {
   return verified

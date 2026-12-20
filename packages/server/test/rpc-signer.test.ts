@@ -1,10 +1,11 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
-import * as token from '@kokuin/token'
-import { createIdentity, randomIdentity } from '@kokuin/token'
+import { createIdentity, randomIdentity, verifyToken } from '@kokuin/token'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { serve } from '../src/index.js'
+
+vi.mock('@kokuin/token', { spy: true })
 
 const protocol = {
   ping: { type: 'request', param: { type: 'null' }, result: { type: 'string' } },
@@ -20,8 +21,8 @@ test.each(['write', 'authority'] as const)(
         { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
-    const verification = vi.spyOn(token, 'verifyToken')
-    onTestFinished(() => verification.mockRestore())
+    const verification = vi.mocked(verifyToken)
+    verification.mockClear()
     const handler = vi.fn(async () => 'pong')
     const transports = new DirectTransports<
       AnyServerMessageOf<typeof protocol>,

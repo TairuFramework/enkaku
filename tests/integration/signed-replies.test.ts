@@ -235,7 +235,7 @@ test('rebuilds canonical signed text for built-in key and peer identities', asyn
   }
 })
 
-test('measures HTTP request bytes for a one MiB payload', async () => {
+test('sends a one MiB payload over HTTP once with or without signed data', async () => {
   const sizes: Array<number> = []
   for (const omitSignedData of [false, true]) {
     const context = await createSignedReplyContext({
@@ -251,9 +251,10 @@ test('measures HTTP request bytes for a one MiB payload', async () => {
       await context.dispose()
     }
   }
-  expect(sizes[0]).toBeGreaterThan(2_400_000)
-  expect(sizes[1]).toBeLessThan(1_050_000)
-  console.log('HTTP request bytes, full and omitted:', sizes)
+  for (const size of sizes) {
+    expect(size).toBeGreaterThan(1_398_101)
+    expect(size).toBeLessThan(1_400_000)
+  }
 })
 
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
@@ -370,8 +371,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       else expect(reply).toHaveProperty('data', expect.any(String))
       expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
       if (transportKind === 'HTTP') {
-        const request = JSON.parse(context.bodies[0] ?? '')
-        expect(Object.hasOwn(request, 'data')).toBe(!clientOmit)
+        const original = signed[0]
+        if (original == null) throw new Error('Missing signed request')
+        expect(JSON.parse(context.bodies[0] ?? '')).toBe(stringifyToken(original))
       }
     } finally {
       await context.dispose()
@@ -485,6 +487,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   })
 
   test.each([false, true])('rejects tampered payloads with omission %s', async (omitSignedData) => {
+    const writerRejects = transportKind === 'HTTP' && !omitSignedData
     const requestContext = await createSignedReplyContext({
       transportKind,
       client: { omitSignedData },
@@ -495,7 +498,16 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       },
     })
     try {
-      await assertUnsignedFailure(requestContext.client.request('echo', { param: 'original' }))
+      const call = requestContext.client.request('echo', { param: 'original' })
+      if (writerRejects) {
+        await expect(call).rejects.toMatchObject({
+          message: 'Transport write failed',
+          cause: { message: 'Invalid token: data does not match header and payload' },
+        })
+        expect(requestContext.bodies).toEqual([])
+      } else {
+        await assertUnsignedFailure(call)
+      }
     } finally {
       await requestContext.dispose()
     }
@@ -512,7 +524,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         replyContext.client.request('echo', { param: 'original' }),
       ).rejects.toMatchObject({
         name: 'ServerAuthenticationError',
-        code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+        code: writerRejects ? ErrorCodes.REPLY_UNSIGNED : ErrorCodes.REPLY_INVALID_SIGNATURE,
       })
     } finally {
       await replyContext.dispose()
