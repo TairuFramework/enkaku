@@ -1,5 +1,7 @@
 import { once } from 'node:events'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { serve } from '@enkaku/server'
 import { Transport } from '@enkaku/transport'
@@ -26,7 +28,7 @@ async function checkWire(wire: unknown) {
 
 test('socket encodes once and decodes original signed bytes', async () => {
   const server = createServer()
-  const path = `/private/tmp/enkaku-compact-${crypto.randomUUID()}.sock`
+  const path = join(tmpdir(), `enkaku-${crypto.randomUUID()}.sock`)
   server.listen(path)
   await once(server, 'listening')
   const connected = once(server, 'connection')
@@ -69,7 +71,7 @@ test('receive path rejects tampered signatures and reports malformed tokens with
   type Incoming = AnyClientMessageOf<typeof protocol>
   type Outgoing = AnyServerMessageOf<typeof protocol>
   const listener = createServer()
-  const path = `/private/tmp/enkaku-verify-${crypto.randomUUID()}.sock`
+  const path = join(tmpdir(), `enkaku-${crypto.randomUUID()}.sock`)
   listener.listen(path)
   await once(listener, 'listening')
   const connected = once(listener, 'connection')
