@@ -39,6 +39,13 @@
   dir: packages/client
   intents:
     - client-crypto-provider
+"@enkaku/client@0.23.14":
+  dir: packages/client
+  intents:
+    - client-document-confirmation
+    - client-pending-identity-rejection
+    - client-reply-failures
+    - rpc-write-signatures
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
@@ -79,6 +86,10 @@
   dir: packages/electron
   intents:
     - client-request-diagnostics-events
+"@enkaku/electron@0.23.5":
+  dir: packages/electron
+  intents:
+    - compact-signed-wire
 "@enkaku/http-fetch@0.21.0":
   dir: packages/http-fetch
   intents:
@@ -103,6 +114,11 @@
   dir: packages/http-fetch
   intents:
     - signed-replies
+"@enkaku/http-fetch@0.23.6":
+  dir: packages/http-fetch
+  intents:
+    - client-reply-failures
+    - compact-signed-wire
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -142,14 +158,27 @@
   dir: packages/http-serve
   intents:
     - bounded-concurrent-http-bodies
+"@enkaku/http-serve@0.23.7":
+  dir: packages/http-serve
+  intents:
+    - client-reply-failures
+    - compact-signed-wire
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
     - kokuin-0-6-floor
+"@enkaku/message@0.23.4":
+  dir: packages/message
+  intents:
+    - compact-signed-wire
 "@enkaku/node-streams@0.22.0":
   dir: packages/node-streams
   intents:
     - kokuin-0-6-floor
+"@enkaku/node-streams@0.23.4":
+  dir: packages/node-streams
+  intents:
+    - compact-signed-wire
 "@enkaku/otel@0.22.0":
   dir: packages/otel
   intents:
@@ -266,6 +295,10 @@
   dir: packages/server
   intents:
     - replay-signed-input
+"@enkaku/server@0.23.11":
+  dir: packages/server
+  intents:
+    - rpc-write-signatures
 "@enkaku/server@0.23.3":
   dir: packages/server
   intents:
@@ -308,6 +341,10 @@
   dir: packages/socket
   intents:
     - graceful-socket-shutdown
+"@enkaku/socket@0.23.5":
+  dir: packages/socket
+  intents:
+    - compact-signed-wire
 "@enkaku/standalone@0.21.0":
   dir: packages/standalone
   intents:
@@ -346,3 +383,7 @@
   dir: packages/transport
   intents:
     - transport-message-context
+"@enkaku/transport@0.23.4":
+  dir: packages/transport
+  intents:
+    - compact-signed-wire

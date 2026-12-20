@@ -1,6 +1,6 @@
 {
   "name": "@enkaku/message",
-  "version": "0.23.3",
+  "version": "0.23.4",
   "description": "MessagePort transport for Enkaku RPC clients and servers",
   "keywords": [
     "message",

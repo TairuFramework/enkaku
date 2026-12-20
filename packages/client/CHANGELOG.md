@@ -1,5 +1,17 @@
 # @enkaku/client
 
+## 0.23.14
+
+### Patch Changes
+
+- Keep announcing the client's identity document until the server has answered a request successfully, so concurrent first requests cannot arrive before the server knows the identity. The client announces it again after its transport is replaced.
+
+- A pending `identity` that rejects before the client sends anything no longer surfaces as an unhandled rejection. Calls made afterwards still fail with the identity's error.
+
+- Messages signed while the transport is replaced are signed again for the new transport. Malformed HTTP replies fail the request instead of leaving it pending, and replies that cannot be encoded return HTTP 500.
+
+- Verify RPC requests, aborts, channel messages and server replies with the RPC payload policy, accepting device write signatures and refusing authority signatures.
+
 ## 0.23.13
 
 ### Patch Changes

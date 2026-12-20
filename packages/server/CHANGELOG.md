@@ -1,5 +1,11 @@
 # @enkaku/server
 
+## 0.23.11
+
+### Patch Changes
+
+- Verify RPC requests, aborts, channel messages and server replies with the RPC payload policy, accepting device write signatures and refusing authority signatures.
+
 ## 0.23.10
 
 ### Patch Changes
