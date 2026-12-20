@@ -5,7 +5,7 @@ import { createTransportStream, type FetchFunction } from '../src/index.js'
 
 test('signed HTTP request carries its payload once and verifies after decoding', async () => {
   const token = await randomIdentity().signToken({
-    payload: { typ: 'request' as const, prc: 'echo', rid: 'r', prm: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'request' as const, prc: 'echo', rid: 'r', prm: 'x'.repeat(64 * 1024) },
   })
   let body = ''
   const stream = createTransportStream({

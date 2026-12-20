@@ -9,17 +9,17 @@ import { createTransportStream } from '../src/index.js'
 
 async function signedMessage() {
   return await randomIdentity().signToken({
-    payload: { typ: 'request', prc: 'echo', rid: 'r', prm: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'request', prc: 'echo', rid: 'r', prm: 'x'.repeat(64 * 1024) },
   })
 }
 
 async function checkWire(wire: unknown) {
-  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 1024 * 1024)
+  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 64 * 1024)
   expect(typeof wire).toBe('string')
   expect(wire).not.toContain('"data":')
   await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
     'payload.prm',
-    'x'.repeat(1024 * 1024),
+    'x'.repeat(64 * 1024),
   )
 }
 

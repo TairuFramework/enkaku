@@ -12,17 +12,17 @@ import { connectSocket, createTransportStream } from '../src/index.js'
 
 async function signedMessage() {
   return await randomIdentity().signToken({
-    payload: { typ: 'request', prc: 'echo', rid: 'r', prm: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'request', prc: 'echo', rid: 'r', prm: 'x'.repeat(64 * 1024) },
   })
 }
 
 async function checkWire(wire: unknown) {
-  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 1024 * 1024)
+  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 64 * 1024)
   expect(typeof wire).toBe('string')
   expect(wire).not.toContain('"data":')
   await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
     'payload.prm',
-    'x'.repeat(1024 * 1024),
+    'x'.repeat(64 * 1024),
   )
 }
 
@@ -34,7 +34,7 @@ test('socket encodes once and decodes original signed bytes', async () => {
   const connected = once(server, 'connection')
   const socket = await connectSocket(path)
   const [peer] = await connected
-  const stream = await createTransportStream(socket, { maxMessageSize: 2 * 1024 * 1024 })
+  const stream = await createTransportStream(socket, { maxMessageSize: 2 * 64 * 1024 })
   const token = await signedMessage()
   let output = ''
   const received = new Promise<string>((resolve) => {

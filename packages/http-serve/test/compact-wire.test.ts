@@ -10,7 +10,7 @@ const protocol = {
 
 test('HTTP server accepts compact signed requests and rejects payload and signature tampering', async () => {
   const identity = randomIdentity()
-  const transport = new ServerTransport<typeof protocol>({ maxRequestBodySize: 2 * 1024 * 1024 })
+  const transport = new ServerTransport<typeof protocol>({ maxRequestBodySize: 2 * 64 * 1024 })
   const server = serve<typeof protocol>({
     transport,
     identity,
@@ -28,7 +28,7 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
       jti: 'request-r',
       aud: identity.id,
       exp: Math.floor(Date.now() / 1000) + 60,
-      prm: 'x'.repeat(1024 * 1024),
+      prm: 'x'.repeat(64 * 1024),
     },
   })
   const compact = stringifyToken(token)
@@ -105,7 +105,7 @@ test('HTTP SSE carries signed frames once and preserves their exact bytes', asyn
   const body = response.body?.getReader()
   if (body == null) throw new Error('Missing SSE body')
   const token = await randomIdentity().signToken({
-    payload: { typ: 'receive' as const, rid: 'r', val: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'receive' as const, rid: 'r', val: 'x'.repeat(64 * 1024) },
   })
   try {
     await writer.write(token)

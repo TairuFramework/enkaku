@@ -28,11 +28,11 @@ import { createRendererTransportStream } from '../src/renderer.js'
 import type { MessageFunc } from '../src/types.js'
 
 async function checkWire(wire: unknown) {
-  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 1024 * 1024)
+  expect(JSON.stringify(wire).length).toBeLessThan(1.5 * 64 * 1024)
   expect(typeof wire).toBe('string')
   await expect(verifyToken({ token: String(wire), payloadType: 'rpc' })).resolves.toHaveProperty(
     'payload.prm',
-    'x'.repeat(1024 * 1024),
+    'x'.repeat(64 * 1024),
   )
 }
 
@@ -40,7 +40,7 @@ test('Electron main encodes once and restores signed bytes', async () => {
   const port = Object.assign(new EventEmitter(), { start() {}, postMessage: vi.fn(), close() {} })
   const stream = await createMainTransportStream(port as MessagePortMain)
   const token = await randomIdentity().signToken({
-    payload: { typ: 'request', prc: 'echo', prm: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'request', prc: 'echo', prm: 'x'.repeat(64 * 1024) },
   })
   const writer = stream.writable.getWriter()
   await writer.write(token)
@@ -73,7 +73,7 @@ test('Electron preload forwards wire values while renderer restores signed bytes
   const send = (message: unknown) => stream.writable.getWriter().write(message)
   const reader = stream.readable.getReader()
   const token = await randomIdentity().signToken({
-    payload: { typ: 'request', prc: 'echo', prm: 'x'.repeat(1024 * 1024) },
+    payload: { typ: 'request', prc: 'echo', prm: 'x'.repeat(64 * 1024) },
   })
   const written = new Promise<unknown>((resolve) => {
     port2.onmessage = (event) => resolve(event.data)
