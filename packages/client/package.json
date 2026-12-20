@@ -1,6 +1,6 @@
 {
   "name": "@enkaku/client",
-  "version": "0.23.14",
+  "version": "0.23.15",
   "description": "Enkaku RPC client",
   "keywords": [
     "rpc",

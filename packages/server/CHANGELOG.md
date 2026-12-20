@@ -1,5 +1,11 @@
 # @enkaku/server
 
+## 0.23.12
+
+### Patch Changes
+
+- Verify RPC messages by key purpose, which needs `@kokuin/token` 0.9.4 or later. RPC still accepts only write key signatures.
+
 ## 0.23.11
 
 ### Patch Changes

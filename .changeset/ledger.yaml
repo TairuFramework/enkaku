@@ -46,6 +46,10 @@
     - client-pending-identity-rejection
     - client-reply-failures
     - rpc-write-signatures
+"@enkaku/client@0.23.15":
+  dir: packages/client
+  intents:
+    - rpc-key-purpose
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
@@ -299,6 +303,10 @@
   dir: packages/server
   intents:
     - rpc-write-signatures
+"@enkaku/server@0.23.12":
+  dir: packages/server
+  intents:
+    - rpc-key-purpose
 "@enkaku/server@0.23.3":
   dir: packages/server
   intents:
