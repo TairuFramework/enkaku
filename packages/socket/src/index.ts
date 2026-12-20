@@ -1,6 +1,6 @@
 import { createConnection, type Socket } from 'node:net'
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
-import { Transport } from '@enkaku/transport'
+import { encodeMessage, parseMessage, Transport } from '@enkaku/transport'
 import { AttributeKeys, withSpan } from '@sozai/otel'
 import { type FromJSONLinesOptions, fromJSONLines, writeTo } from '@sozai/stream'
 
@@ -205,7 +205,12 @@ export async function createTransportStream<R, W>(
     },
     new ByteLengthQueuingStrategy({ highWaterMark }),
   )
-    .pipeThrough(fromJSONLines<R>(jsonOptions))
+    .pipeThrough(
+      fromJSONLines<R>({
+        ...jsonOptions,
+        decode: (text) => parseMessage<R>(text, jsonOptions.decode),
+      }),
+    )
     .pipeThrough(
       new TransformStream<R, R>({
         start(controller) {
@@ -232,7 +237,7 @@ export async function createTransportStream<R, W>(
         if (socket.destroyed || socket.writableEnded) {
           throw new Error('Socket is closed')
         }
-        if (!socket.write(`${JSON.stringify(msg)}\n`)) {
+        if (!socket.write(`${JSON.stringify(encodeMessage(msg))}\n`)) {
           await waitForDrain(socket, signal)
         }
       } catch (cause) {

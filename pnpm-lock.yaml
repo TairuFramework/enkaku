@@ -220,23 +220,23 @@ catalogs:
       specifier: ^0.3.7
       version: 0.3.7
     '@kokuin/capability':
-      specifier: ^0.9.1
-      version: 0.9.1
-    '@kokuin/controller':
-      specifier: ^0.9.4
-      version: 0.9.4
-    '@kokuin/crypto':
       specifier: ^0.9.2
       version: 0.9.2
+    '@kokuin/controller':
+      specifier: ^0.9.5
+      version: 0.9.5
+    '@kokuin/crypto':
+      specifier: ^0.9.4
+      version: 0.9.4
     '@kokuin/crypto-napi':
-      specifier: ^0.9.1
-      version: 0.9.1
+      specifier: ^0.9.2
+      version: 0.9.2
     '@kokuin/electron':
       specifier: ^0.9.0
       version: 0.9.0
     '@kokuin/token':
-      specifier: ^0.9.2
-      version: 0.9.2
+      specifier: ^0.9.3
+      version: 0.9.3
     '@opentelemetry/api':
       specifier: ^1.10.0
       version: 1.10.0
@@ -253,8 +253,8 @@ catalogs:
       specifier: 1.66.0
       version: 1.66.0
     '@sozai/async':
-      specifier: ^0.4.6
-      version: 0.4.6
+      specifier: ^0.4.7
+      version: 0.4.7
     '@sozai/codec':
       specifier: ^0.5.1
       version: 0.5.1
@@ -280,8 +280,8 @@ catalogs:
       specifier: ^0.1.1
       version: 0.1.1
     '@sozai/schema':
-      specifier: ^0.1.8
-      version: 0.1.8
+      specifier: ^0.1.9
+      version: 0.1.9
     '@sozai/stream':
       specifier: ^0.2.2
       version: 0.2.2
@@ -373,13 +373,13 @@ importers:
         version: link:../protocol
       '@kokuin/crypto':
         specifier: 'catalog:'
-        version: 0.9.2
+        version: 0.9.4
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
-        version: 0.4.6
+        version: 0.4.7
       '@sozai/codec':
         specifier: 'catalog:'
         version: 0.5.1
@@ -423,7 +423,13 @@ importers:
       '@enkaku/transport':
         specifier: workspace:^
         version: link:../transport
+      '@sozai/log':
+        specifier: 'catalog:'
+        version: 0.4.0(@logtape/logtape@2.3.11)
     devDependencies:
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
       electron:
         specifier: 'catalog:'
         version: 45.7.0(supports-color@8.1.1)
@@ -457,6 +463,13 @@ importers:
       eventsource-parser:
         specifier: 'catalog:'
         version: 4.1.3
+    devDependencies:
+      '@enkaku/client':
+        specifier: workspace:^
+        version: link:../client
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
 
   packages/http-serve:
     dependencies:
@@ -471,10 +484,10 @@ importers:
         version: link:../transport
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
-        version: 0.4.6
+        version: 0.4.7
       '@sozai/otel':
         specifier: 'catalog:'
         version: 0.4.0(@logtape/logtape@2.3.11)
@@ -494,6 +507,19 @@ importers:
       '@enkaku/transport':
         specifier: workspace:^
         version: link:../transport
+      '@sozai/log':
+        specifier: 'catalog:'
+        version: 0.4.0(@logtape/logtape@2.3.11)
+    devDependencies:
+      '@enkaku/protocol':
+        specifier: workspace:^
+        version: link:../protocol
+      '@enkaku/server':
+        specifier: workspace:^
+        version: link:../server
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
 
   packages/node-streams:
     dependencies:
@@ -503,6 +529,16 @@ importers:
       '@sozai/stream':
         specifier: 'catalog:'
         version: 0.2.2
+    devDependencies:
+      '@enkaku/protocol':
+        specifier: workspace:^
+        version: link:../protocol
+      '@enkaku/server':
+        specifier: workspace:^
+        version: link:../server
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
 
   packages/otel:
     dependencies:
@@ -520,10 +556,10 @@ importers:
         version: link:../transport
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/schema':
         specifier: 'catalog:'
-        version: 0.1.8
+        version: 0.1.9
 
   packages/react:
     dependencies:
@@ -572,16 +608,16 @@ importers:
         version: link:../protocol
       '@kokuin/capability':
         specifier: 'catalog:'
-        version: 0.9.1(@logtape/logtape@2.3.11)
+        version: 0.9.2(@logtape/logtape@2.3.11)
       '@kokuin/crypto':
         specifier: 'catalog:'
-        version: 0.9.2
+        version: 0.9.4
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
-        version: 0.4.6
+        version: 0.4.7
       '@sozai/event':
         specifier: 'catalog:'
         version: 0.1.7(@logtape/logtape@2.3.11)
@@ -596,7 +632,7 @@ importers:
         version: 0.1.1
       '@sozai/schema':
         specifier: 'catalog:'
-        version: 0.1.8
+        version: 0.1.9
       '@sozai/stream':
         specifier: 'catalog:'
         version: 0.2.2
@@ -606,7 +642,7 @@ importers:
         version: link:../transport
       '@kokuin/controller':
         specifier: 'catalog:'
-        version: 0.9.4(@logtape/logtape@2.3.11)
+        version: 0.9.5(@logtape/logtape@2.3.11)
       '@sozai/codec':
         specifier: 'catalog:'
         version: 0.5.1
@@ -625,6 +661,16 @@ importers:
       '@sozai/stream':
         specifier: 'catalog:'
         version: 0.2.2
+    devDependencies:
+      '@enkaku/protocol':
+        specifier: workspace:^
+        version: link:../protocol
+      '@enkaku/server':
+        specifier: workspace:^
+        version: link:../server
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
 
   packages/standalone:
     dependencies:
@@ -642,20 +688,23 @@ importers:
         version: link:../transport
       '@kokuin/crypto':
         specifier: 'catalog:'
-        version: 0.9.2
+        version: 0.9.4
       '@sozai/runtime':
         specifier: 'catalog:'
         version: 0.1.1
     devDependencies:
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
 
   packages/transport:
     dependencies:
+      '@kokuin/token':
+        specifier: 'catalog:'
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
-        version: 0.4.6
+        version: 0.4.7
       '@sozai/event':
         specifier: 'catalog:'
         version: 0.1.7(@logtape/logtape@2.3.11)
@@ -679,13 +728,13 @@ importers:
         version: link:../../packages/transport
       '@kokuin/crypto-napi':
         specifier: 'catalog:'
-        version: 0.9.1
+        version: 0.9.2
       '@kokuin/electron':
         specifier: 'catalog:'
         version: 0.9.0(@logtape/logtape@2.3.11)
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -758,10 +807,10 @@ importers:
         version: 2.1.13(hono@4.12.27)
       '@kokuin/capability':
         specifier: 'catalog:'
-        version: 0.9.1(@logtape/logtape@2.3.11)
+        version: 0.9.2(@logtape/logtape@2.3.11)
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.2(@logtape/logtape@2.3.11)
+        version: 0.9.3(@logtape/logtape@2.3.11)
       '@opentelemetry/api':
         specifier: 'catalog:'
         version: 1.10.0
@@ -2615,74 +2664,74 @@ packages:
     resolution: {integrity: sha512-1QdRYUwb0jTMtmstwlKTNmMj3Dnug24iAltnl4Okp/cTvPGt5fYPVecnsbVYXZVOVKDAM0yPsuD1SAs1HIdbkQ==}
     hasBin: true
 
-  '@kokuin/capability@0.9.1':
-    resolution: {integrity: sha512-gpKAnXuVSAIXi9e+mi9Ef925IzUNKm6fjlkaWYWFU8al/4LE0V4rNIAq9Pkvuw5F8fI5T9GVibuxIFydyABciw==}
+  '@kokuin/capability@0.9.2':
+    resolution: {integrity: sha512-AUYWEjWQOav1rJA3i3WemvMn4DTwJA76GCk1bH6v85hroSU4IhTCg5jnQ4VZJ0LpCfbIPaK/9m5HIKLOChUABA==}
 
-  '@kokuin/controller@0.9.4':
-    resolution: {integrity: sha512-KsHHjPjpDL1zmjsjbfiv3QXkrrmfuuXK+p/4zKKLHRkSnoC4wzJv3TpAiJ6QDaOREh/b5MfwZDeuWTgcMJO+Pw==}
+  '@kokuin/controller@0.9.5':
+    resolution: {integrity: sha512-Ic7u97iSeu2ELsbgGwzUGp/OtxpYP1Wm1QNVNJd68hMAjtqcx6abtq00YaTDJka4nsQILpFrxXiluXZd9Zqopw==}
 
-  '@kokuin/crypto-napi-darwin-arm64@0.9.1':
-    resolution: {integrity: sha512-5YdoxNAEKiXlNix9f47TJY3RJou8GW7ZlJKg/oSQGEIxKDUHkKTTAOB+/RouMHueUgYnc2xqd7fnGhiP0q9nIQ==}
+  '@kokuin/crypto-napi-darwin-arm64@0.9.2':
+    resolution: {integrity: sha512-EuPfWKqje2dlnd/V23K4Zz+hUSvhJz0+SMPWBp5krxdwJm3QZIbtZ8w+reHVkrAVMRtjbZMKuI61HlBE6HbNTA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [darwin]
 
-  '@kokuin/crypto-napi-darwin-x64@0.9.1':
-    resolution: {integrity: sha512-uVQtpsmm+y9ZySJM90TBuuPm3RrIHZvI8Yzl54sWiwGdASGQYLFZ5U9dIbH1iQYimsXbuMZhX10NE3veNgQYzA==}
+  '@kokuin/crypto-napi-darwin-x64@0.9.2':
+    resolution: {integrity: sha512-kN67FQbZMJk/bCoNATJpP5Kv9qetwGT7PZfhBT/zvL3O32FeMcRZXv3YobDc1mOTjHZKnFKIrGI1G6YyyErELw==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [darwin]
 
-  '@kokuin/crypto-napi-linux-arm64-gnu@0.9.1':
-    resolution: {integrity: sha512-KtUkYRSnQrbeApWrECncuFBIiDvTttqb/PVe3YdwvoAQuRwdJsKuQdmC8+L8VpflTUevH/MMnUTKoA+iP+kX1w==}
+  '@kokuin/crypto-napi-linux-arm64-gnu@0.9.2':
+    resolution: {integrity: sha512-DDZrJ80oE51BlNQwdF61QUHRQ16m+j89JgOdVTnehl5WtAIyrrj+lEYcTBqSqUY6lUwC/fjuh/zqDgTPk7CHtA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@kokuin/crypto-napi-linux-arm64-musl@0.9.1':
-    resolution: {integrity: sha512-oZKM0XcCC0vH+l+BDyEXLsxKonPJSoZeOQiI8thSwD+H6qGhlYlcsk+iEHUROALxIGmjzP+kq9QJdhQEOwEbeA==}
+  '@kokuin/crypto-napi-linux-arm64-musl@0.9.2':
+    resolution: {integrity: sha512-AJL6C2aK5+8or0nBEYDg+tp41tA0Mu/i7pc5sTZ0LoC9wRP9TNQF3nq9R5U7OxWnO1bjykem5Aoe/m6jRslOXg==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@kokuin/crypto-napi-linux-x64-gnu@0.9.1':
-    resolution: {integrity: sha512-Zfsgn7rLR+tWJ14fDl8bzuIoj0sz6GqYDyC015nZCyrYegG0ica7nz7wAf+/AQbDD623hd8C2oUKsailT+IZvg==}
+  '@kokuin/crypto-napi-linux-x64-gnu@0.9.2':
+    resolution: {integrity: sha512-fVLiobSiaDO3IX+XIKlxqO/ouMy3UVnGlDzNjkA8NpZN5tQyUOumcChAXquMkv97pi4rjIDP70D4ZNoiIeL7fQ==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@kokuin/crypto-napi-linux-x64-musl@0.9.1':
-    resolution: {integrity: sha512-Rt3bt0qYF8nKG7IfDL/mAPhD3snD1uRlsetSDdEPu59eJElMyfUR+eDOpIj1XwFTtX0mxMaQ9gil2k+namu3sg==}
+  '@kokuin/crypto-napi-linux-x64-musl@0.9.2':
+    resolution: {integrity: sha512-qBFx7MvfxK1BRihxKsrrSL5FprOisjqW+TycHZfFUNgT8qBCsa5qVQDiPjZkeuxftCinxN3m97rIomC2n5u+aw==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@kokuin/crypto-napi-win32-arm64-msvc@0.9.1':
-    resolution: {integrity: sha512-1F9RBvGRHApJimkcFGRUB4nBCNspw41UlycwTU3nUZ5/W5NyrPu5pjVi+MtoU+tt8JwxG4oXvm3kdfWTBudUyg==}
+  '@kokuin/crypto-napi-win32-arm64-msvc@0.9.2':
+    resolution: {integrity: sha512-S/nRr/etXWiNId1F0OHI3hAxdQxmHi2ywg1EX+orLrXN5rn0wMAipDsJsBoY6nNFDN8R07QejYfDBCPYqp1NpA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [win32]
 
-  '@kokuin/crypto-napi-win32-x64-msvc@0.9.1':
-    resolution: {integrity: sha512-ZCRD1WVdVZdBeOz0M9GdoCT95KVPht0QX/+YP4553wVYl0xcQImq1ncw07T9XYS6lUP8Rcq417UvNWUJIPycuw==}
+  '@kokuin/crypto-napi-win32-x64-msvc@0.9.2':
+    resolution: {integrity: sha512-ApKyK4cuw6o6TXfmCzeo4WaJy+PJPYJ+zwxuMsoehio45jS+Ao2T51jMUbNcbPKMhckhsRjD2jOHCX6EYoEL8w==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [win32]
 
-  '@kokuin/crypto-napi@0.9.1':
-    resolution: {integrity: sha512-Zz5LuLjiyR0lLiNW2ELHlgORCFbeHxXai28vidzOYbuzI5eXYnUh2Qf/okzgUdSMiL3OEGHEfcxwpEKK4zlBMQ==}
+  '@kokuin/crypto-napi@0.9.2':
+    resolution: {integrity: sha512-HyaaAE5sCl43sJhpp0DQzYUpMJBjO/96gg+PB/NSPr7i9q9FHj4kAgl4kuTbikWH/NXScIHGAbvO9L1MLa4cmA==}
     engines: {node: '>=22'}
 
-  '@kokuin/crypto-node@0.9.1':
-    resolution: {integrity: sha512-u8J8XaDM/GoTdbtbchCehJ29rf612d5HtNrQMg9IQYTDfFfUGVkFe6M59WH1Qqb+43I1mVAahoFvpXSvl+wLCg==}
+  '@kokuin/crypto-node@0.9.2':
+    resolution: {integrity: sha512-d7tkjNAgeX1rmrQDlaLdWLarZF4n5WLLddKKLK+pc8zIHxxLJA0KFRpQQYgSqMx7tWG4i4Rw90UGgQkCYAmhiA==}
     engines: {node: '>=22'}
 
-  '@kokuin/crypto@0.9.2':
-    resolution: {integrity: sha512-9ui2tXgJZFJxUM4uyOwiY3MlSj6Cz6yb/6WNnJWcHsWCqeIEQqoGd1ygcPHH8DPZA6HLMsRlBKlwDJ1Myp8k+Q==}
+  '@kokuin/crypto@0.9.4':
+    resolution: {integrity: sha512-AuBk6DPIitD7fqMcb7VXjuFiZ+uun5k6LUABFRagySSMr0CiY55xQa3Rk/+Wh9/ZbBE33sPldyn9Wesal6zsqg==}
 
   '@kokuin/electron@0.9.0':
     resolution: {integrity: sha512-I01JwPFuTCkN3Ae5kufTseTrNomm4222/t8WFPZYxjqDnk8PctvH0gUsTrZwFbNZA0q+rZ1M/LpmnXWdrwLagQ==}
@@ -2690,8 +2739,8 @@ packages:
   '@kokuin/otel@0.9.0':
     resolution: {integrity: sha512-AF6dQ4jIoTh67P6sZoNZd91YCmNp5IKVIcHkuU9Q+5ugYQxitPU1NyGAQvGYfn/WQuLRKeIDrkGi3M0LywMOKg==}
 
-  '@kokuin/token@0.9.2':
-    resolution: {integrity: sha512-R6inAKOtH0x0Mb0mRx0hFlQa4cd4XZTBXGmvRDzwGZM+T2Zl4crXLdkuBSZvxy5KV7I79q9DXkp5YXGRW/lFYw==}
+  '@kokuin/token@0.9.3':
+    resolution: {integrity: sha512-s7zku6beQuG0EKpeujm/AdNrOVxMJsdV3o6i1QwURD1htaXb9trYvBqfP2d9l9IPLpMLsd4jFQPQUkOq467XFg==}
 
   '@leichtgewicht/ip-codec@2.0.5':
     resolution: {integrity: sha512-Vo+PSpZG2/fmgmiNzYK9qWRh8h/CHrwD0mo1h1DzL4yzHNSfWYujGTYsWGreD000gcgmZ7K4Ys6Tx9TxtsKdDw==}
@@ -2872,6 +2921,10 @@ packages:
     resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
     engines: {node: '>= 20.19.0'}
 
+  '@noble/curves@2.5.1':
+    resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
+    engines: {node: '>= 20.19.0'}
+
   '@noble/hashes@1.4.0':
     resolution: {integrity: sha512-V1JJ1WTRUqHHrOSh597hURcMqVKVGL/ea3kv0gSnEdsEZ0/+VyPghM1lMNGc00z7CIQorSvbKpuJkxvuHbvdbg==}
     engines: {node: '>= 16'}
@@ -2886,6 +2939,10 @@ packages:
 
   '@noble/hashes@2.5.0':
     resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/post-quantum@0.8.0':
@@ -3352,8 +3409,8 @@ packages:
   '@slorber/remark-comment@1.0.0':
     resolution: {integrity: sha512-RCE24n7jsOj1M0UPvIQCHTe7fI0sFL4S2nwKVWwHyVr/wI/H8GosgsJGyhnsZoGFnD/P2hLf1mSbrrgSLN93NA==}
 
-  '@sozai/async@0.4.6':
-    resolution: {integrity: sha512-ljNwHqgJjp9CP0+1IJHriLDlTZmEczIOG67mpcPSGzcxWVMy+Fd5qRh9CBGfNSu8HBd5BWnWTlwkrVse6sNVBQ==}
+  '@sozai/async@0.4.7':
+    resolution: {integrity: sha512-usfkVfesqTkwXhvSq6q79vJuXjdfX3AYU+cpJS+6Mqq8d49tNXxLel1Xu54Uf9YlcwgAug++NlWDl9ex/OGM5g==}
 
   '@sozai/bytes@0.1.0':
     resolution: {integrity: sha512-ADQhbN6mHjc7XePBh2W1Bo/fyTHSITRGlzgWmldcrbdmWIfNrf7LUpkrhB5b2u1rN/ijy8MFlEnl0ZRXwnwskg==}
@@ -3396,8 +3453,8 @@ packages:
   '@sozai/runtime@0.1.1':
     resolution: {integrity: sha512-620f3tYGfSzVXdm+TBb4R+AoMdbj6lpvqYZGeIsU4N2HmUD+I9segc0w0ZURS1gZy1mt+dz+x1fPM7kc0cIeVw==}
 
-  '@sozai/schema@0.1.8':
-    resolution: {integrity: sha512-DSa3i+Te5fqAd/G3fTju2b/A9QeB0bPBXiDqrfeT4/MeiAFbiqU0VTElxZ4O0YYkWDQioxu3mA14AUo4pL1aCQ==}
+  '@sozai/schema@0.1.9':
+    resolution: {integrity: sha512-+6cFrmklwnQPXQwm4C/Kn9MojJmOscufz40mln8GHLp0t68vBlY15wmV8jVMKRJg9vJh5dAS1wmTf5Tc1PgGxQ==}
 
   '@sozai/stream@0.2.2':
     resolution: {integrity: sha512-Xd8HzwVZm7Uej4WCehqkKdNCSyBAAYyf3NNoaVclVzunFO8Phdjwv1fFA21LVxVTmTjWu4/56vAFBw69IRRulg==}
@@ -12598,84 +12655,85 @@ snapshots:
       - supports-color
       - vite
 
-  '@kokuin/capability@0.9.1(@logtape/logtape@2.3.11)':
+  '@kokuin/capability@0.9.2(@logtape/logtape@2.3.11)':
     dependencies:
-      '@kokuin/crypto': 0.9.2
-      '@kokuin/token': 0.9.2(@logtape/logtape@2.3.11)
-      '@noble/hashes': 2.5.0
+      '@kokuin/crypto': 0.9.4
+      '@kokuin/token': 0.9.3(@logtape/logtape@2.3.11)
+      '@noble/hashes': 2.5.1
       '@sozai/bytes': 0.1.0
     transitivePeerDependencies:
       - '@logtape/logtape'
 
-  '@kokuin/controller@0.9.4(@logtape/logtape@2.3.11)':
+  '@kokuin/controller@0.9.5(@logtape/logtape@2.3.11)':
     dependencies:
-      '@kokuin/crypto': 0.9.2
-      '@kokuin/token': 0.9.2(@logtape/logtape@2.3.11)
-      '@noble/curves': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@kokuin/crypto': 0.9.4
+      '@kokuin/token': 0.9.3(@logtape/logtape@2.3.11)
+      '@noble/curves': 2.5.1
+      '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.8.0
-      '@scure/base': 2.5.1
       '@sozai/bytes': 0.1.0
       '@sozai/cache': 0.1.0
+      '@sozai/codec': 0.5.1
       '@sozai/json': 0.4.1
       micro-key-producer: 0.10.2
     transitivePeerDependencies:
       - '@logtape/logtape'
 
-  '@kokuin/crypto-napi-darwin-arm64@0.9.1':
+  '@kokuin/crypto-napi-darwin-arm64@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-darwin-x64@0.9.1':
+  '@kokuin/crypto-napi-darwin-x64@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-linux-arm64-gnu@0.9.1':
+  '@kokuin/crypto-napi-linux-arm64-gnu@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-linux-arm64-musl@0.9.1':
+  '@kokuin/crypto-napi-linux-arm64-musl@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-linux-x64-gnu@0.9.1':
+  '@kokuin/crypto-napi-linux-x64-gnu@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-linux-x64-musl@0.9.1':
+  '@kokuin/crypto-napi-linux-x64-musl@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-win32-arm64-msvc@0.9.1':
+  '@kokuin/crypto-napi-win32-arm64-msvc@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi-win32-x64-msvc@0.9.1':
+  '@kokuin/crypto-napi-win32-x64-msvc@0.9.2':
     optional: true
 
-  '@kokuin/crypto-napi@0.9.1':
+  '@kokuin/crypto-napi@0.9.2':
     dependencies:
-      '@kokuin/crypto': 0.9.2
-      '@kokuin/crypto-node': 0.9.1
+      '@kokuin/crypto': 0.9.4
+      '@kokuin/crypto-node': 0.9.2
     optionalDependencies:
-      '@kokuin/crypto-napi-darwin-arm64': 0.9.1
-      '@kokuin/crypto-napi-darwin-x64': 0.9.1
-      '@kokuin/crypto-napi-linux-arm64-gnu': 0.9.1
-      '@kokuin/crypto-napi-linux-arm64-musl': 0.9.1
-      '@kokuin/crypto-napi-linux-x64-gnu': 0.9.1
-      '@kokuin/crypto-napi-linux-x64-musl': 0.9.1
-      '@kokuin/crypto-napi-win32-arm64-msvc': 0.9.1
-      '@kokuin/crypto-napi-win32-x64-msvc': 0.9.1
+      '@kokuin/crypto-napi-darwin-arm64': 0.9.2
+      '@kokuin/crypto-napi-darwin-x64': 0.9.2
+      '@kokuin/crypto-napi-linux-arm64-gnu': 0.9.2
+      '@kokuin/crypto-napi-linux-arm64-musl': 0.9.2
+      '@kokuin/crypto-napi-linux-x64-gnu': 0.9.2
+      '@kokuin/crypto-napi-linux-x64-musl': 0.9.2
+      '@kokuin/crypto-napi-win32-arm64-msvc': 0.9.2
+      '@kokuin/crypto-napi-win32-x64-msvc': 0.9.2
 
-  '@kokuin/crypto-node@0.9.1':
+  '@kokuin/crypto-node@0.9.2':
     dependencies:
-      '@kokuin/crypto': 0.9.2
+      '@kokuin/crypto': 0.9.4
 
-  '@kokuin/crypto@0.9.2':
+  '@kokuin/crypto@0.9.4':
     dependencies:
-      '@noble/curves': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@noble/curves': 2.5.1
+      '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.8.0
       '@sozai/cache': 0.1.0
+      '@sozai/codec': 0.5.1
 
   '@kokuin/electron@0.9.0(@logtape/logtape@2.3.11)':
     dependencies:
-      '@kokuin/crypto': 0.9.2
+      '@kokuin/crypto': 0.9.4
       '@kokuin/otel': 0.9.0(@logtape/logtape@2.3.11)
-      '@kokuin/token': 0.9.2(@logtape/logtape@2.3.11)
+      '@kokuin/token': 0.9.3(@logtape/logtape@2.3.11)
       '@sozai/codec': 0.5.1
       '@sozai/lock': 0.1.2
       '@sozai/log': 0.4.0(@logtape/logtape@2.3.11)
@@ -12691,20 +12749,20 @@ snapshots:
     transitivePeerDependencies:
       - '@logtape/logtape'
 
-  '@kokuin/token@0.9.2(@logtape/logtape@2.3.11)':
+  '@kokuin/token@0.9.3(@logtape/logtape@2.3.11)':
     dependencies:
-      '@kokuin/crypto': 0.9.2
+      '@kokuin/crypto': 0.9.4
       '@kokuin/otel': 0.9.0(@logtape/logtape@2.3.11)
-      '@noble/curves': 2.5.0
-      '@noble/hashes': 2.5.0
+      '@noble/curves': 2.5.1
+      '@noble/hashes': 2.5.1
       '@scure/base': 2.5.1
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
       '@sozai/bytes': 0.1.0
       '@sozai/cache': 0.1.0
       '@sozai/codec': 0.5.1
       '@sozai/json': 0.4.1
       '@sozai/otel': 0.4.0(@logtape/logtape@2.3.11)
-      '@sozai/schema': 0.1.8
+      '@sozai/schema': 0.1.9
     transitivePeerDependencies:
       - '@logtape/logtape'
 
@@ -12880,6 +12938,10 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.5.0
 
+  '@noble/curves@2.5.1':
+    dependencies:
+      '@noble/hashes': 2.5.1
+
   '@noble/hashes@1.4.0': {}
 
   '@noble/hashes@1.8.0': {}
@@ -12887,6 +12949,8 @@ snapshots:
   '@noble/hashes@2.4.0': {}
 
   '@noble/hashes@2.5.0': {}
+
+  '@noble/hashes@2.5.1': {}
 
   '@noble/post-quantum@0.8.0':
     dependencies:
@@ -13397,7 +13461,7 @@ snapshots:
       micromark-util-character: 1.2.0
       micromark-util-symbol: 1.1.0
 
-  '@sozai/async@0.4.6': {}
+  '@sozai/async@0.4.7': {}
 
   '@sozai/bytes@0.1.0': {}
 
@@ -13407,19 +13471,19 @@ snapshots:
 
   '@sozai/event@0.1.7(@logtape/logtape@2.3.11)':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
       '@sozai/log': 0.4.0(@logtape/logtape@2.3.11)
     transitivePeerDependencies:
       - '@logtape/logtape'
 
   '@sozai/execution@0.2.3':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
       '@sozai/result': 0.2.2
 
   '@sozai/http-client@0.1.3':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
       '@sozai/codec': 0.5.1
       '@sozai/http-util': 0.1.0
       '@sozai/runtime': 0.1.1
@@ -13432,7 +13496,7 @@ snapshots:
 
   '@sozai/lock@0.1.2':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
 
   '@sozai/log@0.4.0(@logtape/logtape@2.3.11)':
     dependencies:
@@ -13448,11 +13512,11 @@ snapshots:
 
   '@sozai/result@0.2.2':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
 
   '@sozai/runtime@0.1.1': {}
 
-  '@sozai/schema@0.1.8':
+  '@sozai/schema@0.1.9':
     dependencies:
       '@sozai/cache': 0.1.0
       '@sozai/json': 0.4.1
@@ -13463,7 +13527,7 @@ snapshots:
 
   '@sozai/stream@0.2.2':
     dependencies:
-      '@sozai/async': 0.4.6
+      '@sozai/async': 0.4.7
 
   '@standard-schema/spec@1.1.0': {}
 

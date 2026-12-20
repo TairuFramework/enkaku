@@ -1,6 +1,6 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { Transport, type TransportEvents } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport, type TransportEvents } from '@enkaku/transport'
 import { normalizeDID } from '@kokuin/token'
 import { type Deferred, defer } from '@sozai/async'
 import { AttributeKeys, extractW3CTraceContext, SpanStatusCode } from '@sozai/otel'
@@ -251,13 +251,23 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           clearTimeout(timer)
           inflightTimers.delete(rid)
         }
-        const body = JSON.stringify(msg)
+        inflight.delete(rid)
+        let body: string
+        try {
+          body = JSON.stringify(encodeMessage(msg))
+        } catch (cause) {
+          const error = new Error('Failed to encode response', { cause })
+          request.resolve(
+            Response.json({ error: error.message }, { headers: request.headers, status: 500 }),
+          )
+          reportWriteError(error, rid)
+          return
+        }
         request.resolve(
           new Response(body, {
             headers: { ...request.headers, 'Content-Type': 'application/json' },
           }),
         )
-        inflight.delete(msg.payload.rid)
         reportFrameWritten(body, { kind: 'response', rid })
       } else {
         if (msg.payload.typ === 'result' || msg.payload.typ === 'error') {
@@ -275,7 +285,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         }
         let frame: string
         try {
-          frame = `data: ${JSON.stringify(msg)}\n\n`
+          frame = `data: ${JSON.stringify(encodeMessage(msg))}\n\n`
           session.controller.enqueue(frame)
           session.lastAccess = Date.now()
         } catch (cause) {
@@ -405,7 +415,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           text += decoder.decode(chunk.value, { stream: true })
         }
         text += decoder.decode()
-        return JSON.parse(text) as Incoming
+        return decodeMessage<Incoming>(JSON.parse(text))
       } finally {
         text = ''
         clearTimeout(timer)

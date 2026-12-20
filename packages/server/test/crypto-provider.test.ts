@@ -4,6 +4,7 @@ import { createCapability } from '@kokuin/capability'
 import { type CryptoProvider, nobleCrypto, type VerifyItem } from '@kokuin/crypto'
 import {
   CODECS,
+  createIdentity,
   createInMemoryDIDCache,
   getDID,
   randomIdentity,
@@ -48,7 +49,7 @@ function typOf(item: VerifyItem): unknown {
   return JSON.parse(Buffer.from(payload as string, 'base64url').toString()).typ
 }
 
-function isKey(item: VerifyItem, identity: SigningIdentity): boolean {
+function isKey(item: VerifyItem, identity: { publicKey: Uint8Array }): boolean {
   return Buffer.compare(item.publicKey, identity.publicKey) === 0
 }
 
@@ -244,8 +245,24 @@ describe('Server crypto provider', () => {
     ['an allow-listed delegator', false],
     ['the server as subject', true],
   ])('capability chains from %s verify through the provider', async (_, serverIsSubject) => {
-    const serverIdentity = randomIdentity()
-    const delegator = serverIsSubject ? serverIdentity : randomIdentity()
+    const serverIdentity = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+    const delegator = serverIsSubject
+      ? serverIdentity
+      : await createIdentity({
+          keys: [
+            { purpose: 'write', alg: 'EdDSA' },
+            { purpose: 'kem', alg: 'X-Wing' },
+            { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+          ],
+        })
+    const authorityKey = delegator.authorityKey
+    if (authorityKey == null) throw new Error('Missing authority key')
     const client = randomIdentity()
     const capability = await createCapability({
       signer: delegator,
@@ -257,7 +274,7 @@ describe('Server crypto provider', () => {
     })
 
     const crypto = tracked(async (item) => {
-      return isKey(item, delegator) ? false : await nobleCrypto.verify(item)
+      return isKey(item, authorityKey) ? false : await nobleCrypto.verify(item)
     })
     const transports = createTransports()
     const handlers = handlersFor()
@@ -272,7 +289,7 @@ describe('Server crypto provider', () => {
     const reply = await roundTrip(transports, message)
     expect(reply?.typ).toBe('error')
     expect(handlers.test).not.toHaveBeenCalled()
-    expect(crypto.verified.some((item) => isKey(item, delegator))).toBe(true)
+    expect(crypto.verified.some((item) => isKey(item, authorityKey))).toBe(true)
 
     await server.dispose()
     await transports.dispose()

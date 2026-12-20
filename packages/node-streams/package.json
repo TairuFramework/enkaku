@@ -40,6 +40,11 @@
     "@enkaku/transport": "workspace:^",
     "@sozai/stream": "catalog:"
   },
+  "devDependencies": {
+    "@enkaku/protocol": "workspace:^",
+    "@enkaku/server": "workspace:^",
+    "@kokuin/token": "catalog:"
+  },
   "publishConfig": {
     "access": "public"
   }

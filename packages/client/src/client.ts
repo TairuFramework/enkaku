@@ -279,7 +279,7 @@ type GetCreateMessageParams = {
   aud?: string
   getRandomID: () => string
   now?: () => number
-  embedLongForm?: boolean
+  embedLongForm?: () => boolean | undefined
   omitSignedData?: boolean
 }
 
@@ -305,7 +305,7 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
       const token = await id.signToken<Record<string, unknown>>({
         payload: { jti: getRandomID(), iat: Math.floor(now() / 1000), ...payload },
         header,
-        embedLongForm,
+        embedLongForm: embedLongForm?.(),
       })
       if (omitSignedData) {
         const { data: _data, ...message } = token
@@ -380,6 +380,7 @@ export class Client<
   #abortCleanupTimeout: number
   #serverID?: string
   #crypto?: CryptoProvider
+  #serverConfirmed = false
   #verifiedServerID?: string
   #verifyReply: boolean | ((procedure: string) => boolean)
 
@@ -414,7 +415,7 @@ export class Client<
       aud: params.serverID,
       getRandomID: this.#runtime.getRandomID,
       now: params.now,
-      embedLongForm: params.embedLongForm,
+      embedLongForm: () => params.embedLongForm ?? (this.#serverConfirmed ? undefined : true),
       omitSignedData: params.omitSignedData,
     })
     this.#handleTransportDisposed = params.handleTransportDisposed
@@ -456,6 +457,7 @@ export class Client<
         this.#abortControllers('TransportDisposed')
         this.#transport = newTransport
         this.#verifiedServerID = undefined
+        this.#serverConfirmed = false
         this.#events.emit('transportReplaced', {})
         this.#setupTransport()
       }
@@ -558,11 +560,14 @@ export class Client<
           this.#abortControllers(error)
           this.#transport = newTransport
           this.#verifiedServerID = undefined
+          this.#serverConfirmed = false
           this.#events.emit('transportReplaced', {})
           this.#setupTransport()
         }
         return
       }
+
+      if (this.#transport !== transport) return
 
       try {
         const controller = this.#controllers[msg.payload.rid]
@@ -621,6 +626,7 @@ export class Client<
                   controller.error(error)
                 }
               } else if (payload.typ === 'result') {
+                this.#serverConfirmed = true
                 this.#logger.trace('result reply for {type} {procedure} with ID {rid}: {result}', {
                   type: controller.type,
                   procedure: controller.procedure,
@@ -672,6 +678,7 @@ export class Client<
           }
           case 'receive': {
             if (controller.abortSignal != null) break
+            this.#serverConfirmed = true
             this.#logger.trace('receive reply for {type} {procedure} with ID {rid}: {receive}', {
               type: controller.type,
               procedure: controller.procedure,
@@ -690,6 +697,7 @@ export class Client<
             break
           }
           case 'result':
+            this.#serverConfirmed = true
             this.#logger.trace('result reply for {type} {procedure} with ID {rid}: {result}', {
               type: controller.type,
               procedure: controller.procedure,
@@ -724,19 +732,25 @@ export class Client<
     const challenge = selectedRequest
       ? toB64U(crypto.getRandomValues(new Uint8Array(16)))
       : undefined
-    const message = await this.#createMessage(
-      selectedRequest ? { ...payload, jti: challenge } : payload,
-      finalHeader,
-    )
+    let transport: ClientTransportOf<Protocol>
+    let message: AnyClientMessageOf<Protocol>
+    do {
+      transport = this.#transport
+      message = await this.#createMessage(
+        selectedRequest ? { ...payload, jti: challenge } : payload,
+        finalHeader,
+      )
+      if (owner?.settled && payload.typ !== 'abort') return
+      if (this.signal.aborted) throw new Error('Client aborted', { cause: this.signal.reason })
+    } while (transport !== this.#transport)
     if (selectedRequest) {
       if (!('jti' in message.payload) || message.payload.jti !== challenge) {
         throw new Error('Signed request challenge does not match')
       }
       owner.requestJTI = challenge
     }
-    if (owner?.settled && payload.typ !== 'abort') return
     await safeWrite({
-      transport: this.#transport as unknown as WriteTarget,
+      transport: transport as WriteTarget,
       message,
       rid,
       events: this.#events,

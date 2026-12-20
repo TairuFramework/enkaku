@@ -38,7 +38,13 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
-    "@enkaku/transport": "workspace:^"
+    "@enkaku/transport": "workspace:^",
+    "@sozai/log": "catalog:"
+  },
+  "devDependencies": {
+    "@enkaku/protocol": "workspace:^",
+    "@enkaku/server": "workspace:^",
+    "@kokuin/token": "catalog:"
   },
   "publishConfig": {
     "access": "public"

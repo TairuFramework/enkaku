@@ -188,12 +188,25 @@ async function createSignedReplyContext({
 }
 
 test('rebuilds canonical signed text for built-in key and peer identities', async () => {
-  const peer = await createIdentity({ keys: [{ purpose: 'sig', alg: 'EdDSA' }] })
+  const peer = await createIdentity({
+    keys: [
+      { purpose: 'write', alg: 'EdDSA' },
+      { purpose: 'kem', alg: 'X-Wing' },
+      { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+    ],
+  })
+  const grantor = await createIdentity({
+    keys: [
+      { purpose: 'write', alg: 'EdDSA' },
+      { purpose: 'kem', alg: 'X-Wing' },
+      { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+    ],
+  })
   for (const identity of [randomIdentity(), peer]) {
     for (const embedLongForm of [false, true]) {
       const capability = await createCapability({
-        signer: identity,
-        payload: { sub: identity.id, aud: randomIdentity().id, act: '*', res: identity.id },
+        signer: grantor,
+        payload: { sub: grantor.id, aud: randomIdentity().id, act: '*', res: grantor.id },
       })
       const token = await identity.signToken({
         embedLongForm,
@@ -212,6 +225,7 @@ test('rebuilds canonical signed text for built-in key and peer identities', asyn
       wire.payload = Object.fromEntries(Object.entries(wire.payload).reverse())
       await expect(
         verifyToken({
+          payloadType: 'rpc',
           token: wire,
           resolver: (did) => (did === normalizeDID(peer.id) ? peer.doc : undefined),
         }),
@@ -221,7 +235,7 @@ test('rebuilds canonical signed text for built-in key and peer identities', asyn
   }
 })
 
-test('measures HTTP request bytes for a one MiB payload', async () => {
+test('sends a one MiB payload over HTTP once with or without signed data', async () => {
   const sizes: Array<number> = []
   for (const omitSignedData of [false, true]) {
     const context = await createSignedReplyContext({
@@ -237,9 +251,10 @@ test('measures HTTP request bytes for a one MiB payload', async () => {
       await context.dispose()
     }
   }
-  expect(sizes[0]).toBeGreaterThan(2_400_000)
-  expect(sizes[1]).toBeLessThan(1_050_000)
-  console.log('HTTP request bytes, full and omitted:', sizes)
+  for (const size of sizes) {
+    expect(size).toBeGreaterThan(1_398_101)
+    expect(size).toBeLessThan(1_400_000)
+  }
 })
 
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
@@ -278,7 +293,13 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   ])('omits only outgoing signed data: client %s server %s', async (clientOmit, serverOmit) => {
     const signed: Array<Token> = []
     const signer = randomIdentity()
-    const identity = randomIdentity()
+    const identity = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const capability = await createCapability({
       signer: identity,
       payload: { sub: identity.id, aud: signer.id, act: '*', res: identity.id },
@@ -341,15 +362,18 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
           expect(message).toBe(original)
           expect(JSON.stringify(message)).toBe(JSON.stringify(original))
         }
-        await expect(verifyToken({ token: message })).resolves.toHaveProperty('signature')
+        await expect(verifyToken({ payloadType: 'rpc', token: message })).resolves.toHaveProperty(
+          'signature',
+        )
       }
       const reply = context.replies[0]
       if (serverOmit) expect(reply).not.toHaveProperty('data')
       else expect(reply).toHaveProperty('data', expect.any(String))
       expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
       if (transportKind === 'HTTP') {
-        const request = JSON.parse(context.bodies[0] ?? '')
-        expect(Object.hasOwn(request, 'data')).toBe(!clientOmit)
+        const original = signed[0]
+        if (original == null) throw new Error('Missing signed request')
+        expect(JSON.parse(context.bodies[0] ?? '')).toBe(stringifyToken(original))
       }
     } finally {
       await context.dispose()
@@ -357,7 +381,13 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   })
 
   test('authenticates delegated messages and preserves nested tokens', async () => {
-    const identity = randomIdentity()
+    const identity = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const signer = randomIdentity()
     const capability = await createCapability({
       signer: identity,
@@ -447,7 +477,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       expect(context.requests.map((message) => message.payload.typ)).toEqual(['stream', 'abort'])
       for (const message of context.requests) {
         expect(message).not.toHaveProperty('data')
-        await expect(verifyToken({ token: message })).resolves.toHaveProperty('signature')
+        await expect(verifyToken({ payloadType: 'rpc', token: message })).resolves.toHaveProperty(
+          'signature',
+        )
       }
     } finally {
       await context.dispose()
@@ -455,6 +487,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   })
 
   test.each([false, true])('rejects tampered payloads with omission %s', async (omitSignedData) => {
+    const writerRejects = transportKind === 'HTTP' && !omitSignedData
     const requestContext = await createSignedReplyContext({
       transportKind,
       client: { omitSignedData },
@@ -465,7 +498,16 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       },
     })
     try {
-      await assertUnsignedFailure(requestContext.client.request('echo', { param: 'original' }))
+      const call = requestContext.client.request('echo', { param: 'original' })
+      if (writerRejects) {
+        await expect(call).rejects.toMatchObject({
+          message: 'Transport write failed',
+          cause: { message: 'Invalid token: data does not match header and payload' },
+        })
+        expect(requestContext.bodies).toEqual([])
+      } else {
+        await assertUnsignedFailure(call)
+      }
     } finally {
       await requestContext.dispose()
     }
@@ -482,7 +524,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         replyContext.client.request('echo', { param: 'original' }),
       ).rejects.toMatchObject({
         name: 'ServerAuthenticationError',
-        code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+        code: writerRejects ? ErrorCodes.REPLY_UNSIGNED : ErrorCodes.REPLY_INVALID_SIGNATURE,
       })
     } finally {
       await replyContext.dispose()
@@ -510,8 +552,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   test('authenticates the same round trip over direct and HTTP transports', async () => {
     const identity = await createIdentity({
       keys: [
-        { purpose: 'sig', alg: 'EdDSA' },
+        { purpose: 'write', alg: 'EdDSA' },
         { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
     for (const serverID of [identity.id, getPeer4ShortForm(identity.id)]) {
@@ -688,7 +731,13 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
   })
 
   test('authenticates delegated callers using the outer binding', async () => {
-    const identity = randomIdentity()
+    const identity = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
     const caller = randomIdentity()
     const capability = await createCapability({
       signer: identity,
@@ -931,7 +980,7 @@ describe.each(['direct', 'HTTP'] as const)(
         expect(isSignedToken(abortError as Token)).toBe(false)
         expect(abortError?.payload.req).toBeUndefined()
         expect(isSignedToken(acknowledgement as Token)).toBe(true)
-        const verified = await verifyToken({ token: acknowledgement as Token })
+        const verified = await verifyToken({ payloadType: 'rpc', token: acknowledgement as Token })
         expect(verified.payload).toMatchObject({
           typ: 'error',
           rid: call.id,

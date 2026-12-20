@@ -6,7 +6,8 @@ import {
   type ServerBaseParams,
   serve,
 } from '@enkaku/server'
-import { Transport } from '@enkaku/transport'
+import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
+import { getLogger } from '@sozai/log'
 import { type IpcMainEvent, ipcMain, MessageChannelMain, type MessagePortMain } from 'electron'
 
 import { isAllowedSenderURL, type SenderURLAllowlist } from './allowlist.js'
@@ -24,7 +25,16 @@ export async function createMainTransportStream<R, W>(
   const readable = new ReadableStream({
     start(controller) {
       port.on('message', (msg) => {
-        controller.enqueue(msg.data)
+        let message: R
+        try {
+          message = decodeMessage<R>(msg.data)
+        } catch (cause) {
+          getLogger(['enkaku', 'electron', 'main']).warn('Invalid transport message dropped', {
+            cause,
+          })
+          return
+        }
+        controller.enqueue(message)
       })
       port.start()
     },
@@ -32,7 +42,7 @@ export async function createMainTransportStream<R, W>(
 
   const writable = new WritableStream({
     write(msg) {
-      port.postMessage(msg)
+      port.postMessage(encodeMessage(msg))
     },
   })
 

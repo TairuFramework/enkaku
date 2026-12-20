@@ -51,8 +51,9 @@ describe('peer4 handshake integration', () => {
     serverIdentity = randomIdentity()
     clientIdentity = await createIdentity({
       keys: [
-        { purpose: 'sig', alg: 'EdDSA' },
+        { purpose: 'write', alg: 'EdDSA' },
         { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
     clientShortForm = getPeer4ShortForm(clientIdentity.id)
@@ -508,7 +509,7 @@ describe('peer4 handshake integration', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     const attackerIdentity = await createIdentity({
-      keys: [{ purpose: 'sig', alg: 'EdDSA' }],
+      keys: [{ purpose: 'write', alg: 'EdDSA' }],
     })
     const forgedAbort = await attackerIdentity.signToken({
       payload: {
@@ -611,8 +612,9 @@ describe('peer4 handshake integration', () => {
 
     const clientBIdentity = await createIdentity({
       keys: [
-        { purpose: 'sig', alg: 'EdDSA' },
+        { purpose: 'write', alg: 'EdDSA' },
         { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
     const clientBShortForm = getPeer4ShortForm(clientBIdentity.id)
@@ -737,8 +739,9 @@ describe('peer4 handshake integration', () => {
 
     const clientBIdentity = await createIdentity({
       keys: [
-        { purpose: 'sig', alg: 'EdDSA' },
+        { purpose: 'write', alg: 'EdDSA' },
         { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
       ],
     })
     const clientBShortForm = getPeer4ShortForm(clientBIdentity.id)

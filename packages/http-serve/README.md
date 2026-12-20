@@ -86,3 +86,5 @@ Only arriving chunks consume this budget. An excess body is cancelled immediatel
 Bodies exceeding the per-request limit still receive HTTP 413.
 A body with no new chunk within `requestTimeoutMs` (30 seconds by default) is cancelled with HTTP 408.
 Client abort and bridge disposal cancel active readers and release their budgets.
+
+Signed request and response bodies, including SSE data, use compact token strings. See the [signed wire format](../transport/README.md#signed-wire-messages) for the reserved `x.y.z` string rule and post-signing mutation errors.

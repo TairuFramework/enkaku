@@ -45,6 +45,10 @@
     "@sozai/stream": "catalog:",
     "eventsource-parser": "catalog:"
   },
+  "devDependencies": {
+    "@enkaku/client": "workspace:^",
+    "@kokuin/token": "catalog:"
+  },
   "publishConfig": {
     "access": "public"
   }

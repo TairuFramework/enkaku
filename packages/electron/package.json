@@ -47,9 +47,11 @@
     "@enkaku/client": "workspace:^",
     "@enkaku/protocol": "workspace:^",
     "@enkaku/server": "workspace:^",
-    "@enkaku/transport": "workspace:^"
+    "@enkaku/transport": "workspace:^",
+    "@sozai/log": "catalog:"
   },
   "devDependencies": {
+    "@kokuin/token": "catalog:",
     "electron": "catalog:",
     "vitest": "catalog:"
   },

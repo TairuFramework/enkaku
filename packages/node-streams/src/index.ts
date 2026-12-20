@@ -1,5 +1,5 @@
 import { Readable, Writable } from 'node:stream'
-import { Transport } from '@enkaku/transport'
+import { encodeMessage, parseMessage, Transport } from '@enkaku/transport'
 import { createPipe, type FromJSONLinesOptions, fromJSONLines, toJSONLines } from '@sozai/stream'
 
 export type Streams = { readable: Readable; writable: Writable }
@@ -18,11 +18,16 @@ export async function createTransportStream<R, W>(
   const streams = await Promise.resolve(typeof source === 'function' ? source() : source)
 
   const input = Readable.toWeb(streams.readable) as ReadableStream<Uint8Array | string>
-  const readable = input.pipeThrough(fromJSONLines<R>(streamOptions))
+  const readable = input.pipeThrough(
+    fromJSONLines<R>({
+      ...streamOptions,
+      decode: (text) => parseMessage<R>(text, streamOptions.decode),
+    }),
+  )
 
   const pipe = createPipe<W>()
   pipe.readable
-    .pipeThrough(toJSONLines())
+    .pipeThrough(toJSONLines<W>((message) => JSON.stringify(encodeMessage(message))))
     .pipeTo(Writable.toWeb(streams.writable))
     .catch((cause) => {
       onWriteError?.(cause instanceof Error ? cause : new Error(String(cause)))

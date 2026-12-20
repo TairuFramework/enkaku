@@ -146,3 +146,5 @@ export class DirectTransports<ToClient, ToServer> extends Disposer {
     return this.#server
   }
 }
+
+export { decodeMessage, encodeMessage, type MessageDecoder, parseMessage } from './wire.js'
