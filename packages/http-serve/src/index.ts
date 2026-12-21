@@ -471,20 +471,18 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             return Response.json({ error: 'Duplicate request ID' }, { headers, status: 409 })
           }
           const response = defer<Response>()
-          inflight.set(rid, { type: 'request', headers, ...response })
+          const entry: InflightRequest = { type: 'request', headers, ...response }
+          inflight.set(rid, entry)
 
           const timer = setTimeout(() => {
-            const entry = inflight.get(rid)
-            if (entry != null && entry.type === 'request') {
-              entry.resolve(
-                Response.json(
-                  { error: 'Request timeout' },
-                  { headers: entry.headers, status: 504 },
-                ),
-              )
-              inflight.delete(rid)
-              inflightTimers.delete(rid)
+            if (inflight.get(rid) !== entry) {
+              return
             }
+            entry.resolve(
+              Response.json({ error: 'Request timeout' }, { headers: entry.headers, status: 504 }),
+            )
+            inflight.delete(rid)
+            inflightTimers.delete(rid)
           }, requestTimeoutMs)
           if (typeof timer === 'object' && 'unref' in timer) {
             timer.unref()
@@ -494,8 +492,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           request.signal.addEventListener(
             'abort',
             () => {
-              const entry = inflight.get(rid)
-              if (entry == null || entry.type !== 'request') {
+              if (inflight.get(rid) !== entry) {
                 return
               }
               const pendingTimer = inflightTimers.get(rid)
