@@ -233,6 +233,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         methods: params.methods,
       })
     } catch (cause) {
+      if (disposer.signal.aborted) return
       const error = new HandlerError({
         cause,
         code: ErrorCodes.ACCESS_DENIED,
@@ -253,6 +254,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         void disposer.dispose()
         return
       }
+      if (disposer.signal.aborted) return
       if (!result.ok) {
         rejectReplay(rid, message.payload)
         return

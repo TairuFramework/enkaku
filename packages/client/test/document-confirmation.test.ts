@@ -32,7 +32,6 @@ async function setup(
     []
   const servers: Array<Server<Protocol>> = []
   const twoWritten = defer<void>()
-  const abortWritten = defer<void>()
   const streamDone = defer<void>()
   function connect() {
     const transports = new DirectTransports<
@@ -44,7 +43,6 @@ async function setup(
       types.push(message.payload.typ)
       issuers.push('iss' in message.payload ? message.payload.iss : undefined)
       await write(message)
-      if (message.payload.typ === 'abort') abortWritten.resolve()
       if (issuers.length === 2) twoWritten.resolve()
     }
     pairs.push(transports)
@@ -106,7 +104,6 @@ async function setup(
     serve,
     twoWritten,
     streamDone,
-    abortWritten,
   }
 }
 
@@ -179,7 +176,7 @@ describe('peer document confirmation', () => {
 test.each(['event', 'request', 'abort'])(
   'handles transport replacement while signing an outgoing %s',
   async (kind) => {
-    const { client, identity, types, issuers, transports, serve, abortWritten } = await setup()
+    const { client, identity, types, issuers, transports, serve } = await setup()
     serve(transports)
     await client.request('echo')
     await client.request('echo')
@@ -212,10 +209,9 @@ test.each(['event', 'request', 'abort'])(
     resume.resolve()
     await pending
     if (kind !== 'event') {
-      await abortWritten.promise
       await expect(client.request('echo')).resolves.toBe('ok')
     }
-    expect(types.slice(2)).toEqual(kind === 'event' ? ['event'] : ['abort', 'request'])
+    expect(types.slice(2)).toEqual(kind === 'event' ? ['event'] : ['request'])
     expect(issuers.slice(2)).toEqual(types.slice(2).map(() => identity.longForm))
   },
 )

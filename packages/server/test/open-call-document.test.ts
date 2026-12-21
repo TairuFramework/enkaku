@@ -1,5 +1,6 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
+import { nobleCrypto } from '@kokuin/crypto'
 import {
   createIdentity,
   type DIDCache,
@@ -67,7 +68,9 @@ async function setup(onInvocation?: InvocationHook) {
     started.resolve(signal)
     return new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('done')))
   }
+  const verify = vi.fn(nobleCrypto.verify)
   const server = serve<Protocol>({
+    crypto: { ...nobleCrypto, verify },
     identity,
     cache,
     onInvocation,
@@ -152,6 +155,7 @@ async function setup(onInvocation?: InvocationHook) {
     response,
     abort,
     checked,
+    verify,
     started: started.promise,
   }
 }
@@ -348,22 +352,35 @@ test.each(['send', 'abort'] as const)(
   },
 )
 
-test('disposal aborts the handler while a send replay check is pending', async () => {
-  const { server, write, checked, started } = await setup()
+test.each([
+  ['send', 'accepted'],
+  ['send', 'refused'],
+  ['abort', 'refused'],
+  ['send', 'invalid'],
+  ['abort', 'invalid'],
+] as const)('disposal during %s verification ignores a late %s result', async (typ, outcome) => {
+  const { server, transport, write, checked, verify, started } = await setup()
   await write({ typ: 'channel' })
   const signal = await started
   const gate = Promise.withResolvers<boolean>()
   const entered = Promise.withResolvers<void>()
-  checked.mockImplementationOnce(() => {
+  const check = outcome === 'invalid' ? verify : checked
+  check.mockImplementationOnce(() => {
     entered.resolve()
     return gate.promise
   })
-  await write({ typ: 'send', val: 1 })
+  await write({ typ, val: 1 })
   await entered.promise
   try {
     await server.dispose()
     expect(signal.aborted).toBe(true)
   } finally {
-    gate.resolve(true)
+    gate.resolve(outcome === 'accepted')
   }
+  const writes = vi.spyOn(transport, 'write')
+  const errors = vi.fn()
+  server.events.on('handlerError', errors)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect.soft(errors).not.toHaveBeenCalled()
+  expect(writes).not.toHaveBeenCalled()
 })

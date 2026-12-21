@@ -186,6 +186,7 @@ type RequestController<Result> = AbortController &
     resend?: string
     handoff?: Promise<void>
     opened?: boolean
+    writeFailed?: boolean
     resent?: boolean
     abortSignal?: AbortSignal
     readonly settled: boolean
@@ -887,9 +888,10 @@ export class Client<
           : payload,
         finalHeader,
       )
+      if (payload.typ === 'send' && owner?.writeFailed) return
       const beforeAbort = payload.typ === 'send' && owner?.abortSignal != null
       if (owner?.settled && payload.typ !== 'abort' && !beforeAbort) return
-      if ((owner?.opened || owner?.resent) && transport !== this.#transport) return
+      if (owner?.abortSignal != null && transport !== this.#transport) return
       if (this.signal.aborted) throw new Error('Client aborted', { cause: this.signal.reason })
     } while (transport !== this.#transport)
     if (selectedRequest) {
@@ -930,7 +932,9 @@ export class Client<
         }
       },
       onFailure: (error) => {
-        if (owner != null && !owner.settled) {
+        if (owner == null) return
+        owner.writeFailed = true
+        if (!owner.settled) {
           owner.abort(error)
         }
       },

@@ -79,13 +79,13 @@ async function setup(params: Partial<ClientParams<Protocol>> = {}) {
     })
     await transport.server.write(reply)
   }
-  function hold() {
+  function hold(typ = 'request') {
     const started = defer<void>()
     const release = defer<void>()
     const sign = identity.signToken.bind(identity)
     identity.signToken = async (params) => {
-      const token = await sign(params)
-      if (token.payload.typ === 'request') {
+      const token = await sign({ ...params, yield: false })
+      if (token.payload.typ === typ) {
         started.resolve()
         await release.promise
       }
@@ -321,3 +321,43 @@ test('queued sends stay off a replacement transport', async () => {
   await Promise.all(sends)
   expect(f.replaced).not.toHaveBeenCalled()
 })
+
+test('a failed opening write stops queued sends', async () => {
+  const f = await setup()
+  const opening = defer<void>()
+  f.writes.mockReturnValueOnce(opening.promise).mockResolvedValue(undefined)
+  const hold = f.hold('send')
+  const channel = f.client.createChannel('chat')
+  const failure = new Error('opening failed')
+  const rejected = expect(channel).rejects.toBe(failure)
+  const sends = [channel.send('one'), channel.send('two')]
+  await hold.started
+  opening.reject(failure)
+  await rejected
+  hold.release.resolve()
+  await Promise.all(sends)
+  expect(f.writes.mock.calls.filter(([m]) => m.payload.typ === 'send')).toHaveLength(0)
+})
+
+test.each(['channel', 'stream', 'request'])(
+  'replacement during %s signing gets nothing for the aborted call',
+  async (typ) => {
+    const f = await setup()
+    const hold = f.hold(typ)
+    const call =
+      typ === 'channel'
+        ? f.client.createChannel('chat')
+        : typ === 'stream'
+          ? f.client.createStream('watch')
+          : f.client.request('echo')
+    const rejected = expect(call).rejects.toBe('TransportDisposed')
+    await hold.started
+    const replaced = f.client.events.once('transportReplaced')
+    await f.transport.client.dispose()
+    await replaced
+    hold.release.resolve()
+    await rejected
+    await f.client.sendEvent('notify')
+    expect(f.replaced.mock.calls.map(([m]) => m.payload.typ)).toEqual(['event'])
+  },
+)
