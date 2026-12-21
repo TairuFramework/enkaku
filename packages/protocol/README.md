@@ -34,3 +34,4 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 | `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
 | `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
 | `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK15` | `ErrorCodes.DOCUMENT_MISSING` | The server does not hold the identity document of the request's sender. The client resends the request once with the full document |
