@@ -24,7 +24,7 @@ export class MemoryReplayCache implements ReplayCache {
   checkAndRecord(key: string, expiresAt: number): boolean {
     const now = this.#now()
     const existing = this.#entries.get(key)
-    if (existing != null && existing > now) {
+    if (existing != null && existing >= now) {
       return false
     }
     this.#entries.delete(key)
@@ -36,7 +36,7 @@ export class MemoryReplayCache implements ReplayCache {
   #evict(now: number): void {
     if (this.#entries.size <= this.#maxEntries) return
     for (const [key, exp] of this.#entries) {
-      if (exp <= now) this.#entries.delete(key)
+      if (exp < now) this.#entries.delete(key)
       if (this.#entries.size <= this.#maxEntries) return
     }
     while (this.#entries.size > this.#maxEntries) {
