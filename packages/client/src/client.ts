@@ -18,7 +18,7 @@ import type {
 } from '@enkaku/protocol'
 import { ErrorCodes } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
-import { createUnsignedToken, type Identity, isSigningIdentity } from '@kokuin/token'
+import { createUnsignedToken, type Identity, isSigningIdentity, normalizeDID } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { toB64U } from '@sozai/codec'
 import { EventEmitter } from '@sozai/event'
@@ -162,6 +162,11 @@ export type AnyRequestArguments =
   | [config?: RequestOptions & { param?: never }]
   | [config: RequestOptions & { param: unknown }]
 
+type Resend = {
+  payload: Record<string, unknown>
+  header?: AnyHeader
+}
+
 type RequestController<Result> = AbortController &
   RequestMeta & {
     result: Promise<Result>
@@ -172,6 +177,8 @@ type RequestController<Result> = AbortController &
     written: boolean
     verifyReply: boolean
     requestJTI?: string
+    resend?: Resend
+    resent?: boolean
     abortSignal?: AbortSignal
     readonly settled: boolean
   }
@@ -198,6 +205,7 @@ function createController<T>(
   const finish = () => {
     if (done) return
     done = true
+    controller.resend = undefined
     onDone?.()
   }
   const controller = Object.assign(new AbortController(), params, {
@@ -279,7 +287,7 @@ type GetCreateMessageParams = {
   aud?: string
   getRandomID: () => string
   now?: () => number
-  embedLongForm?: () => boolean | undefined
+  embedLongForm: (type: string) => boolean | undefined
   omitSignedData?: boolean
 }
 
@@ -290,22 +298,31 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   now = Date.now,
   embedLongForm,
   omitSignedData,
-}: GetCreateMessageParams): CreateMessage<Protocol> {
+}: GetCreateMessageParams): {
+  createMessage: CreateMessage<Protocol>
+  resign?: (resend: Resend) => Promise<unknown>
+} {
   if (identity == null) {
-    return (payload, header) => createUnsignedToken({ payload, header })
+    return { createMessage: (payload, header) => createUnsignedToken({ payload, header }) }
   }
 
   const identityPromise = Promise.resolve(identity)
   void identityPromise.catch(() => {})
-  const createToken = (payload: Record<string, unknown>, header?: AnyHeader) => {
+  const sign = (
+    { payload, header }: Resend,
+    type: AnyClientPayloadOf<Protocol>['typ'] | 'resend',
+  ) => {
     return identityPromise.then(async (id) => {
       if (!isSigningIdentity(id)) {
         throw new Error('Identity does not support signing')
       }
       const token = await id.signToken<Record<string, unknown>>({
-        payload: { jti: getRandomID(), iat: Math.floor(now() / 1000), ...payload },
+        payload:
+          type === 'resend'
+            ? payload
+            : { jti: getRandomID(), iat: Math.floor(now() / 1000), ...payload },
         header,
-        embedLongForm: embedLongForm?.(),
+        embedLongForm: type === 'resend' ? true : embedLongForm(type),
       })
       if (omitSignedData) {
         const { data: _data, ...message } = token
@@ -315,9 +332,12 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
     })
   }
 
-  return (
-    aud ? (payload, header) => createToken({ aud, ...payload }, header) : createToken
-  ) as CreateMessage<Protocol>
+  const createMessage: CreateMessage<Protocol> = (payload, header) => {
+    return sign({ payload: aud ? { aud, ...payload } : payload, header }, payload.typ) as Promise<
+      AnyClientMessageOf<Protocol>
+    >
+  }
+  return { createMessage, resign: (resend) => sign(resend, 'resend') }
 }
 
 type AssertAvailableIDParams = {
@@ -366,6 +386,7 @@ export class Client<
     }
   >()
   #createMessage: CreateMessage<Protocol>
+  #resign?: (resend: Resend) => Promise<unknown>
   #runtime: Runtime
   #spans: Record<string, Span> = Object.create(null)
   // biome-ignore lint/suspicious/noConfusingVoidType: return type
@@ -410,14 +431,21 @@ export class Client<
       }
     }
     this.#runtime = params.runtime ?? createRuntime()
-    this.#createMessage = getCreateMessage<Protocol>({
+    const { createMessage, resign } = getCreateMessage<Protocol>({
       identity: params.identity,
-      aud: params.serverID,
+      aud: params.serverID == null ? undefined : normalizeDID(params.serverID),
       getRandomID: this.#runtime.getRandomID,
       now: params.now,
-      embedLongForm: () => params.embedLongForm ?? (this.#serverConfirmed ? undefined : true),
+      embedLongForm: (type) => {
+        if (params.embedLongForm != null) return params.embedLongForm
+        if (type === 'send') return this.#serverID == null ? undefined : false
+        if (type === 'request' || type === 'abort') return this.#serverConfirmed ? undefined : true
+        return true
+      },
       omitSignedData: params.omitSignedData,
     })
+    this.#createMessage = createMessage
+    this.#resign = resign
     this.#handleTransportDisposed = params.handleTransportDisposed
     this.#handleTransportError = params.handleTransportError
     this.#logger =
@@ -587,6 +615,29 @@ export class Client<
           continue
         }
 
+        const resend = controller.resend
+        if (
+          msg.payload.typ === 'error' &&
+          msg.payload.code === ErrorCodes.DOCUMENT_MISSING &&
+          controller.type === 'request' &&
+          !controller.settled &&
+          controller.abortSignal == null &&
+          this.#resign != null &&
+          typeof resend?.payload.jti === 'string' &&
+          typeof resend.payload.iat === 'number'
+        ) {
+          const rid = msg.payload.rid
+          if (controller.resent) {
+            controller.error(RequestError.fromPayload(msg.payload))
+            delete this.#controllers[rid]
+          } else {
+            this.#serverConfirmed = false
+            controller.resent = true
+            void this.#resend({ rid, controller, transport, signed: this.#resign(resend) })
+          }
+          continue
+        }
+
         if (controller.verifyReply && this.#serverID != null) {
           const rid = msg.payload.rid
           let settling = false
@@ -721,6 +772,44 @@ export class Client<
     }
   }
 
+  async #resend({
+    rid,
+    controller,
+    transport,
+    signed,
+  }: {
+    rid: string
+    controller: AnyClientController
+    transport: ClientTransportOf<Protocol>
+    signed: Promise<unknown>
+  }): Promise<void> {
+    const onFailure = (error: Error) => {
+      if (!controller.settled) controller.abort(error)
+    }
+    try {
+      const message = await signed
+      if (
+        controller.settled ||
+        controller.abortSignal != null ||
+        this.signal.aborted ||
+        this.#transport !== transport ||
+        this.#controllers[rid] !== controller
+      ) {
+        return
+      }
+      await safeWrite({
+        transport: transport as WriteTarget,
+        message,
+        rid,
+        events: this.#events,
+        signal: this.signal,
+        onFailure,
+      })
+    } catch (cause) {
+      onFailure(cause instanceof Error ? cause : new Error('Request resend failed', { cause }))
+    }
+  }
+
   async #write({ payload, header, rid, owner }: WriteParams<Protocol>): Promise<void> {
     if (this.signal.aborted) {
       throw new Error('Client aborted', { cause: this.signal.reason })
@@ -741,6 +830,8 @@ export class Client<
         finalHeader,
       )
       if (owner?.settled && payload.typ !== 'abort') return
+      // A replacement must not receive the abort generated while tearing down a recovering call.
+      if (owner?.resent && transport !== this.#transport) return
       if (this.signal.aborted) throw new Error('Client aborted', { cause: this.signal.reason })
     } while (transport !== this.#transport)
     if (selectedRequest) {
@@ -748,6 +839,10 @@ export class Client<
         throw new Error('Signed request challenge does not match')
       }
       owner.requestJTI = challenge
+    }
+    if (owner != null && payload.typ === 'request' && 'iss' in message.payload) {
+      const { iss: _iss, ...claims } = message.payload
+      owner.resend = { payload: claims, header: finalHeader }
     }
     await safeWrite({
       transport: transport as WriteTarget,
