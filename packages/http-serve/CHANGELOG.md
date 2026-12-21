@@ -1,5 +1,11 @@
 # @enkaku/http-serve
 
+## 0.23.8
+
+### Patch Changes
+
+- Send identity documents only until the other side holds them, and recover when a server has lost one. Clients and servers must upgrade together.
+
 ## 0.23.7
 
 ### Patch Changes

@@ -50,6 +50,10 @@
   dir: packages/client
   intents:
     - rpc-key-purpose
+"@enkaku/client@0.23.16":
+  dir: packages/client
+  intents:
+    - short-identity-documents
 "@enkaku/client@0.23.2":
   dir: packages/client
   intents:
@@ -167,6 +171,10 @@
   intents:
     - client-reply-failures
     - compact-signed-wire
+"@enkaku/http-serve@0.23.8":
+  dir: packages/http-serve
+  intents:
+    - short-identity-documents
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -230,6 +238,10 @@
     - kokuin-0-9
     - peer4-xwing-did-bound
     - signed-replies
+"@enkaku/protocol@0.23.8":
+  dir: packages/protocol
+  intents:
+    - short-identity-documents
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -307,6 +319,10 @@
   dir: packages/server
   intents:
     - rpc-key-purpose
+"@enkaku/server@0.23.13":
+  dir: packages/server
+  intents:
+    - short-identity-documents
 "@enkaku/server@0.23.3":
   dir: packages/server
   intents:
