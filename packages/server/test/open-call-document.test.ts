@@ -1,0 +1,319 @@
+import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
+import { DirectTransports } from '@enkaku/transport'
+import {
+  createIdentity,
+  type DIDCache,
+  type DIDDoc,
+  normalizeDID,
+  randomIdentity,
+} from '@kokuin/token'
+import { expect, onTestFinished, test, vi } from 'vitest'
+
+import { type InvocationHook, MemoryReplayCache, serve } from '../src/index.js'
+
+const protocol = {
+  request: { type: 'request', result: { type: 'string' } },
+  stream: { type: 'stream', receive: { type: 'string' }, result: { type: 'string' } },
+  channel: {
+    type: 'channel',
+    send: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+    receive: { type: 'string' },
+    result: { type: 'string' },
+  },
+} as const satisfies ProtocolDefinition
+type Protocol = typeof protocol
+
+function createClearableCache(): { cache: DIDCache; clear: () => void } {
+  const docs = new Map<string, DIDDoc>()
+  return {
+    cache: {
+      get: (shortForm) => docs.get(shortForm),
+      set: ({ shortForm, doc }) => {
+        docs.set(shortForm, doc)
+      },
+    },
+    clear: () => docs.clear(),
+  }
+}
+
+function createClientIdentity() {
+  return createIdentity({
+    keys: [
+      { purpose: 'write', alg: 'EdDSA' },
+      { purpose: 'kem', alg: 'X-Wing' },
+      { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+    ],
+  })
+}
+
+async function setup(onInvocation?: InvocationHook) {
+  const identity = randomIdentity()
+  const sender = await createClientIdentity()
+  const { cache, clear } = createClearableCache()
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const { client } = transports
+  const replay = new MemoryReplayCache({})
+  const checked = vi.spyOn(replay, 'checkAndRecord')
+  const started = Promise.withResolvers<AbortSignal>()
+  const values = new TransformStream<unknown, unknown>()
+  const reader = values.readable.getReader()
+  const writer = values.writable.getWriter()
+  function waitForAbort({ signal }: { signal: AbortSignal }) {
+    started.resolve(signal)
+    return new Promise<string>((resolve) => signal.addEventListener('abort', () => resolve('done')))
+  }
+  const server = serve<Protocol>({
+    identity,
+    cache,
+    onInvocation,
+    transport: transports.server,
+    handlers: {
+      request: (ctx) => (ctx.message.payload.rid.startsWith('result') ? 'ok' : waitForAbort(ctx)),
+      stream: waitForAbort,
+      channel: async ({ signal, readable }) => {
+        started.resolve(signal)
+        for await (const value of readable) await writer.write(value)
+        return 'done'
+      },
+    },
+    limits: { maxConcurrentHandlers: 1 },
+    accessRules: { '*': { allow: true } },
+    replay: { cache: replay },
+  })
+  const failed = Promise.withResolvers<string>()
+  server.events.on('handlerError', ({ error, messageType }) => {
+    if (messageType === 'send') failed.resolve(error.code)
+  })
+  onTestFinished(async () => {
+    await reader.cancel()
+    await server.dispose()
+    await transports.dispose()
+  })
+  type Input = {
+    typ: keyof Protocol | 'send' | 'abort'
+    rid?: string
+    val?: unknown
+    full?: boolean
+    other?: boolean
+  }
+  async function write({
+    typ,
+    rid = 'call',
+    val,
+    full = typ !== 'send' && typ !== 'abort',
+    other,
+  }: Input) {
+    const signer = other ? randomIdentity() : sender
+    const token = (await signer.signToken({
+      embedLongForm: full,
+      payload: {
+        typ,
+        rid,
+        prc: typ === 'send' ? 'channel' : typ,
+        aud: identity.id,
+        iat: Math.floor(Date.now() / 1000),
+        jti: crypto.randomUUID(),
+        val,
+      },
+    })) as AnyClientMessageOf<Protocol>
+    await client.write(token)
+    return token
+  }
+  async function receive() {
+    return Promise.race([reader.read().then(({ value }) => value), failed.promise])
+  }
+  async function response() {
+    return (await client.read()).value?.payload
+  }
+  async function abort() {
+    const signal = await started.promise
+    const aborted = new Promise<string>((resolve) =>
+      signal.addEventListener('abort', () => resolve('aborted')),
+    )
+    const failure = server.events.once('handlerError').then(({ error }) => error.code)
+    await write({ typ: 'abort' })
+    expect(await Promise.race([aborted, failure])).toBe('aborted')
+    expect(signal.aborted).toBe(true)
+  }
+  return {
+    server,
+    transport: transports.server,
+    client,
+    cache,
+    clear,
+    sender,
+    write,
+    receive,
+    response,
+    abort,
+    checked,
+    started: started.promise,
+  }
+}
+
+test('a send arrives after the opener document is dropped', async () => {
+  const { write, receive, clear, started, server } = await setup()
+  const errors = vi.fn()
+  server.events.on('handlerError', errors)
+  await write({ typ: 'channel' })
+  await started
+  await write({ typ: 'send', val: 'first' })
+  expect(await receive()).toBe('first')
+  clear()
+  await write({ typ: 'send', val: 'later' })
+  expect(await receive()).toBe('later')
+  expect(errors).not.toHaveBeenCalled()
+})
+
+test.each(['channel', 'stream', 'request'] as const)(
+  'an abort of a %s works after the opener document is dropped',
+  async (typ) => {
+    const { write, started, clear, abort } = await setup()
+    await write({ typ })
+    await started
+    clear()
+    await abort()
+  },
+)
+
+test('a document dropped before the handler starts is still held', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const { cache, sender, write, clear, receive, checked } = await setup(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  await cache.set({ shortForm: normalizeDID(sender.id), doc: sender.doc })
+  await write({ typ: 'channel', full: false })
+  await entered.promise
+  clear()
+  await write({ typ: 'send', val: 'early' })
+  try {
+    await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(2))
+  } finally {
+    gate.resolve()
+  }
+  expect(await receive()).toBe('early')
+})
+
+test('a refused duplicate does not let a send overtake the invocation hook', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const { write, client, response, receive, checked, clear } = await setup(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  const channel = await write({ typ: 'channel' })
+  await entered.promise
+  try {
+    await client.write(channel)
+    expect(await response()).toMatchObject({ code: 'EK09' })
+    clear()
+    await write({ typ: 'send', val: 'early' })
+    await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(3))
+  } finally {
+    gate.resolve()
+  }
+  await write({ typ: 'send', val: 'late' })
+  expect(await receive()).toBe('early')
+})
+
+test('messages sent before the opener is verified keep their order', async () => {
+  const { cache, write, receive } = await setup()
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const store = cache.set
+  cache.set = async (entry) => {
+    entered.resolve()
+    await gate.promise
+    await store(entry)
+  }
+  await write({ typ: 'channel' })
+  await entered.promise
+  for (const val of [1, 2, 3]) await write({ typ: 'send', val })
+  gate.resolve()
+  expect(await Promise.all([receive(), receive(), receive()])).toEqual([1, 2, 3])
+})
+
+test('a refused duplicate ID leaves the running call abortable', async () => {
+  const { write, started, client, response, clear, abort } = await setup()
+  const request = await write({ typ: 'request' })
+  await started
+  await client.write(request)
+  expect(await response()).toMatchObject({ code: 'EK09' })
+  clear()
+  await abort()
+})
+
+test('a handler limit refusal for the same ID leaves the running call abortable', async () => {
+  const { write, started, response, clear, abort } = await setup()
+  await write({ typ: 'request' })
+  await started
+  await write({ typ: 'request' })
+  expect(await response()).toMatchObject({ code: 'EK04' })
+  clear()
+  await abort()
+})
+
+test('nothing is kept for finished calls', async () => {
+  const { write, server, response, clear } = await setup(({ rid }) => {
+    if (rid?.startsWith('reject')) throw new Error('rejected')
+  })
+  const ids: Array<string> = []
+  for (let i = 0; i < 25; i++) {
+    const result = `result${i}`
+    const abort = `abort${i}`
+    const reject = `reject${i}`
+    const limit = `limit${i}`
+    ids.push(result, abort, reject, limit)
+    const ended = server.events.once('handlerEnd')
+    await write({ typ: 'request', rid: result })
+    expect(await response()).toMatchObject({ typ: 'result', rid: result })
+    await ended
+    const running = server.events.once('handlerStart')
+    await write({ typ: 'request', rid: abort })
+    await running
+    await write({ typ: 'request', rid: limit })
+    expect(await response()).toMatchObject({ code: 'EK04', rid: limit })
+    await write({ typ: 'request', rid: reject })
+    expect(await response()).toMatchObject({ typ: 'error', rid: reject })
+    const stopped = server.events.once('handlerEnd')
+    await write({ typ: 'abort', rid: abort })
+    expect(await response()).toMatchObject({ typ: 'error', rid: abort })
+    await stopped
+  }
+  clear()
+  for (const rid of ids) {
+    await write({ typ: 'abort', rid })
+    expect(await response()).toMatchObject({ code: 'EK02', rid })
+  }
+})
+
+test('only the opener can send', async () => {
+  const { write, started, response } = await setup()
+  await write({ typ: 'channel' })
+  await started
+  await write({ typ: 'send', other: true, val: 'intruder' })
+  expect(await response()).toMatchObject({
+    code: 'EK02',
+    msg: 'Send issuer does not match channel owner',
+  })
+})
+
+test('a failing replay cache during a send disposes the server', async () => {
+  const { server, transport, write, started, checked } = await setup()
+  await write({ typ: 'channel' })
+  await started
+  checked.mockImplementationOnce(() => {
+    throw new Error('cache failed')
+  })
+  const removed = server.events.once('transportRemoved')
+  await write({ typ: 'send', val: 'failed' })
+  await transport.disposed
+  await removed
+  await server.dispose()
+  await server.disposed
+})
