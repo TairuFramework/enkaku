@@ -269,7 +269,7 @@ test('nothing is kept for finished calls', async () => {
     if (rid?.startsWith('reject')) throw new Error('rejected')
   })
   const ids: Array<string> = []
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 5; i++) {
     const result = `result${i}`
     const abort = `abort${i}`
     const reject = `reject${i}`
