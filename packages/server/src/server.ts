@@ -17,6 +17,7 @@ import {
   type DIDCache,
   type DIDResolver,
   type Identity,
+  isDIDDocumentMissingError,
   isSignedToken,
   isSigningIdentity,
   type MethodRegistry,
@@ -24,6 +25,7 @@ import {
   type SignedToken,
   type SigningIdentity,
   type Token,
+  type VerifiedToken,
   verifyToken,
 } from '@kokuin/token'
 import { DisposeInterruption, Disposer } from '@sozai/async'
@@ -771,14 +773,40 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
             throw new Error('Message is not signed')
           }
-          const verified = await verifyToken({
-            keyPurpose: 'write',
-            token: message as SignedToken,
-            cache: params.cache,
-            crypto: params.crypto,
-            resolver: params.resolver,
-            methods: params.methods,
-          })
+          const token = message as SignedToken
+          let verified: VerifiedToken
+          try {
+            verified = await verifyToken({
+              keyPurpose: 'write',
+              token,
+              cache: params.cache,
+              crypto: params.crypto,
+              resolver: params.resolver,
+              methods: params.methods,
+            })
+          } catch (cause) {
+            if (
+              message.payload.typ !== 'request' ||
+              !isDIDDocumentMissingError(cause) ||
+              cause.shortForm !== normalizeDID(token.payload.iss)
+            ) {
+              throw cause
+            }
+
+            const { rid } = message.payload
+            const error = new HandlerError({
+              code: ErrorCodes.DOCUMENT_MISSING,
+              message: 'Sender identity document missing',
+            })
+            span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
+            span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, 'document_missing')
+            span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
+            span.end()
+            logger.debug('missing sender document for request {rid}', { rid })
+            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+            return
+          }
           message = {
             header: verified.header,
             payload: verified.payload,

@@ -216,7 +216,7 @@ describe('peer4 handshake integration', () => {
     await transports.dispose()
   })
 
-  it('Scenario D: short-form without cache or resolver throws UnknownDID, surfaced as EK02', async () => {
+  it('Scenario D: short-form without cache or resolver receives EK15', async () => {
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
@@ -244,16 +244,9 @@ describe('peer4 handshake integration', () => {
       embedLongForm: false,
     })
 
-    const handlerErrorEvent = server.events.once('handlerError')
-    await transports.client.write(msg as unknown as AnyClientMessageOf<Protocol>)
-
-    const emitted = await handlerErrorEvent
-    expect(emitted).toEqual(
-      expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
-        category: 'auth',
-      }),
-    )
+    await transports.client.write(msg as AnyClientMessageOf<Protocol>)
+    const response = await transports.client.read()
+    expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK15', rid: 'r-d-1' })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
