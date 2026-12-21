@@ -28,6 +28,7 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
       (typeof signReply === 'function' ? signReply(reply.procedure) : signReply === true)
     const token = selected
       ? await identity.signToken({
+          ...(reply.shortIssuer ? { embedLongForm: false } : {}),
           payload: { ...payload, req: reply.jti, iat: Math.floor(Date.now() / 1000) },
         })
       : createUnsignedToken({ payload })

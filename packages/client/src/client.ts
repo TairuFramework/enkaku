@@ -18,7 +18,13 @@ import type {
 } from '@enkaku/protocol'
 import { ErrorCodes } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
-import { createUnsignedToken, type Identity, isSigningIdentity, normalizeDID } from '@kokuin/token'
+import {
+  createUnsignedToken,
+  type DIDDoc,
+  type Identity,
+  isSigningIdentity,
+  normalizeDID,
+} from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { toB64U } from '@sozai/codec'
 import { EventEmitter } from '@sozai/event'
@@ -38,7 +44,7 @@ import { createPipe, writeTo } from '@sozai/stream'
 
 import { RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
-import { completeReplyVerification, verifyServerReply } from './reply-verification.js'
+import { completeReplyVerification, peerDocument, verifyServerReply } from './reply-verification.js'
 import { safeWrite, type WriteTarget } from './safe-write.js'
 
 const defaultTracer = createTracer('client')
@@ -400,6 +406,7 @@ export class Client<
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
   #serverID?: string
+  #serverDocument?: DIDDoc
   #crypto?: CryptoProvider
   #serverConfirmed = false
   #verifiedServerID?: string
@@ -428,6 +435,11 @@ export class Client<
         !isSigningIdentity(params.identity)
       ) {
         throw new Error('Reply verification requires a resolved signing identity')
+      }
+      try {
+        this.#serverDocument = peerDocument(params.serverID)
+      } catch {
+        // Preserve the authentication error at reply verification for invalid configured documents.
       }
     }
     this.#runtime = params.runtime ?? createRuntime()
@@ -645,6 +657,7 @@ export class Client<
             outcome: verifyServerReply({
               message: msg as ServerMessage,
               serverID: this.#serverID,
+              document: this.#serverDocument,
               requestJTI: controller.requestJTI,
               crypto: this.#crypto,
             }),
@@ -660,8 +673,9 @@ export class Client<
                     controller.abortSignal != null))
               )
             },
-            onVerified: ({ serverID, payload }) => {
+            onVerified: ({ serverID, payload, document }) => {
               settling = true
+              this.#serverDocument ??= document
               this.#verifiedServerID = serverID
               if (payload.typ === 'error') {
                 const error = RequestError.fromPayload(payload)
@@ -826,7 +840,9 @@ export class Client<
     do {
       transport = this.#transport
       message = await this.#createMessage(
-        selectedRequest ? { ...payload, jti: challenge } : payload,
+        selectedRequest
+          ? { ...payload, jti: challenge, ...(this.#serverDocument == null ? {} : { doc: true }) }
+          : payload,
         finalHeader,
       )
       if (owner?.settled && payload.typ !== 'abort') return

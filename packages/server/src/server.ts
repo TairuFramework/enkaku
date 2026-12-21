@@ -941,6 +941,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             reply = Object.freeze({
               procedure: message.payload.prc,
               signatureVerified: true,
+              shortIssuer:
+                message.payload.doc === true &&
+                typeof verified.payload.aud === 'string' &&
+                normalizeDID(verified.payload.aud) === normalizeDID(params.serverID),
               jti: typeof verified.payload.jti === 'string' ? verified.payload.jti : undefined,
             })
           }
