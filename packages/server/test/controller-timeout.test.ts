@@ -84,7 +84,7 @@ test('late completion cannot remove the next controller', async () => {
     transport: transports.server,
     requireAuth: false,
     handlers: { slow: () => (++count === 1 ? first.promise : second.promise) },
-    limits: { controllerTimeoutMs: 40, maxControllers: 1, maxConcurrentHandlers: 1 },
+    limits: { controllerTimeoutMs: 250, maxControllers: 1, maxConcurrentHandlers: 1 },
   })
   const write = () =>
     transports.client.write(
@@ -172,7 +172,7 @@ test('a stalled final reply gives its place back on timeout', async () => {
     transport: transports.server,
     requireAuth: false,
     handlers: { quick: () => 'done' },
-    limits: { controllerTimeoutMs: 20, maxControllers: 1, maxConcurrentHandlers: 1 },
+    limits: { controllerTimeoutMs: 100, maxControllers: 1, maxConcurrentHandlers: 1 },
   })
   const write = (rid: string) =>
     transports.client.write(

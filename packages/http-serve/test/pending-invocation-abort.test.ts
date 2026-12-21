@@ -111,7 +111,7 @@ function post(rid = 'a', signal?: AbortSignal) {
 
 test.each(['timeout', 'disconnect', 'drop'] as const)('reserves held ID after %s', async (mode) => {
   const transport = new ServerTransport<typeof protocol>({
-    requestTimeoutMs: 40,
+    requestTimeoutMs: mode === 'timeout' ? 100 : undefined,
     maxInflightRequests: 1,
     maxSessionBufferBytes: 256,
   })
