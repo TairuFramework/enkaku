@@ -20,7 +20,6 @@ export type RequestCallPayload<Type extends RequestType, Procedure extends strin
   prc: Procedure
   rid: string
   prm: Params
-  /** The sender holds the receiver's identity document. */
   doc?: boolean
 }
 

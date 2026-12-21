@@ -814,7 +814,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (opener == null) gate.resolve()
       else if (opener.handler == null) release()
     })
-    // A refused duplicate must not disconnect pending delivery from the original hook.
     const prior = pending[rid]
     return prior == null ? opening : Promise.allSettled([prior, opening]).then(() => {})
   }
@@ -942,7 +941,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               jti: typeof verified.payload.jti === 'string' ? verified.payload.jti : undefined,
             })
           }
-          // Later messages need the verified document, but delivery still waits for access.
           authenticated?.(opener)
           decision = await checkClientToken(
             params.serverID,

@@ -447,9 +447,7 @@ export class Client<
       }
       try {
         this.#serverDocument = peerDocument(params.serverID)
-      } catch {
-        // Preserve the authentication error at reply verification for invalid configured documents.
-      }
+      } catch {}
     }
     this.#runtime = params.runtime ?? createRuntime()
     const { createMessage, resign } = getCreateMessage<Protocol>({
@@ -851,7 +849,6 @@ export class Client<
       return (await this.#startWrite(params))?.done
     }
 
-    // Serialize signing and handoff only. HTTP writes can stay pending until the reply.
     if (payload.typ === 'send' && (owner.settled || owner.abortSignal != null)) return
     const transport = this.#transport
     const prior = owner.handoff

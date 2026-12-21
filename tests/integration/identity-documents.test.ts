@@ -192,7 +192,6 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     client.events.on('requestError', error)
     client.events.on('transportError', error)
     server.events.on('handlerError', error)
-    // A previous connection can already have primed the signer's audience history.
     await caller.signToken({ payload: { aud: identity.id } })
     await echo('first')
     clear()
@@ -242,7 +241,6 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     async (mode) => {
       const { warm, echo, wire, requests, replies, calls, clear, write } = await setup(kind)
       const read = wire.read.bind(wire)
-      // Consume the real result so the original client call stays open.
       wire.read = async () => {
         const next = await read()
         if (
