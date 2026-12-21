@@ -47,7 +47,7 @@ function createClientIdentity() {
   })
 }
 
-async function setup(onInvocation?: InvocationHook) {
+async function setup(onInvocation?: InvocationHook, capacity = 1) {
   const identity = randomIdentity()
   const sender = await createClientIdentity()
   const { cache, clear } = createClearableCache()
@@ -84,7 +84,7 @@ async function setup(onInvocation?: InvocationHook) {
         return 'done'
       },
     },
-    limits: { maxConcurrentHandlers: 1 },
+    limits: { maxConcurrentHandlers: capacity, maxControllers: capacity === 1 ? 10 : capacity },
     accessRules: { '*': { allow: true } },
     replay: { cache: { checkAndRecord: checked } },
   })
@@ -208,15 +208,16 @@ test('a document dropped before the handler starts is still held', async () => {
 test('a refused duplicate does not let a send overtake the invocation hook', async () => {
   const entered = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
-  const { write, client, response, receive, checked, clear } = await setup(() => {
+  const { write, client, server, abort, response, receive, checked, clear } = await setup(() => {
     entered.resolve()
     return gate.promise
   })
   const channel = await write({ typ: 'channel' })
   await entered.promise
   try {
+    const refused = server.events.once('handlerError')
     await client.write(channel)
-    expect(await response()).toMatchObject({ code: 'EK09' })
+    expect((await refused).error.code).toBe('EK09')
     clear()
     await write({ typ: 'send', val: 'early' })
     await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(3))
@@ -225,6 +226,9 @@ test('a refused duplicate does not let a send overtake the invocation hook', asy
   }
   await write({ typ: 'send', val: 'late' })
   expect(await receive()).toBe('early')
+  expect(await receive()).toBe('late')
+  await abort()
+  expect(await response()).toMatchObject({ code: 'EK10' })
 })
 
 test('messages sent before the opener is verified keep their order', async () => {
@@ -245,23 +249,77 @@ test('messages sent before the opener is verified keep their order', async () =>
 })
 
 test('a refused duplicate ID leaves the running call abortable', async () => {
-  const { write, started, client, response, clear, abort } = await setup()
+  const { write, started, server, client, response, clear, abort } = await setup()
   const request = await write({ typ: 'request' })
   await started
+  const refused = server.events.once('handlerError')
   await client.write(request)
-  expect(await response()).toMatchObject({ code: 'EK09' })
+  expect((await refused).error.code).toBe('EK09')
   clear()
   await abort()
+  expect(await response()).toMatchObject({ code: 'EK10' })
 })
 
-test('a handler limit refusal for the same ID leaves the running call abortable', async () => {
-  const { write, started, response, clear, abort } = await setup()
-  await write({ typ: 'request' })
-  await started
-  await write({ typ: 'request' })
-  expect(await response()).toMatchObject({ code: 'EK04' })
-  clear()
-  await abort()
+test.each(['request', 'stream', 'channel'] as const)(
+  'duplicate %s cannot take ownership',
+  async (typ) => {
+    const { write, started, server, abort, response, clear } = await setup(undefined, 2)
+    const starts = vi.fn()
+    server.events.on('handlerStart', starts)
+    await write({ typ })
+    await started
+    const refused = Promise.race([
+      server.events.once('handlerError'),
+      server.events.once('handlerStart').then(() => {
+        throw Error('duplicate started')
+      }),
+    ])
+    await write({ typ })
+    expect((await refused).error).toMatchObject({
+      code: 'EK08',
+      message: 'Request ID already in use',
+    })
+    expect(starts).toHaveBeenCalledTimes(1)
+    clear()
+    await abort()
+    expect(await response()).toMatchObject({ code: 'EK10' })
+    const next = server.events.once('handlerStart')
+    await write({ typ: 'request', rid: 'pending' })
+    await next
+    await write({ typ: 'request', rid: 'result' })
+    expect(await response()).toMatchObject({ val: 'ok' })
+    await write({ typ: 'abort', rid: 'pending' })
+    expect(await response()).toMatchObject({ code: 'EK10', rid: 'pending' })
+  },
+)
+
+test('immediate reuse after every result', async () => {
+  const { write, response, transport, checked } = await setup()
+  const send = transport.write.bind(transport)
+  let gate = Promise.withResolvers<void>()
+  vi.spyOn(transport, 'write').mockImplementation(async (message) => {
+    const wait = gate.promise
+    await send(message)
+    await wait
+  })
+  try {
+    for (let i = 0; i < 6; i++) {
+      const previous = gate
+      gate = Promise.withResolvers<void>()
+      const verified = Promise.withResolvers<void>()
+      checked.mockImplementationOnce(() => {
+        verified.resolve()
+        return true
+      })
+      await write({ typ: 'request', rid: 'result' })
+      await verified.promise
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      previous.resolve()
+      expect(await response()).toMatchObject({ val: 'ok' })
+    }
+  } finally {
+    gate.resolve()
+  }
 })
 
 test('nothing is kept for finished calls', async () => {
@@ -293,20 +351,24 @@ test('nothing is kept for finished calls', async () => {
   }
   clear()
   for (const rid of ids) {
+    const failure = server.events.once('handlerError')
     await write({ typ: 'abort', rid })
-    expect(await response()).toMatchObject({ code: 'EK02', rid })
+    expect(await failure).toMatchObject({ error: { code: 'EK02' }, payload: { rid } })
   }
 })
 
 test('only the opener can send', async () => {
-  const { write, started, response } = await setup()
+  const { write, started, response, server, abort } = await setup()
   await write({ typ: 'channel' })
   await started
+  const failure = server.events.once('handlerError')
   await write({ typ: 'send', other: true, val: 'intruder' })
-  expect(await response()).toMatchObject({
+  expect((await failure).error).toMatchObject({
     code: 'EK02',
-    msg: 'Send issuer does not match channel owner',
+    message: 'Send issuer does not match channel owner',
   })
+  await abort()
+  expect(await response()).toMatchObject({ code: 'EK10' })
 })
 
 test('a failing replay cache during a send disposes the server', async () => {
@@ -383,4 +445,48 @@ test.each([
   await new Promise<void>((resolve) => setImmediate(resolve))
   expect.soft(errors).not.toHaveBeenCalled()
   expect(writes).not.toHaveBeenCalled()
+})
+
+test('duplicate during invocation preserves the hook signal', async () => {
+  const entered = Promise.withResolvers<AbortSignal>()
+  const gate = Promise.withResolvers<void>()
+  const hook = vi.fn(({ signal }: { signal: AbortSignal }) => {
+    entered.resolve(signal)
+    return gate.promise
+  })
+  const { write, server } = await setup(hook)
+  try {
+    await write({ typ: 'request' })
+    const signal = await entered.promise
+    const refused = vi.fn()
+    server.events.on('handlerError', refused)
+    await write({ typ: 'request' })
+    await vi.waitFor(() => expect(hook.mock.calls.length + refused.mock.calls.length).toBe(2))
+    expect(hook).toHaveBeenCalledTimes(1)
+    expect(refused.mock.calls[0]?.[0].error.code).toBe('EK08')
+    await write({ typ: 'abort' })
+    await vi.waitFor(() => expect(signal.aborted).toBe(true))
+  } finally {
+    gate.resolve()
+  }
+})
+
+test('a bad signature cannot answer a live request', async () => {
+  const { write, client, started, server, abort, response, sender } = await setup()
+  await write({ typ: 'request' })
+  await started
+  const bad = await sender.signToken({
+    payload: {
+      typ: 'request',
+      rid: 'call',
+      prc: 'request',
+      iat: Math.floor(Date.now() / 1000),
+      jti: crypto.randomUUID(),
+    },
+  })
+  const refused = server.events.once('handlerError')
+  await client.write({ ...bad, signature: 'A'.repeat(86) } as AnyClientMessageOf<Protocol>)
+  expect((await refused).error.code).toBe('EK02')
+  await abort()
+  expect(await response()).toMatchObject({ code: 'EK10' })
 })

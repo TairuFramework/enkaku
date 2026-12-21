@@ -19,6 +19,15 @@ Context stays outside the serialised message.
 The server's `onInvocation` hook receives this context through `ctx.transport`, typed as `unknown`.
 A client disconnect or session drop aborts `ctx.signal` during a pending hook and prevents subsequent handler dispatch.
 
+## Request IDs
+
+Only one running call can use a request ID (`rid`) at a time. A duplicate opening receives HTTP 409.
+With authentication enabled, a refused `send` or `abort` is reported only on the server unless it passes signature and replay checks for the live call's opener.
+
+Once the server holds a request, an HTTP timeout or disconnect reserves its ID and its place in `maxInflightRequests` until the handler finishes or the server expires its controller.
+HTTP 504 alone does not abort the handler. Other requests receive HTTP 503 when the limit is reached.
+Stream and channel admission is unchanged because reservations after a session drop last only as long as the server keeps the corresponding calls.
+
 ## SSE session ownership
 
 `HTTPSessionHandle` exposes read-only `id` and `owner` properties plus `bindOwner(did: string): void`.

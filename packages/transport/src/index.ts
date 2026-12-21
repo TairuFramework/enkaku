@@ -18,6 +18,7 @@ export type TransportType<R, W> = Disposer & {
   [Symbol.asyncIterator](): AsyncIterator<R, R | null>
   get events(): EventEmitter<TransportEvents>
   getWritable: () => WritableStream<W>
+  holdMessage?(message: unknown): (() => void) | undefined
   getMessageContext?(message: unknown): unknown
   read: () => Promise<ReadableStreamReadResult<R>>
   write: (value: W) => Promise<void>

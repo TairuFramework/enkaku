@@ -952,9 +952,24 @@ test.each(
           error: expect.objectContaining({ code: 'EK09' }),
         }),
       )
-      expect(replies).toContainEqual(
-        expect.objectContaining({ typ: 'error', rid: 'first', code: 'EK09' }),
-      )
+      expect(replies.every((reply) => reply?.typ === 'result')).toBe(true)
+      if (typ === 'send') {
+        await transports.client.write(
+          (await signer.signToken({
+            payload: {
+              typ: 'abort',
+              rid: 'first',
+              rsn: 'Close',
+              jti: crypto.randomUUID(),
+              exp: nowSeconds() + 300,
+            },
+          })) as AnyClientMessageOf<Protocol>,
+        )
+      }
+      if (replies.length === 0) replies.push((await transports.client.read()).value?.payload)
+      expect(replies).toEqual([
+        expect.objectContaining({ typ: 'result', rid: 'first', val: 'done' }),
+      ])
     }
     if (typ === 'send') {
       expect(received, mode).toEqual(distinct ? ['hello', 'hello'] : ['hello'])

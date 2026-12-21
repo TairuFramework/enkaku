@@ -3,7 +3,7 @@ import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
 import type { Logger } from '@sozai/log'
 import type { Span, Tracer } from '@sozai/otel'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import {
   type AllowContext,
@@ -643,15 +643,22 @@ describe('redactProcedures edge cases', () => {
     const deniedMessage = await denied.signToken({ payload: payload('a1') })
     await edge.transports.client.write(deniedMessage as unknown as EdgeMessage)
     const replayed = await allowed.signToken({ payload: payload('a2') })
+    const errors = vi.fn()
+    edge.server.events.on('handlerError', errors)
     await edge.transports.client.write(replayed as unknown as EdgeMessage)
     await edge.transports.client.write(replayed as unknown as EdgeMessage)
     const codes: Array<unknown> = []
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const reply = await edge.transports.client.read()
       const replyPayload = reply.value?.payload as Record<string, unknown>
       codes.push(replyPayload.typ === 'error' ? replyPayload.code : replyPayload.typ)
     }
-    expect(codes.sort()).toEqual(['EK02', 'EK09', 'result'].sort())
+    expect(codes.sort()).toEqual(['EK02', 'result'].sort())
+    await vi.waitFor(() =>
+      expect(errors).toHaveBeenCalledWith(
+        expect.objectContaining({ error: expect.objectContaining({ code: 'EK09' }) }),
+      ),
+    )
     await edge.stop()
     return edge.records
   }
@@ -762,10 +769,18 @@ describe('channel send routing', () => {
       payload: { typ: 'channel', aud: serverIdentity.id, prc: 'secretEcho', rid: 'w1', exp },
     })
     await edge.transports.client.write(open as unknown as EdgeMessage)
+    const invalid = edge.server.events.once('invalidMessage')
+    const failed = edge.server.events.once('handlerError')
     await edge.write({ typ: 'send', prc: 'plainEcho', rid: 'w1', val: { leak: SECRET } })
-    const reply = await edge.transports.client.read()
-    expect(reply.value?.payload).toEqual(expect.objectContaining({ typ: 'error', code: 'EK08' }))
+    await invalid
+    expect((await failed).error.code).toBe('EK02')
     release()
+    await edge.transports.client.write(
+      (await client.signToken({
+        payload: { typ: 'abort', rid: 'w1', exp, jti: crypto.randomUUID() },
+      })) as EdgeMessage,
+    )
+    expect((await edge.transports.client.read()).value?.payload).toMatchObject({ code: 'EK10' })
     await edge.stop()
     expect(recordsWithSecret(edge.records)).toEqual([])
   })

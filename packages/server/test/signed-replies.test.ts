@@ -468,14 +468,13 @@ describe('signed request replies', () => {
     try {
       await fixture.write(await fixture.message({ rid: 'collision' }))
       await entered.promise
+      const invalid = fixture.server.events.once('invalidMessage')
       await fixture.write(
         createUnsignedToken({
           payload: { typ: 'request', prc: 'echo', rid: 'collision', prm: 42 },
         }),
       )
-      const invalid = await fixture.read()
-      assertUnsigned(invalid)
-      expect(invalid.payload.code).toBe(ErrorCodes.INVALID_MESSAGE)
+      expect((await invalid).message).toMatchObject({ payload: { rid: 'collision' } })
       release.resolve()
       await assertSigned({
         token: await fixture.read(),
@@ -685,12 +684,17 @@ describe('unsigned reply regression guards', () => {
           await fixture.write(barrier)
           await fixture.read()
         }
+        const failure = fixture.server.events.once('handlerError')
         await fixture.write(abort)
-        const response = await fixture.read()
-        assertUnsigned(response)
-        expect(response.payload.code).toBe(
+        expect((await failure).error.code).toBe(
           trigger === 'replayed' ? ErrorCodes.REPLAY_DETECTED : ErrorCodes.ACCESS_DENIED,
         )
+        release.resolve('finished')
+        await assertSigned({
+          token: await fixture.read(),
+          issuer: fixture.identity.id,
+          payload: { typ: 'result', val: 'finished' },
+        })
       } finally {
         release.resolve('finished')
       }
