@@ -18,7 +18,7 @@ describe('access control: predicate end-to-end', () => {
     const serverIdentity = randomIdentity()
     const allowed = randomIdentity()
     const blocked = randomIdentity()
-    const allowedSet = new Set([allowed.id])
+    const allowedSet = new Set<string>([allowed.id])
 
     const handlers: ProcedureHandlers<Protocol> = {
       ping: (async () => ({ ok: true })) as RequestHandler<Protocol, 'ping'>,
