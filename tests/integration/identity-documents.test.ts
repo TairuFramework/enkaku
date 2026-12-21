@@ -309,6 +309,50 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     expect(calls).toEqual(['first', 'second', 'target'])
   })
 
+  test.each(['channel', 'send'] as const)(
+    'delivers in order with the first %s signature held',
+    async (held) => {
+      const received: Array<string> = []
+      const { caller, client, echo, requests } = await setup(kind, {
+        handlers: {
+          chat: async ({ readable }) => {
+            for await (const value of readable) {
+              received.push(value)
+              if (received.length === 2) return 'done'
+            }
+            return 'closed'
+          },
+        },
+      })
+      const entered = Promise.withResolvers<void>()
+      const gate = Promise.withResolvers<void>()
+      const sign = caller.signToken.bind(caller)
+      caller.signToken = async (params) => {
+        if (params.payload.typ === held && params.payload.val !== 'two') {
+          entered.resolve()
+          await gate.promise
+        }
+        return sign(params)
+      }
+      const channel = client.createChannel('chat')
+      const sends = [channel.send('one'), channel.send('two')]
+      await entered.promise
+      try {
+        await expect(echo('independent')).resolves.toBe('independent')
+      } finally {
+        gate.resolve()
+      }
+      await Promise.all(sends)
+      const order = requests.flatMap(({ payload }) => {
+        if (payload.typ === 'send') return [payload.val]
+        return payload.typ === 'channel' ? [payload.typ] : []
+      })
+      expect(order).toEqual(['channel', 'one', 'two'])
+      await expect(channel).resolves.toBe('done')
+      expect(received).toEqual(['one', 'two'])
+    },
+  )
+
   test('delivers immediate sends in order while the opener is waiting for cache.set', async () => {
     const values = ['one', 'two', 'three']
     const received: Array<string> = []

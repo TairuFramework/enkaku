@@ -56,7 +56,9 @@ async function setup(onInvocation?: InvocationHook) {
   >()
   const { client } = transports
   const replay = new MemoryReplayCache({})
-  const checked = vi.spyOn(replay, 'checkAndRecord')
+  const checked = vi.fn<(key: string, expiry: number) => boolean | Promise<boolean>>(
+    (key, expiry) => replay.checkAndRecord(key, expiry),
+  )
   const started = Promise.withResolvers<AbortSignal>()
   const values = new TransformStream<unknown, unknown>()
   const reader = values.readable.getReader()
@@ -81,7 +83,7 @@ async function setup(onInvocation?: InvocationHook) {
     },
     limits: { maxConcurrentHandlers: 1 },
     accessRules: { '*': { allow: true } },
-    replay: { cache: replay },
+    replay: { cache: { checkAndRecord: checked } },
   })
   const failed = Promise.withResolvers<string>()
   server.events.on('handlerError', ({ error, messageType }) => {
@@ -316,4 +318,52 @@ test('a failing replay cache during a send disposes the server', async () => {
   await removed
   await server.dispose()
   await server.disposed
+})
+
+test.each(['send', 'abort'] as const)(
+  '%s pauses reads through replay verification',
+  async (typ) => {
+    const { write, transport, checked, started, receive } = await setup()
+    await write({ typ: 'channel' })
+    await started
+    const reads = vi.spyOn(transport, 'read')
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<boolean>()
+    checked.mockImplementationOnce(() => {
+      entered.resolve()
+      return gate.promise
+    })
+    await write({ typ, val: 1 })
+    await entered.promise
+    try {
+      expect(reads).not.toHaveBeenCalled()
+    } finally {
+      gate.resolve(true)
+    }
+    if (typ === 'send') {
+      await write({ typ, val: 2 })
+      expect(await Promise.all([receive(), receive()])).toEqual([1, 2])
+    }
+    await vi.waitFor(() => expect(reads).toHaveBeenCalled())
+  },
+)
+
+test('disposal aborts the handler while a send replay check is pending', async () => {
+  const { server, write, checked, started } = await setup()
+  await write({ typ: 'channel' })
+  const signal = await started
+  const gate = Promise.withResolvers<boolean>()
+  const entered = Promise.withResolvers<void>()
+  checked.mockImplementationOnce(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  await write({ typ: 'send', val: 1 })
+  await entered.promise
+  try {
+    await server.dispose()
+    expect(signal.aborted).toBe(true)
+  } finally {
+    gate.resolve(true)
+  }
 })

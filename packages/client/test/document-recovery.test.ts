@@ -7,6 +7,14 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { Client, type ClientParams, RequestError, RequestTimeoutError } from '../src/index.js'
 
 type Protocol = {
+  update: {
+    type: 'request'
+    param: {
+      type: 'object'
+      properties: { nested: { type: 'object'; properties: { value: { type: 'string' } } } }
+    }
+    result: { type: 'string' }
+  }
   notify: { type: 'event' }
   echo: { type: 'request'; result: { type: 'string' } }
   watch: { type: 'stream'; receive: { type: 'string' } }
@@ -266,4 +274,50 @@ test.each(['jti', 'iat'])('a request signed without %s cannot be resent', async 
   await f.refuse(call.id)
   await rejected
   expect(f.writes).toHaveBeenCalledTimes(1)
+})
+
+test.each([false, true])(
+  'resends the original signed values (omitSignedData: %s)',
+  async (omitSignedData) => {
+    const f = await setup({ omitSignedData, embedLongForm: false })
+    const param = { nested: { value: 'original' } }
+    const header = { extra: { label: 'original' } }
+    const call = f.client.request('update', { param, header })
+    const first = structuredClone(await f.read())
+    param.nested.value = 'changed'
+    header.extra.label = 'changed'
+    await f.refuse(call.id)
+    const second = await f.read()
+    await f.answer(second)
+    await call
+    expect(second.payload).toEqual({ ...first.payload, iss: f.identity.longForm })
+    expect(second.header).toEqual(first.header)
+    expect('data' in second).toBe(!omitSignedData)
+  },
+)
+
+test('queued sends stay off a replacement transport', async () => {
+  const f = await setup()
+  const channel = f.client.createChannel('chat')
+  const rejected = expect(channel).rejects.toBe('TransportDisposed')
+  await f.transport.server.read()
+  const gate = defer<void>()
+  const entered = defer<void>()
+  const sign = f.identity.signToken.bind(f.identity)
+  f.identity.signToken = async (params) => {
+    if (params.payload.val === 'one') {
+      entered.resolve()
+      await gate.promise
+    }
+    return sign(params)
+  }
+  const sends = [channel.send('one'), channel.send('two')]
+  await entered.promise
+  const replaced = f.client.events.once('transportReplaced')
+  await f.transport.client.dispose()
+  await replaced
+  gate.resolve()
+  await rejected
+  await Promise.all(sends)
+  expect(f.replaced).not.toHaveBeenCalled()
 })

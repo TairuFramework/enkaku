@@ -261,27 +261,19 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     return verified
   }
 
-  function deliverInOrder<P extends LaterPayload>(
+  async function deliverInOrder<P extends LaterPayload>(
     message: ClientMessage<P>,
     deliver: (message: ClientMessage<P>, issuer?: string) => void,
-  ): void {
+  ): Promise<void> {
     const { payload } = message
     const { rid } = payload
+    const verified = params.requireAuth ? await authenticateLater(message) : undefined
+    if (disposer.signal.aborted || (params.requireAuth && verified == null)) return
+
     const prior = pending[rid]
-    // Start verification before waiting for a potentially slow invocation hook.
-    const verification = params.requireAuth ? authenticateLater(message) : undefined
-    if (prior == null && verification == null) {
-      deliver(message)
-      return
-    }
-    const run = async () => {
+    const run = () => {
       try {
-        if (verification == null) {
-          deliver(message)
-        } else {
-          const verified = await verification
-          if (verified != null) deliver(verified as ClientMessage<P>, verified.payload.iss)
-        }
+        deliver(verified == null ? message : (verified as ClientMessage<P>), verified?.payload.iss)
       } catch (cause) {
         if (isRedactedMessage(payload as RawPayload)) {
           logger.warn('failed to deliver {typ} message for {rid}: {name}', {
@@ -948,6 +940,8 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               jti: typeof verified.payload.jti === 'string' ? verified.payload.jti : undefined,
             })
           }
+          // Later messages need the verified document, but delivery still waits for access.
+          authenticated?.(opener)
           decision = await checkClientToken(
             params.serverID,
             params.access,
@@ -1038,7 +1032,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           }
         }
 
-        authenticated?.(opener)
         const handle = () => callback({ message, reply })
         if (params.onInvocation != null) {
           await invokeHook({
@@ -1097,7 +1090,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       switch (msg.payload.typ) {
         case 'abort': {
-          deliverInOrder(msg as ClientMessage<AbortCallPayload>, (message, abortIssuer) => {
+          await deliverInOrder(msg as ClientMessage<AbortCallPayload>, (message, abortIssuer) => {
             const abortPayload = message.payload
             const abortRID = abortPayload.rid
             const controller = controllers[abortRID]
@@ -1166,7 +1159,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
         case 'send': {
           const send = msg as ClientMessage<SendCallPayload<string, unknown>>
-          deliverInOrder(send, (message, sendIssuer) => {
+          await deliverInOrder(send, (message, sendIssuer) => {
             const sendPayload = message.payload
             const sendRID = sendPayload.rid
             const controller = controllers[sendRID] as ChannelController | undefined
@@ -1232,7 +1225,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
     }
 
-    handleNext()
+    if (!disposer.signal.aborted) handleNext()
   }
   handleNext()
 

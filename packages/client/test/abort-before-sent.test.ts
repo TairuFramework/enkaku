@@ -5,7 +5,7 @@ import type {
   ProtocolDefinition,
 } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
-import type { Identity } from '@kokuin/token'
+import { type Identity, randomIdentity } from '@kokuin/token'
 import { getLogger } from '@sozai/log'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -194,5 +194,110 @@ describe('abort before sent', () => {
     } finally {
       process.off('unhandledRejection', onRejection)
     }
+  })
+
+  test.each(['abort', 'fail'] as const)(
+    'drops queued sends when an opening cannot finish (%s)',
+    async (mode) => {
+      const identity = randomIdentity()
+      const sign = identity.signToken.bind(identity)
+      const gate = Promise.withResolvers<void>()
+      const entered = Promise.withResolvers<void>()
+      identity.signToken = async (params) => {
+        if (params.payload.typ === 'channel') {
+          entered.resolve()
+          await gate.promise
+        }
+        return sign(params)
+      }
+      const { client, payloads } = setup(undefined, { identity })
+      const call = client.createChannel('channel')
+      const sent = call.send('queued')
+      await entered.promise
+      if (mode === 'abort') {
+        const rejected = expect(call).rejects.toBe('stop')
+        call.abort('stop')
+        try {
+          await rejected
+          await vi.waitFor(() => expect(payloads).toMatchObject([{ typ: 'abort', rid: call.id }]))
+        } finally {
+          gate.resolve()
+        }
+      } else {
+        const error = new Error('opening failed')
+        const rejected = expect(call).rejects.toBe(error)
+        gate.reject(error)
+        await rejected
+      }
+      await sent
+      expect(payloads.map(({ typ }) => typ)).toEqual(mode === 'abort' ? ['abort'] : [])
+    },
+  )
+
+  test.each(['channel', 'send'] as const)(
+    'orders writes while signing the first %s',
+    async (held) => {
+      const identity = randomIdentity()
+      const sign = identity.signToken.bind(identity)
+      const gate = Promise.withResolvers<void>()
+      const entered = Promise.withResolvers<void>()
+      identity.signToken = async (params) => {
+        const token = await sign({ ...params, yield: false })
+        if (token.payload.typ === held && token.payload.val !== 'two') {
+          entered.resolve()
+          await gate.promise
+        }
+        return token
+      }
+      const { client, payloads } = setup(undefined, { identity })
+      const call = client.createChannel('channel')
+      void call.catch(() => {})
+      void call.send('one')
+      void call.send('two')
+      await entered.promise
+      const other = client.createStream('stream')
+      void other.catch(() => {})
+      await vi.waitFor(() => expect(payloads.some(({ typ }) => typ === 'stream')).toBe(true))
+      gate.resolve()
+      const order = () =>
+        payloads
+          .filter(({ typ }) => typ !== 'stream')
+          .map((p) => (p.typ === 'send' ? p.val : p.typ))
+      await vi.waitFor(() => expect(order()).toHaveLength(3))
+      expect(order()).toEqual(['channel', 'one', 'two'])
+    },
+  )
+
+  test('an abort follows queued sends even while writes are pending', async () => {
+    const identity = randomIdentity()
+    const { client, payloads } = setup(undefined, { identity })
+    const call = client.createChannel('channel')
+    const rejected = expect(call).rejects.toBe('stop')
+    await vi.waitFor(() => expect(payloads).toHaveLength(1))
+    void call.send('one')
+    void call.send('two')
+    call.abort('stop')
+    await rejected
+    await vi.waitFor(() => expect(payloads.at(-1)?.typ).toBe('abort'))
+    expect(payloads.map((p) => (p.typ === 'send' ? p.val : p.typ))).toEqual([
+      'channel',
+      'one',
+      'two',
+      'abort',
+    ])
+  })
+
+  test('a failed send signature only rejects that send', async () => {
+    const identity = randomIdentity()
+    const { client, payloads } = setup(undefined, { identity })
+    const call = client.createChannel('channel')
+    void call.catch(() => {})
+    await vi.waitFor(() => expect(payloads).toHaveLength(1))
+    const failure = new Error('signing failed')
+    vi.spyOn(identity, 'signToken').mockRejectedValueOnce(failure)
+    const rejected = expect(call.send('one')).rejects.toBe(failure)
+    void call.send('two')
+    await rejected
+    await vi.waitFor(() => expect(payloads.at(-1)).toMatchObject({ typ: 'send', val: 'two' }))
   })
 })
