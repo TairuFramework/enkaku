@@ -40,6 +40,28 @@ const protocol = {
 } as const satisfies ProtocolDefinition
 
 describe('protocol messages validation', () => {
+  test('only requests accept a boolean doc flag', () => {
+    const schema = createClientMessageSchema({
+      ...protocol,
+      'test/echo': { type: 'request', param: { type: 'number' }, result: { type: 'number' } },
+    })
+    const validator = createValidator({ ...schema, $id: 'client-doc' })
+    const accepts = (payload: Record<string, unknown>) =>
+      isType(validator, createUnsignedToken({ payload }))
+
+    const request = { typ: 'request', prc: 'test/request', rid: '1' }
+    expect(accepts({ ...request, doc: true })).toBe(true)
+    expect(accepts({ ...request, prc: 'test/echo', prm: 1, doc: true })).toBe(true)
+    expect(accepts({ ...request, doc: 'yes' })).toBe(false)
+    expect(accepts({ typ: 'stream', prc: 'test/stream', rid: '1', prm: 1, doc: true })).toBe(false)
+    expect(accepts({ typ: 'channel', prc: 'test/channel', rid: '1', prm: 1, doc: true })).toBe(
+      false,
+    )
+    expect(accepts({ typ: 'event', prc: 'test/event', data: { foo: 'bar' }, doc: true })).toBe(
+      false,
+    )
+  })
+
   test('createClientMessageSchema()', () => {
     const schema = createClientMessageSchema(protocol)
     const validator = createValidator({ ...schema, $id: 'client' })

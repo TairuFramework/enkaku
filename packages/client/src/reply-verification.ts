@@ -1,25 +1,33 @@
 import { ErrorCodes, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
+  type DIDDoc,
   type DIDResolver,
-  decodePeer4,
   encodePeer4,
+  isPeer4DID,
+  isShortPeer4DID,
   isSignedToken,
   normalizeDID,
+  validatePeer4LongForm,
   verifyToken,
 } from '@kokuin/token'
 
 import { ServerAuthenticationError } from './error.js'
 
 export type ReplyVerificationOutcome =
-  | { verified: true; serverID: string; payload: UnknownReplyPayload }
+  | { verified: true; serverID: string; payload: UnknownReplyPayload; document?: DIDDoc }
   | { verified: false; error: ServerAuthenticationError }
 
 export type VerifyServerReplyParams = {
   message: ServerMessage
   serverID: string
   requestJTI?: string
+  document?: DIDDoc
   crypto?: CryptoProvider
+}
+
+export function peerDocument(did: string): DIDDoc | undefined {
+  return isPeer4DID(did) && !isShortPeer4DID(did) ? validatePeer4LongForm(did).doc : undefined
 }
 
 export async function verifyServerReply({
@@ -27,6 +35,7 @@ export async function verifyServerReply({
   serverID,
   requestJTI,
   crypto,
+  document,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
   if (!isSignedToken(message)) {
     return {
@@ -37,13 +46,10 @@ export async function verifyServerReply({
 
   try {
     const expected = normalizeDID(serverID)
+    const doc = peerDocument(serverID) ?? document
     let resolver: DIDResolver | undefined
-    if (serverID.startsWith('did:peer:4') && expected !== serverID) {
-      const { shortForm, doc } = decodePeer4({ longForm: serverID })
-      const encoded = encodePeer4(doc)
-      if (encoded.longForm !== serverID || encoded.shortForm !== shortForm) {
-        throw new Error('Non-canonical did:peer:4 long form')
-      }
+    if (doc != null) {
+      const { shortForm } = encodePeer4(doc)
       resolver = (did) => (did === shortForm ? doc : undefined)
     }
 
@@ -77,7 +83,13 @@ export async function verifyServerReply({
       }
     }
 
-    return { verified: true, serverID: actual, payload: verified.payload }
+    const received = peerDocument(verified.payload.iss)
+    return {
+      verified: true,
+      serverID: actual,
+      payload: verified.payload,
+      ...(received == null ? {} : { document: received }),
+    }
   } catch (cause) {
     return {
       verified: false,

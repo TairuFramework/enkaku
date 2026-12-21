@@ -35,6 +35,16 @@ describe('MemoryReplayCache', () => {
     expect(cache.checkAndRecord('k1', 9_000)).toBe(true)
   })
 
+  test('evicts an expired record before one expiring now', () => {
+    let now = 1_000
+    const cache = new MemoryReplayCache({ maxEntries: 2, now: () => now })
+    cache.checkAndRecord('current', 5_000)
+    cache.checkAndRecord('expired', 4_999)
+    now = 5_000
+    cache.checkAndRecord('new', 6_000)
+    expect(cache.checkAndRecord('current', 5_000)).toBe(false)
+  })
+
   test('enforces maxEntries by evicting oldest', () => {
     const cache = new MemoryReplayCache({ maxEntries: 2, now: () => 1_000 })
     expect(cache.checkAndRecord('a', 100_000)).toBe(true)
@@ -97,6 +107,17 @@ describe('resolveReplay', () => {
 
 describe('checkReplay', () => {
   const base = { now: () => 1_000_000, exp: 1_200 }
+
+  test('a request is still a replay at the instant its record expires', async () => {
+    let now = 100_000
+    const resolved = resolveOrThrow({ now: () => now, maxAge: 10_000, leeway: 5_000 })
+    const message = makeMessage({ jti: 'j1', iat: 100 })
+    expect(await checkReplay(message, resolved)).toEqual({ ok: true })
+    now = 115_000
+    expect(await checkReplay(message, resolved)).toEqual({ ok: false, reason: 'replay_detected' })
+    now = 115_001
+    expect(await checkReplay(message, resolved)).toEqual({ ok: false, reason: 'replay_stale' })
+  })
 
   test('accepts a fresh message and rejects its replay', async () => {
     const resolved = resolveOrThrow({ now: base.now })

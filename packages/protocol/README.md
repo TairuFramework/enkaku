@@ -34,3 +34,12 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 | `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
 | `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
 | `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+
+## Missing sender document
+
+A client sends its full identity document in requests only until the server holds it. Events and the opening message of a stream or channel always carry it.
+When the server no longer holds the document of a request's sender, it answers with the unsigned error `EK15` (`ErrorCodes.DOCUMENT_MISSING`).
+The client resends that request once with the full document. A second `EK15` rejects the call with a `RequestError`.
+
+The optional `doc` flag of a request says that the client holds the server's document, so the server can sign its reply with the short identity.
+Servers from before this flag reject requests that carry it. Upgrade servers and clients together.

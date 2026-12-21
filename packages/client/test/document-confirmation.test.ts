@@ -1,13 +1,14 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { Server } from '@enkaku/server'
 import { DirectTransports } from '@enkaku/transport'
-import { createMultiKeyIdentity, randomIdentity } from '@kokuin/token'
+import { createMultiKeyIdentity, createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { Client } from '../src/client.js'
 
 const protocol = {
+  chat: { type: 'channel', send: { type: 'string' }, receive: { type: 'string' } },
   notify: { type: 'event' },
   echo: { type: 'request', result: { type: 'string' } },
   fail: { type: 'request' },
@@ -16,7 +17,9 @@ const protocol = {
 
 type Protocol = typeof protocol
 
-async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } = {}) {
+async function setup(
+  params: { serverID?: string; embedLongForm?: boolean; verifyReply?: boolean } = {},
+) {
   const identity = await createMultiKeyIdentity({
     writeSeed: crypto.getRandomValues(new Uint8Array(32)),
     authoritySeed: crypto.getRandomValues(new Uint8Array(32)),
@@ -29,7 +32,6 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
     []
   const servers: Array<Server<Protocol>> = []
   const twoWritten = defer<void>()
-  const abortWritten = defer<void>()
   const streamDone = defer<void>()
   function connect() {
     const transports = new DirectTransports<
@@ -41,7 +43,6 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
       types.push(message.payload.typ)
       issuers.push('iss' in message.payload ? message.payload.iss : undefined)
       await write(message)
-      if (message.payload.typ === 'abort') abortWritten.resolve()
       if (issuers.length === 2) twoWritten.resolve()
     }
     pairs.push(transports)
@@ -57,6 +58,7 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
       accessRules: { '*': { allow: true } },
       transports: [transports.server],
       handlers: {
+        chat: () => {},
         notify: () => {},
         echo: () => 'ok',
         fail: () => {
@@ -102,7 +104,6 @@ async function setup(params: { embedLongForm?: boolean; verifyReply?: boolean } 
     serve,
     twoWritten,
     streamDone,
-    abortWritten,
   }
 }
 
@@ -175,7 +176,7 @@ describe('peer document confirmation', () => {
 test.each(['event', 'request', 'abort'])(
   'handles transport replacement while signing an outgoing %s',
   async (kind) => {
-    const { client, identity, types, issuers, transports, serve, abortWritten } = await setup()
+    const { client, identity, types, issuers, transports, serve } = await setup()
     serve(transports)
     await client.request('echo')
     await client.request('echo')
@@ -208,10 +209,54 @@ test.each(['event', 'request', 'abort'])(
     resume.resolve()
     await pending
     if (kind !== 'event') {
-      await abortWritten.promise
       await expect(client.request('echo')).resolves.toBe('ok')
     }
-    expect(types.slice(2)).toEqual(kind === 'event' ? ['event'] : ['abort', 'request'])
+    expect(types.slice(2)).toEqual(kind === 'event' ? ['event'] : ['request'])
     expect(issuers.slice(2)).toEqual(types.slice(2).map(() => identity.longForm))
   },
 )
+
+test.each([undefined, false])(
+  'events and openings after confirmation (embedLongForm: %s)',
+  async (embedLongForm) => {
+    const { client, identity, transports, issuers } = await setup({ embedLongForm })
+    for (let i = 0; i < 3; i++) {
+      const call = client.request('echo')
+      await transports.server.read()
+      await transports.server.write(
+        createUnsignedToken({ payload: { typ: 'result', rid: call.id, val: 'ok' } }),
+      )
+      await call
+    }
+    await client.sendEvent('notify')
+    await transports.server.read()
+    client.createStream('watch')
+    await transports.server.read()
+    const channel = client.createChannel('chat')
+    await transports.server.read()
+    await channel.send('hello')
+    await transports.server.read()
+    const opening = embedLongForm === false ? identity.id : identity.longForm
+    expect(issuers.slice(-5)).toEqual([identity.id, opening, opening, opening, identity.id])
+  },
+)
+
+test.each([true, false])(
+  'channel sends before a reply (serverID configured: %s)',
+  async (configured) => {
+    const { client, identity, transports, issuers } = await setup(
+      configured ? {} : { serverID: undefined },
+    )
+    const channel = client.createChannel('chat')
+    await transports.server.read()
+    await channel.send('hello')
+    expect(issuers).toEqual([identity.longForm, configured ? identity.id : identity.longForm])
+  },
+)
+
+test('a full server ID gives a short audience', async () => {
+  const { identity: server } = await setup()
+  const { client, transports } = await setup({ serverID: server.longForm })
+  await client.sendEvent('notify')
+  expect((await transports.server.read()).value?.payload).toMatchObject({ aud: server.id })
+})

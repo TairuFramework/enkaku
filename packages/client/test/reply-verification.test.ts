@@ -18,6 +18,7 @@ import { getLogger } from '@sozai/log'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { Client, type ClientParams, RequestError, ServerAuthenticationError } from '../src/index.js'
+import { verifyServerReply } from '../src/reply-verification.js'
 
 const protocol = {
   echo: { type: 'request', result: { type: 'string' } },
@@ -54,6 +55,7 @@ function setup({ signer = randomIdentity(), ...params }: SetupParams = {}) {
     extra: Record<string, unknown> = {},
   ) {
     return signer.signToken({
+      embedLongForm: 'doc' in message.payload && message.payload.doc === true ? false : undefined,
       payload: {
         typ: 'result' as const,
         rid: message.payload.rid,
@@ -68,6 +70,17 @@ function setup({ signer = randomIdentity(), ...params }: SetupParams = {}) {
     await transports.server.write(message as AnyServerMessageOf<Protocol>)
   }
   return { client, transports, read, signed, write, signer }
+}
+
+function peerIdentity() {
+  return createIdentity({
+    keys: [
+      { purpose: 'write', alg: 'EdDSA' },
+      { purpose: 'kem', alg: 'X-Wing' },
+      { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+    ],
+    didMethod: 'peer:4',
+  })
 }
 
 describe('reply authentication', () => {
@@ -159,15 +172,49 @@ describe('reply authentication', () => {
     )
   })
 
+  test('resolves short issuers only with their own document', async () => {
+    const identity = await peerIdentity()
+    const other = await peerIdentity()
+    const payload = { typ: 'result' as const, rid: 'r', req: 'j', val: 'ok' }
+    const message = await identity.signToken({ payload, embedLongForm: false })
+    const params = { message, serverID: identity.id, requestJTI: 'j' }
+    const known = { ...params, document: identity.doc }
+    expect(await verifyServerReply(known)).toMatchObject({ verified: true })
+    const unknown = await other.signToken({ payload, embedLongForm: false })
+    for (const input of [params, { ...known, message: unknown }]) {
+      expect(await verifyServerReply(input)).toMatchObject({
+        verified: false,
+        error: { code: ErrorCodes.REPLY_INVALID_SIGNATURE },
+      })
+    }
+    const full = { ...params, message: await identity.signToken({ payload }) }
+    expect(await verifyServerReply(full)).toMatchObject({ verified: true, document: identity.doc })
+    for (const input of [
+      { ...full, requestJTI: 'wrong' },
+      { ...full, serverID: other.id },
+    ]) {
+      const outcome = await verifyServerReply(input)
+      expect(outcome.verified).toBe(false)
+      expect(outcome).not.toHaveProperty('document')
+    }
+  })
+
+  test.each(['unchecked', 'key'] as const)('omits doc for %s replies', async (kind) => {
+    const signer = await peerIdentity()
+    const fixture = setup(
+      kind === 'unchecked' ? { signer, serverID: signer.longForm, verifyReply: false } : {},
+    )
+    for (let i = 0; i < 2; i++) {
+      const call = fixture.client.request('echo')
+      const request = await fixture.read()
+      expect(request.payload).not.toHaveProperty('doc')
+      await fixture.write(await fixture.signed(request))
+      await call
+    }
+  })
+
   test('verifies normalised peer4 identities', async () => {
-    const identity = await createIdentity({
-      keys: [
-        { purpose: 'write', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X-Wing' },
-        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
-      ],
-      didMethod: 'peer:4',
-    })
+    const identity = await peerIdentity()
     const signer: SigningIdentity = {
       id: identity.id,
       alg: 'EdDSA',
@@ -179,10 +226,12 @@ describe('reply authentication', () => {
       expect(fixture.client.verifiedServerID).toBe(normalizeDID(identity.longForm))
       return value
     })
-    const reply = await fixture.signed(await fixture.read())
+    const request = await fixture.read()
+    const reply = await fixture.signed(request)
     expect(reply.payload.iss).toBe(identity.id)
     await fixture.write(reply)
     await expect(observed).resolves.toBe('ok')
+    expect(request.payload).toHaveProperty('doc', true)
   })
 
   test('sets identity before rejecting a verified error', async () => {
@@ -209,14 +258,7 @@ describe('reply authentication', () => {
   })
 
   test('rejects non-canonical configured peer4 documents', async () => {
-    const identity = await createIdentity({
-      keys: [
-        { purpose: 'write', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X-Wing' },
-        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
-      ],
-      didMethod: 'peer:4',
-    })
+    const identity = await peerIdentity()
     const document = decodeMultibase(identity.longForm.slice(identity.id.length + 1))
     const encodedDocument = encodeMultibase(new Uint8Array([...document, 32]))
     const hash = encodeMultibase(multihashSHA256(new TextEncoder().encode(encodedDocument)))
@@ -637,6 +679,7 @@ describe('verification transport lifetime', () => {
       >()
       onTestFinished(() => replacement.dispose())
       const fixture = setup({
+        signer: await peerIdentity(),
         handleTransportDisposed: () => replacement.client,
         handleTransportError: () => replacement.client,
       })
@@ -648,8 +691,17 @@ describe('verification transport lifetime', () => {
         return next
       }
       const first = fixture.client.request('echo')
-      await fixture.write(await fixture.signed(await fixture.read()))
+      const initial = await fixture.read()
+      await fixture.write(await fixture.signed(initial))
       await first
+      expect(initial.payload).not.toHaveProperty('doc')
+      const second = fixture.client.request('echo')
+      const next = await fixture.read()
+      const reply = await fixture.signed(next)
+      await fixture.write(reply)
+      await second
+      expect(reply.payload.iss).toBe(fixture.signer.id)
+      expect(next.payload).toHaveProperty('doc', true)
       expect(fixture.client.verifiedServerID).toBe(fixture.signer.id)
       const replaced = fixture.client.events.once('transportReplaced')
       const observed = replaced.then(() => expect(fixture.client.verifiedServerID).toBeUndefined())
@@ -664,6 +716,7 @@ describe('verification transport lifetime', () => {
       const call = fixture.client.request('echo')
       const request = await replacement.server.read()
       if (request.value == null) throw new Error('Missing replacement request')
+      expect(request.value.payload).toHaveProperty('doc', true)
       await replacement.server.write(
         (await fixture.signed(request.value)) as AnyServerMessageOf<Protocol>,
       )

@@ -44,6 +44,35 @@ describe('client disconnect', () => {
     expect(res.status).toBe(499)
   })
 
+  test('a late abort of an answered request leaves a new request with the same ID alone', async () => {
+    const onRequestAborted = vi.fn()
+    const bridge = createServerBridge<Protocol>({ onRequestAborted })
+    const reader = bridge.stream.readable.getReader()
+    const writer = bridge.stream.writable.getWriter()
+    const header = { typ: 'JWT', alg: 'none' } as const
+    const abort = new AbortController()
+    try {
+      const first = bridge.handleRequest(createRequestPost('r1', abort.signal))
+      await reader.read()
+      await writer.write({ header, payload: { typ: 'result', rid: 'r1', val: 'first' } })
+      expect((await first).status).toBe(200)
+
+      const second = bridge.handleRequest(createRequestPost('r1', new AbortController().signal))
+      await reader.read()
+      abort.abort()
+      await writer.write({ header, payload: { typ: 'result', rid: 'r1', val: 'second' } })
+
+      const response = await second
+      expect(response.status).toBe(200)
+      expect((await response.json()).payload.val).toBe('second')
+      expect(onRequestAborted).not.toHaveBeenCalled()
+    } finally {
+      reader.releaseLock()
+      writer.releaseLock()
+      bridge.dispose()
+    }
+  })
+
   test('emits requestAborted for every rid in a dropped session', async () => {
     const onRequestAborted = vi.fn()
     const bridge = createServerBridge({ maxSessionBufferBytes: 256, onRequestAborted })

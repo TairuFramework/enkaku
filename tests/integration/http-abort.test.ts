@@ -69,7 +69,7 @@ describe('HTTP request cancellation', () => {
 
       try {
         const controllers = Array.from({ length: 4 }, () => new AbortController())
-        const reason = new Error('cancel withheld request')
+        const reason = 'cancel withheld request'
         const calls = controllers.map((controller, param) => {
           return client.request('withheld', {
             param: param + 1,

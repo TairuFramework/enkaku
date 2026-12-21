@@ -1,3 +1,6 @@
+import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
+import { DirectTransports } from '@enkaku/transport'
+import { randomIdentity } from '@kokuin/token'
 import { EventEmitter } from '@sozai/event'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -35,6 +38,30 @@ function fakeCtx(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe('safeWrite', () => {
+  test.each([true, false])('selects embedding for shortIssuer %s', async (shortIssuer) => {
+    type Protocol = { echo: { type: 'request'; result: { type: 'string' } } }
+    const transports = new DirectTransports<
+      AnyServerMessageOf<Protocol>,
+      AnyClientMessageOf<Protocol>
+    >()
+    const identity = randomIdentity()
+    const sign = vi.spyOn(identity, 'signToken')
+    const reply = { procedure: 'echo', signatureVerified: true, jti: 'j', shortIssuer }
+    const write = safeWrite<Protocol>({
+      transport: transports.server,
+      identity,
+      signReply: true,
+      reply,
+      payload: { typ: 'result', rid: 'r', val: 'ok' },
+      ctx: { ...fakeCtx(), controllers: {}, handlers: { echo: () => 'ok' }, send: async () => {} },
+    })
+    await transports.client.read()
+    await write
+    await transports.dispose()
+    if (shortIssuer) expect(sign.mock.calls[0]?.[0]).toHaveProperty('embedLongForm', false)
+    else expect(sign.mock.calls[0]?.[0]).not.toHaveProperty('embedLongForm')
+  })
+
   test('succeeds and emits nothing on clean write', async () => {
     const transport = fakeTransport('ok') as never
     const ctx = fakeCtx()

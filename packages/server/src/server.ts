@@ -17,6 +17,7 @@ import {
   type DIDCache,
   type DIDResolver,
   type Identity,
+  isDIDDocumentMissingError,
   isSignedToken,
   isSigningIdentity,
   type MethodRegistry,
@@ -24,9 +25,10 @@ import {
   type SignedToken,
   type SigningIdentity,
   type Token,
+  type VerifiedToken,
   verifyToken,
 } from '@kokuin/token'
-import { DisposeInterruption, Disposer } from '@sozai/async'
+import { DisposeInterruption, Disposer, defer } from '@sozai/async'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -49,6 +51,7 @@ import {
 
 import type { AccessDecision, AccessRules, EncryptionPolicy } from './access-control.js'
 import { checkClientToken, resolveEncryptionPolicy } from './access-control.js'
+import { type CallOpener, verifyCallMessage } from './call-message.js'
 import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
 import { type EventMessageOf, handleEvent } from './handlers/event.js'
@@ -162,6 +165,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   const running: Record<string, Promise<void>> = Object.create(null)
   const pending: Record<string, Promise<void>> = Object.create(null)
 
+  const cache = params.cache ?? createInMemoryDIDCache()
+  type ActiveOpener = CallOpener & { handler?: Promise<void> }
+  const openers: Record<string, ActiveOpener> = Object.create(null)
+  const authenticating: Record<string, Promise<void>> = Object.create(null)
+
+  function releaseOpener(rid: string, opener: ActiveOpener) {
+    if (openers[rid] === opener) delete openers[rid]
+  }
+
   type RawPayload = { prc?: unknown; rid?: unknown; typ?: unknown }
 
   function isRedactedMessage(raw: RawPayload): boolean {
@@ -198,19 +210,72 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     })
   }
 
-  function deliverInOrder(
-    rid: string,
-    payload: { typ: string } & Record<string, unknown>,
-    deliver: () => void,
-  ): void {
-    const prior = pending[rid]
-    if (prior == null) {
-      deliver()
+  type LaterPayload = AbortCallPayload | SendCallPayload<string, unknown>
+
+  async function authenticateLater<P extends LaterPayload>(
+    message: ClientMessage<P>,
+  ): Promise<SignedToken | undefined> {
+    const { rid, typ } = message.payload
+    await authenticating[rid]
+    let verified: SignedToken
+    try {
+      if (!isSignedToken(message as Token)) {
+        throw new Error(
+          typ === 'abort' ? 'Abort message must be signed' : 'Channel send message must be signed',
+        )
+      }
+      verified = await verifyCallMessage({
+        token: message as SignedToken,
+        opener: openers[rid],
+        cache,
+        crypto: params.crypto,
+        resolver: params.resolver,
+        methods: params.methods,
+      })
+    } catch (cause) {
+      if (disposer.signal.aborted) return
+      const error = new HandlerError({
+        cause,
+        code: ErrorCodes.ACCESS_DENIED,
+        message: (cause as Error).message ?? 'Access denied',
+      })
+      context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      emitHandlerError(events, 'auth', error, message.payload)
       return
     }
+    if (replay != null) {
+      let result: ReplayCheckResult
+      try {
+        result = await checkReplay(verified, replay)
+      } catch (cause) {
+        const error = new Error('Replay cache check failed', { cause })
+        logger.warn('replay cache check failed', { cause })
+        events.emit('transportError', { error })
+        void disposer.dispose()
+        return
+      }
+      if (disposer.signal.aborted) return
+      if (!result.ok) {
+        rejectReplay(rid, message.payload)
+        return
+      }
+    }
+    return verified
+  }
+
+  async function deliverInOrder<P extends LaterPayload>(
+    message: ClientMessage<P>,
+    deliver: (message: ClientMessage<P>, issuer?: string) => void,
+  ): Promise<void> {
+    const { payload } = message
+    const { rid } = payload
+    const verified = params.requireAuth ? await authenticateLater(message) : undefined
+    if (disposer.signal.aborted || (params.requireAuth && verified == null)) return
+
+    const prior = pending[rid]
     const run = () => {
       try {
-        deliver()
+        deliver(verified == null ? message : (verified as ClientMessage<P>), verified?.payload.iss)
       } catch (cause) {
         if (isRedactedMessage(payload as RawPayload)) {
           logger.warn('failed to deliver {typ} message for {rid}: {name}', {
@@ -227,13 +292,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
       }
     }
-    const chained = prior.then(run, run)
-    pending[rid] = chained
-    void chained.then(() => {
-      if (pending[rid] === chained) {
-        delete pending[rid]
-      }
-    })
+    track(rid, prior == null ? run() : prior.then(run, run))
   }
   const encoder = new TextEncoder()
 
@@ -266,6 +325,8 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       for (const rid of expired) {
         const controller = controllers[rid]
         if (controller != null) {
+          const opener = openers[rid]
+          if (opener?.handler != null && opener.handler === running[rid]) releaseOpener(rid, opener)
           controller.abort('Timeout')
           events.emit('handlerAbort', { rid, reason: 'Timeout' })
           const error = new HandlerError({
@@ -711,11 +772,53 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   type ProcessParams<TMessage extends ProcessMessageOf<Protocol>> = {
     message: TMessage
+    authenticated?: (opener: CallOpener) => void
     handle: (params: HandleVerifiedMessageParams<TMessage>) => Error | Promise<void>
     eventRID?: string
   }
 
-  const process = !params.requireAuth
+  function process<TMessage extends ProcessMessageOf<Protocol>>(input: ProcessParams<TMessage>) {
+    const { payload } = input.message
+    if (!params.requireAuth || payload.typ === 'event') return processOpening(input)
+
+    const { rid } = payload
+    const gate = defer<void>()
+    const priorAuth = authenticating[rid]
+    const ready = priorAuth == null ? gate.promise : priorAuth.then(() => gate.promise)
+    authenticating[rid] = ready
+    void ready.then(() => {
+      if (authenticating[rid] === ready) delete authenticating[rid]
+    })
+    let opener: ActiveOpener | undefined
+    const release = () => {
+      if (opener != null) releaseOpener(rid, opener)
+    }
+    const result = processOpening({
+      ...input,
+      authenticated: (verified) => {
+        opener = verified
+        openers[rid] ??= verified
+        gate.resolve()
+      },
+      handle: (args) => {
+        const handler = input.handle(args)
+        if (opener != null && handler instanceof Promise) {
+          opener.handler = handler
+          openers[rid] = opener
+          void handler.then(release, release)
+        }
+        return handler
+      },
+    })
+    const opening = Promise.resolve(result).finally(() => {
+      if (opener == null) gate.resolve()
+      else if (opener.handler == null) release()
+    })
+    const prior = pending[rid]
+    return prior == null ? opening : Promise.allSettled([prior, opening]).then(() => {})
+  }
+
+  const processOpening = !params.requireAuth
     ? <TMessage extends ProcessMessageOf<Protocol>>({
         message,
         handle: callback,
@@ -750,6 +853,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         })
       }
     : async <TMessage extends ProcessMessageOf<Protocol>>({
+        authenticated,
         message,
         handle: callback,
         eventRID,
@@ -764,6 +868,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
 
         const redacted = isRedacted(context, message.payload.prc)
+        let opener: CallOpener
         let decision: AccessDecision
         try {
           if (!isSignedToken(message as Token)) {
@@ -771,14 +876,54 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
             throw new Error('Message is not signed')
           }
-          const verified = await verifyToken({
-            keyPurpose: 'write',
-            token: message as SignedToken,
-            cache: params.cache,
-            crypto: params.crypto,
-            resolver: params.resolver,
-            methods: params.methods,
-          })
+          const token = message as SignedToken
+          opener = { issuer: normalizeDID(token.payload.iss) }
+          let verified: VerifiedToken
+          try {
+            verified = await verifyToken({
+              keyPurpose: 'write',
+              token,
+              cache:
+                authenticated == null
+                  ? cache
+                  : {
+                      async get(did) {
+                        const doc = await cache.get(did)
+                        if (did === opener.issuer) opener.document = doc
+                        return doc
+                      },
+                      set(entry) {
+                        if (entry.shortForm === opener.issuer) opener.document = entry.doc
+                        return cache.set(entry)
+                      },
+                    },
+              crypto: params.crypto,
+              resolver: params.resolver,
+              methods: params.methods,
+            })
+          } catch (cause) {
+            if (
+              message.payload.typ !== 'request' ||
+              !isDIDDocumentMissingError(cause) ||
+              cause.shortForm !== normalizeDID(token.payload.iss)
+            ) {
+              throw cause
+            }
+
+            const { rid } = message.payload
+            const error = new HandlerError({
+              code: ErrorCodes.DOCUMENT_MISSING,
+              message: 'Sender identity document missing',
+            })
+            span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
+            span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, 'document_missing')
+            span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
+            span.end()
+            logger.debug('missing sender document for request {rid}', { rid })
+            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+            return
+          }
           message = {
             header: verified.header,
             payload: verified.payload,
@@ -789,9 +934,14 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             reply = Object.freeze({
               procedure: message.payload.prc,
               signatureVerified: true,
+              shortIssuer:
+                message.payload.doc === true &&
+                typeof verified.payload.aud === 'string' &&
+                normalizeDID(verified.payload.aud) === normalizeDID(params.serverID),
               jti: typeof verified.payload.jti === 'string' ? verified.payload.jti : undefined,
             })
           }
+          authenticated?.(opener)
           decision = await checkClientToken(
             params.serverID,
             params.access,
@@ -940,72 +1090,14 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       switch (msg.payload.typ) {
         case 'abort': {
-          let message = msg as ClientMessage<AbortCallPayload>
-          if (params.requireAuth) {
-            if (!isSignedToken(message as Token)) {
-              const error = new HandlerError({
-                code: ErrorCodes.ACCESS_DENIED,
-                message: 'Abort message must be signed',
-              })
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: message.payload.rid,
-              })
-              emitHandlerError(events, 'auth', error, message.payload)
-              break
-            }
-            try {
-              const verified = await verifyToken({
-                keyPurpose: 'write',
-                token: message as SignedToken,
-                cache: params.cache,
-                crypto: params.crypto,
-                resolver: params.resolver,
-                methods: params.methods,
-              })
-              message = {
-                header: verified.header,
-                payload: verified.payload,
-                signature: verified.signature,
-                data: verified.data,
-              } as typeof message
-            } catch (cause) {
-              const error = new HandlerError({
-                cause,
-                code: ErrorCodes.ACCESS_DENIED,
-                message: (cause as Error).message ?? 'Access denied',
-              })
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: message.payload.rid,
-              })
-              emitHandlerError(events, 'auth', error, message.payload)
-              break
-            }
-            if (replay != null) {
-              let replayResult: ReplayCheckResult
-              try {
-                replayResult = await checkReplay(message as unknown as SignedToken, replay)
-              } catch (cause) {
-                const error = new Error('Replay cache check failed', { cause })
-                logger.warn('replay cache check failed', { cause })
-                events.emit('transportError', { error })
-                await disposer.dispose()
-                return
-              }
-              if (!replayResult.ok) {
-                rejectReplay(message.payload.rid, message.payload)
-                break
-              }
-            }
-          }
-          const abortPayload = message.payload as AbortCallPayload
-          const abortRID = abortPayload.rid
-          deliverInOrder(abortRID, abortPayload, () => {
+          await deliverInOrder(msg as ClientMessage<AbortCallPayload>, (message, abortIssuer) => {
+            const abortPayload = message.payload
+            const abortRID = abortPayload.rid
             const controller = controllers[abortRID]
             if (controller == null) {
               return
             }
-            if (params.requireAuth) {
-              const abortIssuer = (message as unknown as SignedToken).payload.iss
+            if (abortIssuer != null) {
               if (
                 controller.issuer != null &&
                 normalizeDID(abortIssuer) !== normalizeDID(controller.issuer)
@@ -1066,73 +1158,16 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           break
         }
         case 'send': {
-          let message = msg as ClientMessage<SendCallPayload<string, unknown>>
-          if (params.requireAuth) {
-            if (!isSignedToken(message as Token)) {
-              const error = new HandlerError({
-                code: ErrorCodes.ACCESS_DENIED,
-                message: 'Channel send message must be signed',
-              })
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: message.payload.rid,
-              })
-              emitHandlerError(events, 'auth', error, message.payload)
-              break
-            }
-            try {
-              const verified = await verifyToken({
-                keyPurpose: 'write',
-                token: message as SignedToken,
-                cache: params.cache,
-                crypto: params.crypto,
-                resolver: params.resolver,
-                methods: params.methods,
-              })
-              message = {
-                header: verified.header,
-                payload: verified.payload,
-                signature: verified.signature,
-                data: verified.data,
-              } as typeof message
-            } catch (cause) {
-              const error = new HandlerError({
-                cause,
-                code: ErrorCodes.ACCESS_DENIED,
-                message: (cause as Error).message ?? 'Access denied',
-              })
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: message.payload.rid,
-              })
-              emitHandlerError(events, 'auth', error, message.payload)
-              break
-            }
-            if (replay != null) {
-              let replayResult: ReplayCheckResult
-              try {
-                replayResult = await checkReplay(message as unknown as SignedToken, replay)
-              } catch (cause) {
-                const error = new Error('Replay cache check failed', { cause })
-                logger.warn('replay cache check failed', { cause })
-                events.emit('transportError', { error })
-                await disposer.dispose()
-                return
-              }
-              if (!replayResult.ok) {
-                rejectReplay(message.payload.rid, message.payload)
-                break
-              }
-            }
-          }
-          const sendPayload = message.payload as SendCallPayload<string, unknown>
-          const sendRID = sendPayload.rid
-          deliverInOrder(sendRID, sendPayload, () => {
+          const send = msg as ClientMessage<SendCallPayload<string, unknown>>
+          await deliverInOrder(send, (message, sendIssuer) => {
+            const sendPayload = message.payload
+            const sendRID = sendPayload.rid
             const controller = controllers[sendRID] as ChannelController | undefined
             if (controller == null) {
               logger.debug('received send for unknown channel {rid}', { rid: sendRID })
               return
             }
-            if (params.requireAuth) {
-              const sendIssuer = (message as unknown as SignedToken).payload.iss
+            if (sendIssuer != null) {
               if (
                 controller.issuer != null &&
                 normalizeDID(sendIssuer) !== normalizeDID(controller.issuer)
@@ -1190,7 +1225,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
     }
 
-    handleNext()
+    if (!disposer.signal.aborted) handleNext()
   }
   handleNext()
 

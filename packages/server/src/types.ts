@@ -230,6 +230,7 @@ export type ServerEmitter = EventEmitter<ServerEvents>
 export type ReplyMetadata = {
   procedure: string
   signatureVerified: boolean
+  shortIssuer?: boolean
   jti?: string
 }
 

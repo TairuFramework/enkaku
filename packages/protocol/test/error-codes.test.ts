@@ -19,6 +19,7 @@ describe('ErrorCodes', () => {
       REPLY_INVALID_SIGNATURE: 'EK12',
       REPLY_IDENTITY_MISMATCH: 'EK13',
       REPLY_UNBOUND: 'EK14',
+      DOCUMENT_MISSING: 'EK15',
     })
   })
 

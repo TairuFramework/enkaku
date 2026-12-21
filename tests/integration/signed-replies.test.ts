@@ -596,7 +596,6 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
           ? {
               id: signer.id,
               alg: signer.alg,
-              publicKey: signer.publicKey,
               signToken: (params) => {
                 replayCache.checkAndRecord(
                   `${normalizeDID(signer.id)}:${params.payload.jti}`,

@@ -341,31 +341,59 @@ describe('signed request replies', () => {
     }
   })
 
-  test('binds capability replies to the outer token', async () => {
-    const identity = await createIdentity({
-      keys: [
-        { purpose: 'write', alg: 'EdDSA' },
-        { purpose: 'kem', alg: 'X-Wing' },
-        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
-      ],
-    })
-    const fixture = setup({ identity })
-    const capability = await createCapability({
-      signer: fixture.identity,
-      payload: {
+  test.each(['missing flag', 'missing audience', 'other audience', 'own audience'] as const)(
+    'binds capability replies to the outer token with %s',
+    async (kind) => {
+      const identity = await createIdentity({
+        keys: [
+          { purpose: 'write', alg: 'EdDSA' },
+          { purpose: 'kem', alg: 'X-Wing' },
+          { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+        ],
+      })
+      const fixture = setup({ identity })
+      const capability = await createCapability({
+        signer: fixture.identity,
+        payload: {
+          sub: fixture.identity.id,
+          aud: fixture.caller.id,
+          act: 'echo',
+          res: fixture.identity.id,
+          jti: 'inner-capability-jti',
+        },
+      })
+      const token = await fixture.call({
         sub: fixture.identity.id,
-        aud: fixture.caller.id,
-        act: 'echo',
-        res: fixture.identity.id,
-        jti: 'inner-capability-jti',
-      },
-    })
-    await assertSigned({
-      token: await fixture.call({ sub: fixture.identity.id, cap: stringifyToken(capability) }),
-      issuer: identity.longForm,
-      payload: { typ: 'result', val: 'verified input' },
-    })
-  })
+        cap: stringifyToken(capability),
+        doc: kind === 'missing flag' ? undefined : true,
+        aud:
+          kind === 'missing audience'
+            ? undefined
+            : kind === 'other audience'
+              ? randomIdentity().id
+              : identity.longForm,
+      })
+      if (kind === 'own audience') {
+        expect(token.payload.iss).toBe(identity.id)
+        const verified = await verifyToken({
+          token,
+          keyPurpose: 'write',
+          resolver: () => identity.doc,
+        })
+        expect(verified.payload).toMatchObject({
+          typ: 'result',
+          req: 'outer-request-jti',
+          val: 'verified input',
+        })
+        return
+      }
+      await assertSigned({
+        token,
+        issuer: identity.longForm,
+        payload: { typ: 'result', val: 'verified input' },
+      })
+    },
+  )
 
   test('uses the verified snapshot after authorisation yields', async () => {
     const entered = defer<void>()

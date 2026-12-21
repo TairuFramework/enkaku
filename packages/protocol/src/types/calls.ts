@@ -20,6 +20,7 @@ export type RequestCallPayload<Type extends RequestType, Procedure extends strin
   prc: Procedure
   rid: string
   prm: Params
+  doc?: boolean
 }
 
 export type SendCallPayload<Procedure extends string, Value> = {

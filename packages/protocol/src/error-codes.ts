@@ -13,6 +13,7 @@ export const ErrorCodes = {
   REPLY_INVALID_SIGNATURE: 'EK12',
   REPLY_IDENTITY_MISMATCH: 'EK13',
   REPLY_UNBOUND: 'EK14',
+  DOCUMENT_MISSING: 'EK15',
 } as const
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes]
