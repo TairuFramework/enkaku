@@ -37,7 +37,7 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 
 ## Missing sender document
 
-A client sends its full identity document only until the server holds it.
+A client sends its full identity document in requests only until the server holds it. Events and the opening message of a stream or channel always carry it.
 When the server no longer holds the document of a request's sender, it answers with the unsigned error `EK15` (`ErrorCodes.DOCUMENT_MISSING`).
 The client resends that request once with the full document. A second `EK15` rejects the call with a `RequestError`.
 
