@@ -79,6 +79,7 @@ export function createRequestPayloadWithParam(
     type: 'object',
     properties: {
       typ: { type: 'string', const: type },
+      ...(type === 'request' ? { doc: { type: 'boolean' } } : {}),
       prc: { type: 'string', const: procedure },
       rid: { type: 'string', maxLength: 128 },
       prm: paramSchema,
@@ -95,6 +96,7 @@ export function createRequestPayloadWithoutParam(procedure: string, type: Reques
     type: 'object',
     properties: {
       typ: { type: 'string', const: type },
+      ...(type === 'request' ? { doc: { type: 'boolean' } } : {}),
       prc: { type: 'string', const: procedure },
       rid: { type: 'string', maxLength: 128 },
       jti: { type: 'string', maxLength: 128 },
