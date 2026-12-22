@@ -105,13 +105,6 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    const errorMsg = await transports.client.read()
-    expect(errorMsg.value?.payload.typ).toBe('error')
-    expect(errorMsg.value?.payload.rid).toBe('ch1')
-    expect((errorMsg.value?.payload as Record<string, unknown> | undefined)?.msg).toContain(
-      'signed',
-    )
-
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
@@ -122,6 +115,23 @@ describe('Channel send authorization', () => {
     )
 
     expect(receivedValues).toEqual([])
+
+    expect(emitted.error.message).toContain('signed')
+    expect(emitted.payload.rid).toBe('ch1')
+    await transports.client.write(
+      (await signer.signToken({
+        payload: {
+          typ: 'abort',
+          rid: 'ch1',
+          iat: Math.floor(Date.now() / 1000),
+          jti: crypto.randomUUID(),
+        },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch1',
+      code: 'EK10',
+    })
 
     await server.dispose()
     await transports.dispose()
@@ -235,12 +245,7 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    const errorMsg = await transports.client.read()
-    expect(errorMsg.value?.payload.typ).toBe('error')
-    expect(errorMsg.value?.payload.rid).toBe('ch1')
-
     expect(receivedValues).toEqual([])
-
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
@@ -249,6 +254,22 @@ describe('Channel send authorization', () => {
         messageType: 'send',
       }),
     )
+
+    expect(emitted.payload.rid).toBe('ch1')
+    await transports.client.write(
+      (await signer.signToken({
+        payload: {
+          typ: 'abort',
+          rid: 'ch1',
+          iat: Math.floor(Date.now() / 1000),
+          jti: crypto.randomUUID(),
+        },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch1',
+      code: 'EK10',
+    })
 
     await server.dispose()
     await transports.dispose()

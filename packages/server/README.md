@@ -79,13 +79,22 @@ Values already in transport buffers sit outside this queue limit.
 Handlers must await writes or respect `writer.ready` to avoid accumulating pending writes themselves.
 The default now applies backpressure where previous versions allowed unbounded outgoing queues.
 
+## Request IDs
+
+One running request, stream or channel owns a request ID (`rid`) per transport.
+The first opening to pass verification and policy checks wins.
+A duplicate emits `handlerError` with code `EK08` and receives no reply.
+The ID can be reused as soon as the call replies.
+
 ## Channel sends
 
 The server delivers a `send` message only when its `prc` matches the procedure of the channel open on its `rid`.
 Any other `send`, including one addressed to a request or stream, is an invalid message.
-The server emits `invalidMessage` and replies with error code `EK08` on that `rid`.
+The server emits `invalidMessage` and replies to the opener with error code `EK08` on that `rid`.
 As with other invalid sends, the client then treats the channel as failed, while the server handler may keep running.
-`abort` messages carry no procedure and are routed by `rid` alone.
+`abort` messages carry no procedure.
+With authentication enabled, the server reports refused `send` and `abort` messages locally unless the message passes signature and replay checks for the live call's opener.
+With `requireAuth: false`, the server cannot distinguish callers.
 
 ## Payload redaction
 

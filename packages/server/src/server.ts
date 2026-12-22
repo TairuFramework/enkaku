@@ -133,6 +133,8 @@ export type HandleMessagesParams<Protocol extends ProtocolDefinition> = AccessCo
   validator?: Validator<AnyClientMessageOf<Protocol>>
 }
 
+let nextConnection = 0
+
 async function handleMessages<Protocol extends ProtocolDefinition>(
   params: HandleMessagesParams<Protocol>,
 ): Promise<void> {
@@ -166,12 +168,92 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   const pending: Record<string, Promise<void>> = Object.create(null)
 
   const cache = params.cache ?? createInMemoryDIDCache()
-  type ActiveOpener = CallOpener & { handler?: Promise<void> }
-  const openers: Record<string, ActiveOpener> = Object.create(null)
   const authenticating: Record<string, Promise<void>> = Object.create(null)
+  const prefix = `${++nextConnection}/`
+  type Opening = {
+    opener?: CallOpener
+    queued?: boolean
+    started?: boolean
+    final?: Promise<void>
+    done: Promise<void>
+    finish: () => void
+    refuse: (error: HandlerError<string>, reply?: ReplyMetadata) => void
+    context: HandlerContext<Protocol>
+  }
+  const claims = new Map<string, Set<Opening>>()
+  const accepted = new Map<string, Opening>()
 
-  function releaseOpener(rid: string, opener: ActiveOpener) {
-    if (openers[rid] === opener) delete openers[rid]
+  if (transport.holdMessage != null)
+    void transport.disposed?.then(() => {
+      for (const group of claims.values()) {
+        for (const call of group) call.finish()
+      }
+    })
+
+  function claim(rid: string, release?: () => void): Opening {
+    const group = claims.get(rid) ?? new Set<Opening>()
+    claims.set(rid, group)
+    const done = defer<void>()
+    let finished = false
+    function drop() {
+      if (group.delete(call) && group.size === 0) claims.delete(rid)
+      if (accepted.get(rid) === call) accepted.delete(rid)
+    }
+    const call: Opening = {
+      done: done.promise,
+      finish() {
+        if (finished) return
+        finished = true
+        drop()
+        done.resolve()
+        if (call.final != null) void call.final.then(release, release)
+        else release?.()
+      },
+      refuse(error, reply) {
+        drop()
+        if (group.size === 0)
+          call.final = context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, {
+            rid,
+            reply,
+          })
+      },
+      context: {
+        ...context,
+        send(payload, options) {
+          if (finished || call.final != null) return Promise.resolve()
+          const write = context.send(payload, options)
+          if (payload.typ !== 'receive') call.final = write
+          return write
+        },
+      },
+    }
+    group.add(call)
+    return call
+  }
+
+  function accept(input: {
+    call?: Opening
+    message: ProcessMessageOf<Protocol>
+    span: Span
+    run: () => void | Promise<void>
+  }): void | Promise<void> {
+    const { call, message, span, run } = input
+    const payload = message.payload
+    if (call == null || payload.typ === 'event') return run()
+    const current = accepted.get(payload.rid)
+    if (current == null) {
+      accepted.set(payload.rid, call)
+      return run()
+    }
+    if (current.final != null) return current.done.then(() => accept(input))
+    const error = new HandlerError({
+      code: ErrorCodes.INVALID_MESSAGE,
+      message: 'Request ID already in use',
+    })
+    span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+    recordSpanError(span, error, isRedacted(context, payload.prc))
+    span.end()
+    emitHandlerError(events, 'invocation', error, payload)
   }
 
   type RawPayload = { prc?: unknown; rid?: unknown; typ?: unknown }
@@ -226,7 +308,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       verified = await verifyCallMessage({
         token: message as SignedToken,
-        opener: openers[rid],
+        opener: accepted.get(rid)?.opener ?? claims.get(rid)?.values().next().value?.opener,
         cache,
         crypto: params.crypto,
         resolver: params.resolver,
@@ -239,7 +321,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         code: ErrorCodes.ACCESS_DENIED,
         message: (cause as Error).message ?? 'Access denied',
       })
-      context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      logger.debug('failed to authenticate {typ} for {rid}', { typ, rid })
       emitHandlerError(events, 'auth', error, message.payload)
       return
     }
@@ -265,7 +347,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   async function deliverInOrder<P extends LaterPayload>(
     message: ClientMessage<P>,
-    deliver: (message: ClientMessage<P>, issuer?: string) => void,
+    deliver: (message: ClientMessage<P>) => void,
   ): Promise<void> {
     const { payload } = message
     const { rid } = payload
@@ -275,7 +357,24 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const prior = pending[rid]
     const run = () => {
       try {
-        deliver(verified == null ? message : (verified as ClientMessage<P>), verified?.payload.iss)
+        const owner = accepted.get(rid)
+        if (
+          verified != null &&
+          owner?.opener != null &&
+          normalizeDID(verified.payload.iss) !== owner.opener.issuer
+        ) {
+          const error = new HandlerError({
+            code: ErrorCodes.ACCESS_DENIED,
+            message:
+              payload.typ === 'abort'
+                ? 'Abort issuer does not match owner'
+                : 'Send issuer does not match channel owner',
+          })
+          logger.debug('issuer mismatch for {typ} for {rid}', { typ: payload.typ, rid })
+          emitHandlerError(events, 'auth', error, payload)
+          return
+        }
+        deliver(verified == null ? message : (verified as ClientMessage<P>))
       } catch (cause) {
         if (isRedactedMessage(payload as RawPayload)) {
           logger.warn('failed to deliver {typ} message for {rid}: {name}', {
@@ -292,7 +391,16 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
       }
     }
-    track(rid, prior == null ? run() : prior.then(run, run))
+    const active = accepted.get(rid)
+    if (
+      prior == null ||
+      (payload.typ === 'abort' && invocationControllers.has(rid) && !active?.queued)
+    ) {
+      run()
+    } else {
+      if (active != null) active.queued = true
+      track(rid, prior.then(run, run))
+    }
   }
   const encoder = new TextEncoder()
 
@@ -301,7 +409,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       code: ErrorCodes.REPLAY_DETECTED,
       message: 'Replay detected',
     })
-    context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+    logger.debug('replayed message for {rid}', { rid })
     emitHandlerError(events, 'auth', error, payload)
   }
 
@@ -322,29 +430,30 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   const cleanupInterval = setInterval(
     () => {
       const expired = limiter.getExpiredControllers()
-      for (const rid of expired) {
+      for (const key of expired) {
+        if (!key.startsWith(prefix)) continue
+        const rid = key.slice(prefix.length)
+        const call = accepted.get(rid)
         const controller = controllers[rid]
         if (controller != null) {
-          const opener = openers[rid]
-          if (opener?.handler != null && opener.handler === running[rid]) releaseOpener(rid, opener)
           controller.abort('Timeout')
           events.emit('handlerAbort', { rid, reason: 'Timeout' })
           const error = new HandlerError({
             code: ErrorCodes.TIMEOUT,
             message: 'Request timeout',
           })
-          if ('sendTimeout' in controller && controller.sendTimeout != null) {
-            void controller.sendTimeout()
-          } else {
-            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
-          }
+          const write =
+            'sendTimeout' in controller && controller.sendTimeout != null
+              ? controller.sendTimeout()
+              : call?.context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
           events.emit('handlerTimeout', { rid })
-          limiter.removeController(rid)
+          limiter.removeController(prefix + rid)
           limiter.releaseHandler()
           delete controllers[rid]
           delete running[rid]
+          if (call != null) void write?.then(call.finish, call.finish)
         } else {
-          limiter.removeController(rid)
+          limiter.removeController(prefix + rid)
         }
       }
     },
@@ -377,14 +486,39 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     signal,
   })
 
+  function refuseFrame(input: {
+    message: unknown
+    raw: RawPayload
+    error: HandlerError<string>
+    call?: Opening
+  }) {
+    const { message, raw, error, call } = input
+    const { rid, typ } = raw
+    if (call != null) {
+      call.refuse(error)
+      call.finish()
+      return
+    }
+    if (typeof rid !== 'string' || (typ !== 'send' && typ !== 'abort')) return
+    const send = () => {
+      void context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+    }
+    if (!params.requireAuth) return send()
+    return deliverInOrder(message as ClientMessage<LaterPayload>, () => {
+      if (accepted.has(rid)) send()
+    })
+  }
+
   type ReportInvalidMessageParams = {
+    call?: Opening
+    verified?: boolean
     message: unknown
     raw: RawPayload
     cause: Error
     redacted: boolean
   }
 
-  function reportInvalidMessage(report: ReportInvalidMessageParams): void {
+  function reportInvalidMessage(report: ReportInvalidMessageParams) {
     const { message, raw, cause, redacted } = report
     if (redacted) {
       const live = typeof raw.rid === 'string' ? controllers[raw.rid]?.procedure : undefined
@@ -405,18 +539,24 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const { rid, typ } = raw
     if (
       typeof rid === 'string' &&
-      (typ === 'request' || typ === 'stream' || typ === 'channel' || typ === 'send')
+      (typ === 'request' ||
+        typ === 'stream' ||
+        typ === 'channel' ||
+        typ === 'send' ||
+        (params.requireAuth && typ === 'abort'))
     ) {
       const error = new HandlerError({
         code: ErrorCodes.INVALID_MESSAGE,
         message: 'Invalid protocol message',
       })
-      context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      if (report.verified)
+        void context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      else return refuseFrame({ message, raw, error, call: report.call })
     }
   }
 
   const processMessage = validator
-    ? (message: unknown) => {
+    ? (message: unknown, call?: Opening) => {
         const result = validator(message)
         if (result instanceof ValidationError) {
           const rawPayload =
@@ -439,21 +579,21 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           validationSpan.setStatus({ code: SpanStatusCode.ERROR, message: 'Validation failed' })
           validationSpan.end()
 
-          reportInvalidMessage({ message, raw, cause: result, redacted })
-          return null
+          return reportInvalidMessage({ message, raw, cause: result, redacted, call })
         }
         return (result as StandardSchemaV1.SuccessResult<AnyClientMessageOf<Protocol>>).value
       }
     : (message: unknown) => message as AnyClientMessageOf<Protocol>
 
   type ProcessHandlerParams = {
+    call?: Opening
     message: ProcessMessageOf<Protocol>
     handle: () => Error | Promise<void>
     eventRID?: string
     reply?: ReplyMetadata
   }
 
-  function processHandler({ message, handle, eventRID, reply }: ProcessHandlerParams) {
+  function processHandler({ message, handle, eventRID, reply, call }: ProcessHandlerParams) {
     const rid = message.payload.typ === 'event' ? (eventRID as string) : message.payload.rid
 
     const procedure = (message.payload as Record<string, unknown>).prc as string | undefined
@@ -465,7 +605,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         message: 'Server controller limit reached',
       })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        call?.refuse(error, reply)
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
@@ -477,13 +617,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         message: 'Server handler limit reached',
       })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        call?.refuse(error, reply)
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
     }
 
-    limiter.addController(rid, longLived)
+    limiter.addController(prefix + rid, longLived)
     limiter.acquireHandler(longLived)
 
     events.emit('handlerStart', {
@@ -494,14 +634,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
     const returned = handle()
     if (returned instanceof Error) {
-      limiter.removeController(rid)
+      limiter.removeController(prefix + rid)
       limiter.releaseHandler(longLived)
       const error = HandlerError.from(returned, { code: ErrorCodes.HANDLER_ERROR })
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        call?.refuse(error, reply)
       }
       emitHandlerError(events, 'handler', error, message.payload)
     } else {
+      if (call != null) call.started = true
       running[rid] = returned
       returned
         .then(() => {
@@ -510,9 +651,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             procedure: (message.payload as Record<string, unknown>).prc as string,
           })
           if (running[rid] === returned) {
-            limiter.removeController(rid)
+            limiter.removeController(prefix + rid)
             limiter.releaseHandler(longLived)
             delete running[rid]
+            call?.finish()
           }
         })
         .catch((err: unknown) => {
@@ -521,9 +663,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             procedure: (message.payload as Record<string, unknown>).prc as string,
           })
           if (running[rid] === returned) {
-            limiter.removeController(rid)
+            limiter.removeController(prefix + rid)
             limiter.releaseHandler(longLived)
             delete running[rid]
+            call?.finish()
           }
           emitHandlerError(
             events,
@@ -556,20 +699,22 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
 
   type HandleEncryptionViolationParams = {
+    call?: Opening
     message: ProcessMessageOf<Protocol>
     reply?: ReplyMetadata
   }
 
-  function handleEncryptionViolation({ message, reply }: HandleEncryptionViolationParams): void {
+  function handleEncryptionViolation({
+    message,
+    reply,
+    call,
+  }: HandleEncryptionViolationParams): void {
     const error = new HandlerError({
       code: ErrorCodes.ENCRYPTION_REQUIRED,
       message: 'Encryption required but message is not encrypted',
     })
     if (message.payload.typ !== 'event') {
-      context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-        rid: message.payload.rid,
-        reply,
-      })
+      call?.refuse(error, reply)
     }
     emitHandlerError(events, 'encryption', error, message.payload)
   }
@@ -700,6 +845,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
 
   async function invokeHook({
+    call,
     message,
     span,
     handle,
@@ -748,10 +894,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       recordSpanError(span, error, redacted)
       span.end()
       if (payload.typ !== 'event') {
-        context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
-          rid: payload.rid,
-          reply,
-        })
+        call?.refuse(error, reply)
       }
       emitHandlerError(events, 'invocation', error, payload)
       return
@@ -762,7 +905,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       span.end()
       return
     }
-    processHandler({ message, handle: wrapHandle({ span, handle, redacted }), eventRID, reply })
+    processHandler({
+      call,
+      message,
+      handle: wrapHandle({ span, handle, redacted }),
+      eventRID,
+      reply,
+    })
   }
 
   type HandleVerifiedMessageParams<TMessage extends ProcessMessageOf<Protocol>> = {
@@ -771,6 +920,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
 
   type ProcessParams<TMessage extends ProcessMessageOf<Protocol>> = {
+    call?: Opening
     message: TMessage
     authenticated?: (opener: CallOpener) => void
     handle: (params: HandleVerifiedMessageParams<TMessage>) => Error | Promise<void>
@@ -779,48 +929,37 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   function process<TMessage extends ProcessMessageOf<Protocol>>(input: ProcessParams<TMessage>) {
     const { payload } = input.message
-    if (!params.requireAuth || payload.typ === 'event') return processOpening(input)
-
+    const call = input.call
+    if (payload.typ === 'event' || call == null) return processOpening(input)
     const { rid } = payload
+    const prior = pending[rid]
     const gate = defer<void>()
-    const priorAuth = authenticating[rid]
-    const ready = priorAuth == null ? gate.promise : priorAuth.then(() => gate.promise)
-    authenticating[rid] = ready
-    void ready.then(() => {
-      if (authenticating[rid] === ready) delete authenticating[rid]
-    })
-    let opener: ActiveOpener | undefined
-    const release = () => {
-      if (opener != null) releaseOpener(rid, opener)
+    if (params.requireAuth) {
+      const priorAuth = authenticating[rid]
+      const ready = priorAuth == null ? gate.promise : priorAuth.then(() => gate.promise)
+      authenticating[rid] = ready
+      void ready.then(() => {
+        if (authenticating[rid] === ready) delete authenticating[rid]
+      })
     }
     const result = processOpening({
       ...input,
-      authenticated: (verified) => {
-        opener = verified
-        openers[rid] ??= verified
+      authenticated(opener) {
+        call.opener = opener
         gate.resolve()
-      },
-      handle: (args) => {
-        const handler = input.handle(args)
-        if (opener != null && handler instanceof Promise) {
-          opener.handler = handler
-          openers[rid] = opener
-          void handler.then(release, release)
-        }
-        return handler
       },
     })
     const opening = Promise.resolve(result).finally(() => {
-      if (opener == null) gate.resolve()
-      else if (opener.handler == null) release()
+      gate.resolve()
+      if (!call.started) call.finish()
     })
-    const prior = pending[rid]
     return prior == null ? opening : Promise.allSettled([prior, opening]).then(() => {})
   }
 
   const processOpening = !params.requireAuth
     ? <TMessage extends ProcessMessageOf<Protocol>>({
         message,
+        call,
         handle: callback,
         eventRID,
       }: ProcessParams<TMessage>) => {
@@ -839,22 +978,35 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
-          handleEncryptionViolation({ message })
+          handleEncryptionViolation({ message, call })
           return
         }
 
-        if (params.onInvocation != null) {
-          return invokeHook({ message, span, handle, eventRID, getTransportContext })
-        }
-        processHandler({
+        return accept({
+          call,
           message,
-          handle: wrapHandle({ span, handle, redacted: isRedacted(context, message.payload.prc) }),
-          eventRID,
+          span,
+          run: () => {
+            if (params.onInvocation != null) {
+              return invokeHook({ call, message, span, handle, eventRID, getTransportContext })
+            }
+            processHandler({
+              call,
+              message,
+              handle: wrapHandle({
+                span,
+                handle,
+                redacted: isRedacted(context, message.payload.prc),
+              }),
+              eventRID,
+            })
+          },
         })
       }
     : async <TMessage extends ProcessMessageOf<Protocol>>({
         authenticated,
         message,
+        call,
         handle: callback,
         eventRID,
       }: ProcessParams<TMessage>) => {
@@ -921,7 +1073,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
             span.end()
             logger.debug('missing sender document for request {rid}', { rid })
-            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+            call?.refuse(error)
             return
           }
           message = {
@@ -981,10 +1133,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.end()
 
           if (message.payload.typ !== 'event') {
-            context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-              rid: message.payload.rid,
-              reply,
-            })
+            call?.refuse(error, reply)
           }
           emitHandlerError(events, 'auth', error, message.payload)
           return
@@ -996,7 +1145,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
-          handleEncryptionViolation({ message, reply })
+          handleEncryptionViolation({ message, reply, call })
           return
         }
 
@@ -1022,10 +1171,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             recordSpanError(span, error, redacted)
             span.end()
             if (message.payload.typ !== 'event') {
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
-                rid: message.payload.rid,
-                reply,
-              })
+              call?.refuse(error, reply)
             }
             emitHandlerError(events, 'auth', error, message.payload)
             return
@@ -1033,20 +1179,33 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
 
         const handle = () => callback({ message, reply })
-        if (params.onInvocation != null) {
-          await invokeHook({
-            message,
-            span,
-            handle,
-            eventRID,
-            decision,
-            reply,
-            getTransportContext,
-          })
-          return
-        }
+        return accept({
+          call,
+          message,
+          span,
+          run: () => {
+            if (params.onInvocation != null) {
+              return invokeHook({
+                call,
+                message,
+                span,
+                handle,
+                eventRID,
+                decision,
+                reply,
+                getTransportContext,
+              })
+            }
 
-        processHandler({ message, handle: wrapHandle({ span, handle, redacted }), eventRID, reply })
+            processHandler({
+              call,
+              message,
+              handle: wrapHandle({ span, handle, redacted }),
+              eventRID,
+              reply,
+            })
+          },
+        })
       }
 
   async function handleNext() {
@@ -1065,14 +1224,34 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return
     }
 
+    const raw = (next.value as { payload?: RawPayload } | null)?.payload
+    let call: Opening | undefined
+    if (
+      typeof raw?.rid === 'string' &&
+      (raw.typ === 'request' || raw.typ === 'channel' || raw.typ === 'stream')
+    ) {
+      const release = transport.holdMessage?.(next.value)
+      if (transport.holdMessage != null && release == null) {
+        logger.debug('dropped abandoned opening for {rid}', { rid: raw.rid })
+        if (!disposer.signal.aborted) void handleNext()
+        return
+      }
+      call = claim(raw.rid, release)
+    }
     if (disposer.signal.aborted) {
+      call?.finish()
       logger.warn('dropped message received while disposing', {
         typ: (next.value as { payload?: { typ?: unknown } }).payload?.typ,
       })
       return
     }
 
-    const msg = processMessage(next.value)
+    const msg = processMessage(next.value, call)
+    if (msg instanceof Promise) {
+      await msg
+      if (!disposer.signal.aborted) void handleNext()
+      return
+    }
     if (msg != null) {
       const msgSize = encoder.encode(JSON.stringify(msg.payload)).byteLength
       if (msgSize > limiter.limits.maxMessageSize) {
@@ -1080,38 +1259,20 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           code: ErrorCodes.MESSAGE_TOO_LARGE,
           message: 'Message exceeds maximum size',
         })
-        if ('rid' in msg.payload && msg.payload.rid != null) {
-          const rid = msg.payload.rid as string
-          context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
-        }
         emitHandlerError(events, 'limit', error, msg.payload)
-        handleNext()
+        await refuseFrame({ message: next.value, raw: msg.payload, error, call })
+        if (!disposer.signal.aborted) void handleNext()
         return
       }
       switch (msg.payload.typ) {
         case 'abort': {
-          await deliverInOrder(msg as ClientMessage<AbortCallPayload>, (message, abortIssuer) => {
+          await deliverInOrder(msg as ClientMessage<AbortCallPayload>, (message) => {
             const abortPayload = message.payload
             const abortRID = abortPayload.rid
             const controller = controllers[abortRID]
             if (controller == null) {
+              invocationControllers.get(abortRID)?.abort(abortPayload.rsn)
               return
-            }
-            if (abortIssuer != null) {
-              if (
-                controller.issuer != null &&
-                normalizeDID(abortIssuer) !== normalizeDID(controller.issuer)
-              ) {
-                const error = new HandlerError({
-                  code: ErrorCodes.ACCESS_DENIED,
-                  message: 'Abort issuer does not match owner',
-                })
-                context.send(error.toPayload(abortRID) as AnyServerPayloadOf<Protocol>, {
-                  rid: abortRID,
-                })
-                emitHandlerError(events, 'auth', error, abortPayload)
-                return
-              }
             }
             if (!controller.signal.aborted) controller.clientAborted = true
             abortRunningHandler(abortRID, abortPayload.rsn)
@@ -1123,9 +1284,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           track(
             message.payload.rid,
             process({
+              call,
               message,
               handle: ({ message }) => {
-                return handleChannel(context, message)
+                return handleChannel(call?.context ?? context, message)
               },
             }),
           )
@@ -1137,6 +1299,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           track(
             eventRID,
             process({
+              call,
               message,
               handle: ({ message }) => handleEvent(context, message),
               eventRID,
@@ -1149,9 +1312,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           track(
             message.payload.rid,
             process({
+              call,
               message,
               handle: ({ message, reply }) => {
-                return handleRequest({ context, message, reply })
+                return handleRequest({ context: call?.context ?? context, message, reply })
               },
             }),
           )
@@ -1159,7 +1323,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
         case 'send': {
           const send = msg as ClientMessage<SendCallPayload<string, unknown>>
-          await deliverInOrder(send, (message, sendIssuer) => {
+          await deliverInOrder(send, (message) => {
             const sendPayload = message.payload
             const sendRID = sendPayload.rid
             const controller = controllers[sendRID] as ChannelController | undefined
@@ -1167,26 +1331,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               logger.debug('received send for unknown channel {rid}', { rid: sendRID })
               return
             }
-            if (sendIssuer != null) {
-              if (
-                controller.issuer != null &&
-                normalizeDID(sendIssuer) !== normalizeDID(controller.issuer)
-              ) {
-                const error = new HandlerError({
-                  code: ErrorCodes.ACCESS_DENIED,
-                  message: 'Send issuer does not match channel owner',
-                })
-                context.send(error.toPayload(sendRID) as AnyServerPayloadOf<Protocol>, {
-                  rid: sendRID,
-                })
-                emitHandlerError(events, 'auth', error, sendPayload)
-                return
-              }
-            }
             if (!('writer' in controller) || sendPayload.prc !== controller.procedure) {
               reportInvalidMessage({
                 message,
                 raw: sendPayload,
+                verified: true,
                 cause: new Error('Send procedure does not match the channel procedure'),
                 redacted: isRedactedMessage(sendPayload),
               })
@@ -1216,8 +1365,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           track(
             message.payload.rid,
             process({
+              call,
               message,
-              handle: ({ message }) => handleStream(context, message),
+              handle: ({ message }) => handleStream(call?.context ?? context, message),
             }),
           )
           break

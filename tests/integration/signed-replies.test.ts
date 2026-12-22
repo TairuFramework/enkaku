@@ -945,14 +945,15 @@ describe.each(['direct', 'HTTP'] as const)(
       try {
         const started = context.events.once('handlerStart')
         const call = context.client.request('echo', { param: 'pending' })
-        const rejected = assertUnsignedFailure(call)
+        const rejected = expect(call).rejects.toMatchObject({ code: ErrorCodes.REQUEST_ABORTED })
+        const failed = context.events.once('handlerError')
         await started
         await context.write(
           createUnsignedToken({
             payload: { typ: 'abort', rid: call.id, rsn: 'forged', jti: 'abort-challenge' },
           }),
         )
-        await rejected
+        expect((await failed).error.code).toBe(ErrorCodes.ACCESS_DENIED)
         const aborted = context.events.once('handlerAbort')
         await context.write(
           await context.caller.signToken({
@@ -969,15 +970,9 @@ describe.each(['direct', 'HTTP'] as const)(
         await aborted
         release.resolve('released')
         await acknowledgementReady.promise
-        expect(context.replies).toHaveLength(2)
-        const [abortError, acknowledgement] = context.replies
-        expect(abortError?.payload).toMatchObject({
-          typ: 'error',
-          rid: call.id,
-          code: ErrorCodes.ACCESS_DENIED,
-        })
-        expect(isSignedToken(abortError as Token)).toBe(false)
-        expect(abortError?.payload.req).toBeUndefined()
+        await rejected
+        expect(context.replies).toHaveLength(1)
+        const [acknowledgement] = context.replies
         expect(isSignedToken(acknowledgement as Token)).toBe(true)
         const verified = await verifyToken({ keyPurpose: 'write', token: acknowledgement as Token })
         expect(verified.payload).toMatchObject({

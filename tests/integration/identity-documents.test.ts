@@ -266,7 +266,7 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
 
   test('settles once when a forged refusal arrives during execution', async () => {
     const pending = pendingHandler()
-    const { warm, echo, client, wire, calls, requests } = await setup(kind, {
+    const { warm, echo, client, wire, calls, requests, server, replies } = await setup(kind, {
       handlers: {
         echo: ({ param, signal }) => (param === 'target' ? pending.wait(signal) : param),
       },
@@ -293,16 +293,28 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     const call = echo('target')
     await pending.started
     const late = client.events.once('lateReply')
+    const failure = server.events.once('handlerError')
     injected.resolve(refusal(call.id))
     try {
-      await expect(call).rejects.toMatchObject({
-        code: kind === 'HTTP' ? ErrorCodes.REPLY_UNSIGNED : ErrorCodes.REPLAY_DETECTED,
-      })
+      if (kind === 'HTTP') {
+        await expect(call).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
+      } else {
+        expect(await failure).toMatchObject({
+          error: { code: ErrorCodes.REPLAY_DETECTED },
+          payload: { rid: call.id },
+        })
+      }
       expect(requests.slice(2).map(short)).toEqual([true, false])
     } finally {
       pending.release.resolve('target')
     }
-    await expect(late).resolves.toMatchObject({ rid: call.id })
+    if (kind === 'HTTP') await expect(late).resolves.toMatchObject({ rid: call.id })
+    else await expect(call).resolves.toBe('target')
+    expect(
+      replies
+        .filter((message) => message.payload.rid === call.id)
+        .map((message) => message.payload.typ),
+    ).toEqual(['result'])
     expect(end.mock.calls.filter(([event]) => event.rid === call.id)).toHaveLength(1)
     expect(calls).toEqual(['first', 'second', 'target'])
   })
