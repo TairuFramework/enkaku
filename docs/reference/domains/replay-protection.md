@@ -47,7 +47,7 @@ const open = serve({ handlers, requireAuth: false, transport })
 ```
 
 The server checks signed `request`, `stream`, `channel`, `event`, `send` and `abort` messages.
-The server checks replays before looking up the controller. A replay still returns `EK09` with reason `REPLAY_DETECTED` after the channel closes.
+The server checks replays before looking up the controller. Even after the channel closes, the server reports a replayed `send` or `abort` locally as `EK09 REPLAY_DETECTED` without replying.
 
 ## How it works
 
@@ -211,10 +211,12 @@ Calls with a request ID also receive an error reply. Events receive no reply.
 | `replay_unbounded` | `EK02 INVALID_MESSAGE_TIME` | The signed time bound is missing or too far ahead. |
 
 `EK02` means the server refused the message. Do not repeat it unchanged.
-A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 
 Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
-After verifying the signature, the server returns `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
 An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 After an HTTP peer reset, the transport can resend the same signed request.
 If the replay cache recognises the duplicate, the server refuses it with `EK09 REPLAY_DETECTED`.

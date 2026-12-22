@@ -102,6 +102,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
     rid?: string
     val?: unknown
     full?: boolean
+    exp?: number
     other?: boolean
   }
   async function write({
@@ -109,6 +110,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
     rid = 'call',
     val,
     full = typ !== 'send' && typ !== 'abort',
+    exp,
     other,
   }: Input) {
     const signer = other ? randomIdentity() : sender
@@ -119,6 +121,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
         rid,
         prc: typ === 'send' ? 'channel' : typ,
         aud: identity.id,
+        ...(exp == null ? {} : { exp }),
         iat: Math.floor(Date.now() / 1000),
         jti: crypto.randomUUID(),
         val,
@@ -501,4 +504,30 @@ test('a bad signature cannot answer a live request', async () => {
   expect((await refused).error.code).toBe('EK04')
   await abort()
   expect(await response()).toMatchObject({ code: 'EK10' })
+})
+
+test('an expired opening cannot answer a live request', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const { write, server, transport, response } = await setup(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  const writes = vi.spyOn(transport, 'write')
+  try {
+    await write({ typ: 'request', rid: 'result' })
+    await entered.promise
+    const refused = server.events.once('handlerError')
+    await write({ typ: 'request', rid: 'result', exp: Math.floor(Date.now() / 1000) - 60 })
+    expect(await refused).toMatchObject({
+      category: 'auth',
+      messageType: 'request',
+      error: { code: 'EK03', data: { reason: 'TOKEN_EXPIRED' } },
+    })
+    expect(writes).not.toHaveBeenCalled()
+  } finally {
+    gate.resolve()
+  }
+  expect(await response()).toMatchObject({ typ: 'result', rid: 'result', val: 'ok' })
+  expect(writes).toHaveBeenCalledTimes(1)
 })

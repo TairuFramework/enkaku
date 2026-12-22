@@ -3,7 +3,7 @@ import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
-import { HandlerError, type ProcedureHandlers, serve } from '../src/index.js'
+import { type ProcedureHandlers, serve } from '../src/index.js'
 
 const protocol = {
   chat: {
@@ -364,7 +364,6 @@ test.each<['send' | 'abort', string, string]>([
       ? { code, message: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
       : { code, message: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
   expect(failure).toMatchObject({ category: 'auth', messageType: typ, error: expected })
-  expect(HandlerError.from(failure.error).toPayload(claims.rid)).not.toHaveProperty('cause')
   expect(writes).not.toHaveBeenCalled()
   expect(handler).not.toHaveBeenCalled()
 

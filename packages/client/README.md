@@ -64,10 +64,12 @@ The original code remains in `data.code`.
 `EK08` means the call did not run. `EK09` means check before retrying.
 
 `EK02` means the server refused the message. Do not repeat it unchanged.
-A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 
 Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
-After verifying the signature, the server returns `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
 An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.

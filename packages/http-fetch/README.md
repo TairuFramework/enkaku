@@ -58,7 +58,7 @@ The exported `HTTPTransportErrors` registry defines these reasons.
 A failed status after a followed redirect gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`.
 Even if the final server returns 404, the first server already received the call.
 The same rule applies to failed statuses after a peer reset retry or on a channel `send`.
-The error retains the actual HTTP status in `data.status`. A failed send ends the channel.
+The error retains the actual HTTP status in `data.status`.
 The following table covers other responses.
 
 | HTTP status | Code | Reason |
@@ -71,7 +71,7 @@ The following table covers other responses.
 | Other 4xx | `EK02` | `HTTP_INVALID` |
 
 `EK02` means the server refused the message. Do not repeat it unchanged.
-A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+If the server refuses a `send` with an HTTP error status, the channel fails for the client. The handler may already have processed earlier messages.
 
 For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
 The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.
