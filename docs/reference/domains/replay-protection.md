@@ -220,7 +220,7 @@ When a reply is allowed, the server sends it unsigned even when `signReply` is e
 An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 After an HTTP peer reset, the transport can resend the same signed request.
 If the replay cache recognises the duplicate, the server refuses it with `EK09 REPLAY_DETECTED`.
-When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
+With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 For `EK09`, check the outcome before retrying.
 
 ```ts

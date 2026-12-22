@@ -306,7 +306,11 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     injected.resolve(refusal(call.id))
     try {
       if (kind === 'HTTP') {
-        await expect(call).rejects.toMatchObject({ code: 'EK09', reason: 'REPLY_UNSIGNED' })
+        await expect(call).rejects.toMatchObject({
+          name: 'RequestError',
+          code: 'EK09',
+          data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 409 },
+        })
       } else {
         expect(await failure).toMatchObject({
           error: { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } },

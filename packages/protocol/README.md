@@ -59,7 +59,7 @@ When a reply is allowed, the server sends it unsigned even when `signReply` is e
 An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.
-When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
+With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 
 ### Reply authentication
 
@@ -68,7 +68,7 @@ When `verifyReply` checks an unsigned failure reply, the client reports `EK09 RE
 
 | Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK09` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK09` | `REPLY_UNSIGNED` | The server reply has no signed envelope |
 | `EK09` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
 | `EK09` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
 | `EK09` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |

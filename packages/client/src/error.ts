@@ -1,4 +1,8 @@
-import { EnkakuErrors, type ErrorReplyPayload as ProtocolErrorReplyPayload } from '@enkaku/protocol'
+import {
+  EnkakuErrors,
+  type ErrorReplyPayload as ProtocolErrorReplyPayload,
+  type TransportFailure,
+} from '@enkaku/protocol'
 import {
   CodedError,
   type CodedErrorParams,
@@ -12,7 +16,7 @@ type ErrorReplyPayload = ProtocolErrorReplyPayload<string, Record<string, unknow
 export type RequestErrorParams = CodedErrorParams
 
 export class RequestError extends CodedError {
-  static fromPayload(payload: ErrorReplyPayload): RequestError {
+  static fromPayload(payload: ErrorReplyPayload | TransportFailure): RequestError {
     const value = { code: payload.code, message: payload.msg, data: payload.data }
     if (isErrorObject(value)) return new RequestError(value)
 

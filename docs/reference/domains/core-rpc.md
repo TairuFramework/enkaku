@@ -367,7 +367,7 @@ client.disposed.then(() => {
   An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 - Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 - A new client call generates a fresh `jti` and can run the handler again.
-- When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
+- With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 - `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
 - Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.

@@ -1,4 +1,4 @@
-import type { ServerMessage, UnknownReplyPayload } from '@enkaku/protocol'
+import { getTransportFailure, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
   type DIDDoc,
@@ -12,11 +12,11 @@ import {
   verifyToken,
 } from '@kokuin/token'
 
-import { ServerAuthenticationError } from './error.js'
+import { RequestError, ServerAuthenticationError } from './error.js'
 
 export type ReplyVerificationOutcome =
   | { verified: true; serverID: string; payload: UnknownReplyPayload; document?: DIDDoc }
-  | { verified: false; error: ServerAuthenticationError }
+  | { verified: false; error: ServerAuthenticationError | RequestError }
 
 export type VerifyServerReplyParams = {
   message: ServerMessage
@@ -37,6 +37,9 @@ export async function verifyServerReply({
   crypto,
   document,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
+  const failure = getTransportFailure(message)
+  if (failure != null) return { verified: false, error: RequestError.fromPayload(failure) }
+
   if (!isSignedToken(message)) {
     return {
       verified: false,
@@ -102,7 +105,7 @@ export type CompleteReplyVerificationParams = {
   outcome: Promise<ReplyVerificationOutcome>
   isCurrent: (outcome: ReplyVerificationOutcome) => boolean
   onVerified: (outcome: Extract<ReplyVerificationOutcome, { verified: true }>) => void
-  onFailure: (error: ServerAuthenticationError) => void
+  onFailure: (error: ServerAuthenticationError | RequestError) => void
 }
 
 export async function completeReplyVerification({

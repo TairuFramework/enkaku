@@ -257,6 +257,12 @@ test('sends a one MiB payload over HTTP once with or without signed data', async
   }
 })
 
+async function assertHTTPFailure(call: PromiseLike<unknown>, status: number) {
+  const error = await Promise.resolve(call).catch((error: unknown) => error)
+  expect(error).toBeInstanceOf(RequestError)
+  expect(error).toMatchObject({ code: 'EK09', data: { reason: 'HTTP_OUTCOME_UNKNOWN', status } })
+}
+
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
   const error = await Promise.resolve(call).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(ServerAuthenticationError)
@@ -517,13 +523,14 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       },
     })
     try {
-      await expect(
-        replyContext.client.request('echo', { param: 'original' }),
-      ).rejects.toMatchObject({
-        name: 'ServerAuthenticationError',
-        code: 'EK09',
-        reason: writerRejects ? 'REPLY_UNSIGNED' : 'REPLY_INVALID_SIGNATURE',
-      })
+      const call = replyContext.client.request('echo', { param: 'original' })
+      if (writerRejects) await assertHTTPFailure(call, 500)
+      else
+        await expect(call).rejects.toMatchObject({
+          name: 'ServerAuthenticationError',
+          code: 'EK09',
+          reason: 'REPLY_INVALID_SIGNATURE',
+        })
     } finally {
       await replyContext.dispose()
     }
@@ -845,15 +852,7 @@ describe('signed HTTP failure and retry behaviour', () => {
       })
       try {
         const call = context.client.request('echo', { param: 'input' })
-        if (verifyReply) await assertUnsignedFailure(call)
-        else {
-          const error = await call.catch((error: unknown) => error)
-          expect(error).toBeInstanceOf(RequestError)
-          expect(error).toMatchObject({
-            code: 'EK09',
-            data: { reason: 'HTTP_OUTCOME_UNKNOWN', status },
-          })
-        }
+        await assertHTTPFailure(call, status)
         expect(context.client.verifiedServerID).toBeUndefined()
       } finally {
         await context.dispose()
@@ -899,7 +898,7 @@ describe('signed HTTP failure and retry behaviour', () => {
     }
   })
 
-  test('surfaces an in-flight peer-reset retry as unsigned HTTP failure', async () => {
+  test('surfaces an in-flight peer-reset retry as an HTTP failure', async () => {
     const started = Promise.withResolvers<void>()
     const release = Promise.withResolvers<string>()
     let pending: Promise<Response> | undefined
@@ -926,7 +925,7 @@ describe('signed HTTP failure and retry behaviour', () => {
       },
     })
     try {
-      await assertUnsignedFailure(context.client.request('echo', { param: 'input' }))
+      await assertHTTPFailure(context.client.request('echo', { param: 'input' }), 409)
       expect(context.statuses).toEqual([409])
       expect(context.bodies).toHaveLength(2)
       expect(context.bodies[1]).toBe(context.bodies[0])

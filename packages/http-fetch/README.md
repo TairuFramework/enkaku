@@ -76,8 +76,8 @@ If the server refuses a `send` with an HTTP error status, the channel fails for 
 For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
 The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.
 
-A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK09` and reason `REPLY_UNSIGNED`.
-The synthesised reply lacks a signature.
+For requests selected by `verifyReply`, every failed HTTP status and a 204 reject with `RequestError` (`EK09 HTTP_OUTCOME_UNKNOWN`). The status remains in `data.status` because a proxy may have responded after the handler ran.
+An unsigned server reply in a successful HTTP response still gives `ServerAuthenticationError` (`EK09 REPLY_UNSIGNED`).
 Stream, channel and event acknowledgements retain their existing 204 handling.
 
 ## Response limits

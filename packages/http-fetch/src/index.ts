@@ -1,6 +1,6 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { EnkakuErrors } from '@enkaku/protocol'
+import { EnkakuErrors, markTransportFailure } from '@enkaku/protocol'
 import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
 import {
   AttributeKeys,
@@ -13,6 +13,7 @@ import { createRuntime, type Runtime } from '@sozai/runtime'
 import { createReadable, writeTo } from '@sozai/stream'
 import { createParser } from 'eventsource-parser'
 
+import { HTTPTransportErrors } from './error-registry.js'
 import { isConnectionFailure, ResponseError } from './errors.js'
 import {
   createEventDecoder,
@@ -22,7 +23,6 @@ import {
   UnreadableResponseError,
 } from './response.js'
 
-export { HTTPTransportErrors } from './error-registry.js'
 export { ResponseError } from './errors.js'
 export {
   ResponseDecodingError,
@@ -32,6 +32,7 @@ export {
   UnreadableResponseError,
   type UnreadableResponseErrorParams,
 } from './response.js'
+export { HTTPTransportErrors }
 
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 const DEFAULT_MAX_EVENT_BYTES = 16 * 1024 * 1024
@@ -360,7 +361,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           throw error
         }
         try {
-          controller.enqueue({
+          const message = {
             payload: {
               typ: 'error',
               rid,
@@ -368,7 +369,17 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
               msg: error.message,
               data: error.data,
             },
-          } as unknown as AnyServerMessageOf<Protocol>)
+          } as unknown as AnyServerMessageOf<Protocol>
+          const failure = HTTPTransportErrors.params('HTTP_OUTCOME_UNKNOWN', {
+            data: error.data,
+          })
+          controller.enqueue(
+            markTransportFailure(message, {
+              code: failure.code,
+              msg: error.message,
+              data: failure.data,
+            }),
+          )
         } catch {}
         return
       }
