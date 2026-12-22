@@ -296,6 +296,15 @@ type AddResult = ReturnOf<MyProtocol['math/add']['result']>
 
 ### Pattern: Client Error Handling
 
+For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
+The caller receives its code, message and data. The cause stays on the server.
+All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
+
+`EK08` means the call did not run. `EK09` means check before retrying.
+`EK02` means do not retry unchanged. It does not prove that the call did not run.
+If a signed request loses its reply, repeating it can trigger `REPLAY_DETECTED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+
 **Use case**: Handle errors from server, transport failures, and timeouts
 
 **Implementation**:

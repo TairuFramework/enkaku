@@ -1,0 +1,17 @@
+{
+  "namespace": "EK",
+  "public": [
+    "ACCESS_DENIED",
+    "CONTROLLER_LIMIT",
+    "DOCUMENT_MISSING",
+    "ENCRYPTION_REQUIRED",
+    "HANDLER_FAILED",
+    "HANDLER_LIMIT",
+    "HANDLER_TIMEOUT",
+    "INVALID_MESSAGE",
+    "MESSAGE_TOO_LARGE",
+    "NO_HANDLER",
+    "REPLAY_DETECTED",
+    "REQUEST_ABORTED"
+  ]
+}

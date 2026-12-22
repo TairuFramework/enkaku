@@ -172,6 +172,13 @@ a dev dependency -- the package imports from it and expects your app to provide 
 
 **Platform**: Electron only
 
+## Custom transports
+
+Set the optional `openFailed` property to `true` only if the transport never opened.
+If the transport opened or its state remains uncertain, omit the property or return `false`.
+The client treats `true` as proof that the call did not run (`EK08`).
+After handoff, a connection loss can mean `EK09`. Check the outcome before retrying.
+
 ## Common Patterns
 
 ### Pattern: Setting Up HTTP Client-Server

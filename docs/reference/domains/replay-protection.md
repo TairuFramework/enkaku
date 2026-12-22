@@ -202,6 +202,11 @@ unacceptable for your threat model.
 
 ## Error handling & observability
 
+`EK02` means do not retry unchanged. It does not prove that the original call did not run.
+If a signed request loses its reply, the HTTP transport can repeat the same signed body after a peer reset.
+The server can return `REPLAY_DETECTED` even if the first call completed.
+When `verifyReply` checks an unsigned failure reply, the client reports `EK02` with reason `REPLY_UNSIGNED`.
+
 The server emits `handlerError` in the `auth` category for each rejected message.
 For calls with a request ID, the server replies with code `EK02` and reason `REPLAY_DETECTED`.
 Events receive no reply.
@@ -256,8 +261,7 @@ reply and `handlerError` event, without a request processing span.
 - **Known follow-up.** The dedup key is recorded before the message's encryption
   policy is checked, so a message that will fail the encryption check still
   consumes its key; a corrected retry that reuses the same `jti` would be rejected
-  as a replay. Real clients use a fresh `jti`/signature per attempt, so impact is
-  marginal.
+  as a replay. The HTTP transport reuses the original signature on a peer reset retry.
 
 ## API quick reference
 

@@ -26,7 +26,8 @@ A POST that fails with a peer reset (`ECONNRESET`, `EPIPE` or undici's `UND_ERR_
 This recovers from a pooled keep-alive socket the server already closed, for example after it restarted on the same port.
 If the retry rejects, the transport preserves the first reset. The client reports `EK09` with reason `CONNECTION_LOST`.
 The retry sends the identical serialised body, including the original request ID, signature and `jti`.
-With server replay protection, a retry after completed execution receives `REPLAY_DETECTED` instead of executing the handler again.
+With replay protection, a retry after a lost signed request reply can return `EK02` with reason `REPLAY_DETECTED`.
+`EK02` means do not retry unchanged. It does not prove that the call did not run.
 For a selected signed request, this error reply binds to the original challenge and passes client reply verification.
 It does not recover the original result - the execution outcome is unknown to the caller.
 A retry while the original request is still executing receives HTTP 409 for its duplicate request ID.
@@ -37,7 +38,8 @@ Applications must reconcile uncertain outcomes before repeating operations that 
 
 Only the first fetch for a request, stream, channel or event can produce `EK08` with reason `CONNECTION_FAILED`.
 The transport requires proof that no connection opened and that redirect handling excludes `follow`.
-Only the affected call receives this code.
+Only the affected call receives this code. `EK08` means the call did not run.
+If the client reports `EK09`, check the outcome before retrying.
 
 - `ENOTFOUND`, `EAI_AGAIN` and `UND_ERR_CONNECT_TIMEOUT` in the cause chain prove connection failure.
 - `ECONNREFUSED`, `EHOSTUNREACH` and `ENETUNREACH` require `syscall: 'connect'`.
@@ -52,7 +54,9 @@ The transport synthesises an error reply for failed HTTP responses and for a req
 An unverified request rejects with `RequestError`. Its `data` contains `reason` and `status`.
 The exported `HTTPTransportErrors` registry defines these reasons.
 
-A failed status after a peer reset retry or on a channel `send` always gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`.
+A failed status after a followed redirect gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`.
+Even if the final server returns 404, the first server already received the call.
+The same rule applies to failed statuses after a peer reset retry or on a channel `send`.
 The error retains the actual HTTP status in `data.status`. A failed send ends the channel.
 The following table covers other responses.
 

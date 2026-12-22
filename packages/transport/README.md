@@ -6,6 +6,13 @@
 npm install @enkaku/transport
 ```
 
+## Custom transports
+
+Set the optional `openFailed` property to `true` only if the transport never opened.
+If the transport opened or its state remains uncertain, omit the property or return `false`.
+The client treats `true` as proof that the call did not run (`EK08`).
+After handoff, a connection loss can mean `EK09`. Check the outcome before retrying.
+
 ## Per-message context
 
 `TransportType<R, W>` supports an optional `getMessageContext(message: unknown): unknown` method.

@@ -193,7 +193,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       } else {
         span.setStatus({ code: SpanStatusCode.OK })
       }
-      return { response: res, outcomeUnknown: retried || msg.payload.typ === 'send' }
+      return {
+        response: res,
+        outcomeUnknown: res.redirected || retried || msg.payload.typ === 'send',
+      }
     } catch (error) {
       span.setStatus({
         code: SpanStatusCode.ERROR,

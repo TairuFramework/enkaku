@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { createServer as createHTTPServer, type RequestListener } from 'node:http'
 import { type AddressInfo, createServer, Socket } from 'node:net'
 import { Client } from '@enkaku/client'
 import { ClientTransport } from '@enkaku/http-fetch'
@@ -267,4 +268,77 @@ test('following redirects makes a refusal uncertain', async () => {
     { redirect: 'follow' },
   )
   await expect(client.request('ping')).rejects.toMatchObject({ code: 'EK09' })
+})
+
+async function listen(handler: RequestListener) {
+  const server = createHTTPServer(handler)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  onTestFinished(async () => {
+    await server[Symbol.asyncDispose]()
+  })
+  const { port } = server.address() as AddressInfo
+  return `http://127.0.0.1:${port}/rpc`
+}
+
+test.each([303, 307])('a 404 after following a %i leaves the outcome unknown', async (status) => {
+  const location = await listen((_, response) => {
+    response.writeHead(404).end()
+  })
+  const url = await listen((_, response) => {
+    response.writeHead(status, { location }).end()
+  })
+  const client = httpClient(fetch, { url, redirect: 'follow' })
+  await expect(client.request('ping')).rejects.toMatchObject({
+    code: 'EK09',
+    data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 404 },
+  })
+})
+
+test.each(['stream', 'channel'] as const)(
+  'reset then 409 opening a %s on an existing session leaves the outcome unknown',
+  async (kind) => {
+    const sessionID = crypto.randomUUID()
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(new ReadableStream<Uint8Array>(), {
+          headers: { 'enkaku-session-id': sessionID },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockRejectedValueOnce(resetError)
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValue(new Response(null, { status: 204 }))
+    const client = httpClient(fetch)
+    const opener = client.createChannel('chat')
+    await opener.send('hello')
+    await expect(calls[kind](client)).rejects.toMatchObject({
+      code: 'EK09',
+      data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 409 },
+    })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [, init] of fetch.mock.calls.slice(2)) {
+      expect(init?.headers).toMatchObject({ 'enkaku-session-id': sessionID })
+    }
+  },
+)
+
+test('only the session opener sees the 401 while a stream waits', async () => {
+  const opening = Promise.withResolvers<Response>()
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(opening.promise)
+  const client = httpClient(fetch)
+  const opener = client.createChannel('chat')
+  const waiting = client.createStream('watch')
+  const results = Promise.all([
+    expect(opener).rejects.toMatchObject({
+      code: 'EK03',
+      data: { reason: 'HTTP_UNAUTHENTICATED', status: 401 },
+    }),
+    expect(waiting).rejects.toMatchObject({ code: 'EK09', reason: 'CONNECTION_LOST' }),
+  ])
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  opening.resolve(new Response(null, { status: 401 }))
+  await results
+  expect(fetch).toHaveBeenCalledOnce()
 })

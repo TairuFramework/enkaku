@@ -23,7 +23,35 @@ Consumers selecting unsigned-only schemas reject signed envelopes even after upg
 Such consumers must accept signed envelopes before enabling server reply signing.
 Accepting a signed envelope in a schema does not verify its signature - clients enable `verifyReply` for that check.
 
-## Reply authentication error codes
+## Error replies
+
+An error reply carries the request ID in `rid`, the category code in `code` and the exact reason in `data.reason`.
+The `msg` field holds text for people. Use `EnkakuErrors.is(error, reason)` to check a specific Enkaku reason.
+
+For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
+The caller receives its code, message and data. The cause stays on the server.
+All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
+
+| Code | Enkaku reasons |
+| --- | --- |
+| `EK01` | `HANDLER_FAILED`, `INVALID_ERROR_REPLY` |
+| `EK02` | `INVALID_MESSAGE`, `MESSAGE_TOO_LARGE`, `ENCRYPTION_REQUIRED`, `REPLAY_DETECTED` and the reply checks below |
+| `EK04` | `ACCESS_DENIED` |
+| `EK06` | `DOCUMENT_MISSING` |
+| `EK07` | `CONTROLLER_LIMIT`, `HANDLER_LIMIT` |
+| `EK08` | `CONNECTION_FAILED` |
+| `EK09` | `CONNECTION_LOST`, `REQUEST_TIMEOUT`, `HANDLER_TIMEOUT` |
+| `EK10` | `REQUEST_ABORTED`, `CLIENT_CLOSED` |
+| `EK11` | `NO_HANDLER` |
+
+The table includes local client failures. The [HTTP transport](../http-fetch/README.md) defines additional reasons for HTTP responses.
+
+`EK08` means the call did not run. `EK09` means check before retrying.
+`EK02` means do not retry unchanged. It does not prove that the call did not run.
+If a signed request loses its reply, repeating it can trigger `REPLAY_DETECTED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+
+### Reply authentication
 
 `ServerAuthenticationError` extends `CodedError` and uses `EK02`.
 `ServerAuthenticationReason` from `@enkaku/client` covers four reasons.

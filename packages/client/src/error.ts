@@ -58,7 +58,10 @@ export class RequestTimeoutError extends RequestError {
 }
 
 export type ServerAuthenticationReason =
-  'REPLY_UNSIGNED' | 'REPLY_INVALID_SIGNATURE' | 'REPLY_IDENTITY_MISMATCH' | 'REPLY_UNBOUND'
+  | 'REPLY_UNSIGNED'
+  | 'REPLY_INVALID_SIGNATURE'
+  | 'REPLY_IDENTITY_MISMATCH'
+  | 'REPLY_UNBOUND'
 
 export type ServerAuthenticationErrorParams = {
   reason: ServerAuthenticationReason

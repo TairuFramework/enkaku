@@ -166,7 +166,8 @@ export type RequestClient<
 }
 
 export type AnyRequestArguments =
-  [config?: RequestOptions & { param?: never }] | [config: RequestOptions & { param: unknown }]
+  | [config?: RequestOptions & { param?: never }]
+  | [config: RequestOptions & { param: unknown }]
 
 type SigningInput = {
   payload: Record<string, unknown>

@@ -61,6 +61,11 @@ A valid error reply becomes a private `RequestError` with the original code, mes
 An invalid code or missing reason produces `EK01` with reason `INVALID_ERROR_REPLY`.
 The original code remains in `data.code`.
 
+`EK08` means the call did not run. `EK09` means check before retrying.
+`EK02` means do not retry unchanged. It does not prove that the call did not run.
+If a signed request loses its reply, repeating it can trigger `REPLAY_DETECTED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+
 `client.verifiedServerID` starts as `undefined` and becomes the normalised server DID after a verified result or error.
 It updates before the request settles and clears whenever the transport is replaced, including reconnection.
 Stale verification outcomes cannot update it or settle a newer call.
@@ -89,7 +94,8 @@ Pending `sendEvent` calls reject when the transport fails.
 An event reports `CONNECTION_FAILED` if the transport never opened or the client closed from transport loss before handoff.
 After handoff, a shared failure reports `CONNECTION_LOST` unless the transport failed to open.
 An event's own write can report a coded `RequestError` without a request ID.
-If `handleTransportError` returns a replacement transport, a shared failure can reject an event with `EK09` before its own write error arrives.
+Both `handleTransportError` and `handleTransportDisposed` can return a replacement transport.
+After handoff, replacement can reject a pending event with `EK09` before its own write error arrives.
 During signing, an event can use a replacement transport.
 Deliberate `client.dispose()` leaves pending writes to finish and allows benign teardown errors to resolve.
 
