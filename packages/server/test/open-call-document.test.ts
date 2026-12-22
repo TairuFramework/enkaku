@@ -216,7 +216,7 @@ test('a refused duplicate does not let a send overtake the invocation hook', asy
   await entered.promise
   try {
     await client.write(channel)
-    expect(await response()).toMatchObject({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } })
+    expect(await response()).toMatchObject({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } })
     clear()
     await write({ typ: 'send', val: 'early' })
     await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(3))
@@ -249,7 +249,7 @@ test('a refused duplicate ID leaves the running call abortable', async () => {
   const request = await write({ typ: 'request' })
   await started
   await client.write(request)
-  expect(await response()).toMatchObject({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } })
+  expect(await response()).toMatchObject({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } })
   clear()
   await abort()
 })

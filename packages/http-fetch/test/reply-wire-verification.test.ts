@@ -93,7 +93,7 @@ for (const format of ['JSON', 'SSE'] as const) {
           })
         else
           await expect(call).rejects.toMatchObject({
-            code: 'EK02',
+            code: 'EK09',
             reason: 'REPLY_INVALID_SIGNATURE',
           })
         if (kind !== 'valid') expect(client.verifiedServerID).toBeUndefined()

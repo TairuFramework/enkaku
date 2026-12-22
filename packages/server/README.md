@@ -159,6 +159,9 @@ The server signs selected request results and errors only after verifying the in
 Each signed reply carries the server's `iss`, an `iat`, and `req` matching the outer RPC token's `jti`.
 A capability or delegation token's challenge never supplies this binding.
 Authenticated access, replay, invocation, handler and timeout failures can therefore receive signed error replies.
+Replay checks report `EK09 REPLAY_DETECTED` for duplicates. The first copy may have run.
+They report `EK02 INVALID_MESSAGE_TIME` when the signed time bound is missing, expired or too far ahead.
+When the server refuses a request with `EK02`, do not repeat it unchanged.
 Schema and signature failures, oversized messages, and requests without `jti` receive unsigned replies.
 Errors answering an abort message do not inherit the original request's binding.
 A signing failure emits `writeFailed` without an unsigned fallback.

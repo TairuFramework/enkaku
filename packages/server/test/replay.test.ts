@@ -280,9 +280,9 @@ describe('checkReplay', () => {
     expect(await checkReplay(message, resolvedNoStale)).toEqual({ ok: true })
   })
 
-  test('REPLAY_DETECTED error code is EK02', () => {
+  test('REPLAY_DETECTED error code is EK09', () => {
     expect(EnkakuErrors.create('REPLAY_DETECTED')).toMatchObject({
-      code: 'EK02',
+      code: 'EK09',
       data: { reason: 'REPLAY_DETECTED' },
     })
   })

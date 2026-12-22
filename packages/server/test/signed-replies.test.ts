@@ -252,7 +252,7 @@ describe('signed request replies', () => {
   test.each([
     ['denied authorisation', 'EK04', 'ACCESS_DENIED', 'Access denied'],
     ['wrong audience', 'EK04', 'ACCESS_DENIED', 'Invalid audience'],
-    ['replay', 'EK02', 'REPLAY_DETECTED', 'Replay detected'],
+    ['replay', 'EK09', 'REPLAY_DETECTED', 'Replay detected'],
     [
       'encryption',
       'EK02',
@@ -700,7 +700,7 @@ describe('unsigned reply regression guards', () => {
         assertUnsigned(response)
         expect(response.payload).toMatchObject(
           trigger === 'replayed'
-            ? { code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }
+            ? { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }
             : { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
         )
       } finally {

@@ -260,7 +260,7 @@ test('sends a one MiB payload over HTTP once with or without signed data', async
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
   const error = await Promise.resolve(call).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(ServerAuthenticationError)
-  expect(error).toMatchObject({ code: 'EK02', reason: 'REPLY_UNSIGNED' })
+  expect(error).toMatchObject({ code: 'EK09', reason: 'REPLY_UNSIGNED' })
 }
 
 const failures = [
@@ -433,7 +433,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       await context.write(request)
       expect(await replayed).toMatchObject({
         category: 'auth',
-        error: { code: 'EK02', data: { reason: 'REPLAY_DETECTED' } },
+        error: { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } },
       })
       expect(hookMessages).toHaveLength(1)
     } finally {
@@ -521,7 +521,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         replyContext.client.request('echo', { param: 'original' }),
       ).rejects.toMatchObject({
         name: 'ServerAuthenticationError',
-        code: 'EK02',
+        code: 'EK09',
         reason: writerRejects ? 'REPLY_UNSIGNED' : 'REPLY_INVALID_SIGNATURE',
       })
     } finally {
@@ -885,7 +885,7 @@ describe('signed HTTP failure and retry behaviour', () => {
     })
     try {
       await expect(context.client.request('echo', { param: 'input' })).rejects.toMatchObject({
-        code: 'EK02',
+        code: 'EK09',
         data: { reason: 'REPLAY_DETECTED' },
         message: 'Replay detected',
       })

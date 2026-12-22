@@ -358,10 +358,11 @@ client.disposed.then(() => {
 - The caller receives its code, message and data. The cause stays on the server.
 - All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
 - `EK08` means the call did not run. `EK09` means check before retrying.
-- `EK02` means do not retry unchanged. It does not prove that the call did not run.
-- Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+- `EK02` means the server refused the request. Do not repeat it unchanged.
+- Replay checks report `EK02 INVALID_MESSAGE_TIME` for a missing, expired or excessively distant signed time bound.
+- Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 - A new client call generates a fresh `jti` and can run the handler again.
-- When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+- When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
 - `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
 - Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.

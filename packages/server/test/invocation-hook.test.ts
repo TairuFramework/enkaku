@@ -291,7 +291,7 @@ test('access and replay failures do not call the hook', async () => {
     expect(hook).toHaveBeenCalledTimes(1)
     await fixture.transports.client.write(message)
     expect((await fixture.transports.client.read()).value?.payload).toMatchObject({
-      code: 'EK02',
+      code: 'EK09',
       data: { reason: 'REPLAY_DETECTED' },
     })
     expect(hook).toHaveBeenCalledTimes(1)

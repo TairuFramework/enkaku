@@ -26,10 +26,9 @@ A POST that fails with a peer reset (`ECONNRESET`, `EPIPE` or undici's `UND_ERR_
 This recovers from a pooled keep-alive socket the server already closed, for example after it restarted on the same port.
 If the retry rejects, the transport preserves the first reset. The client reports `EK09` with reason `CONNECTION_LOST`.
 The retry sends the identical serialised body, including the original request ID, signature and `jti`.
-With replay protection, a retry after a lost signed request reply can return `EK02` with reason `REPLAY_DETECTED`.
-`EK02` means do not retry unchanged. It does not prove that the call did not run.
-For a selected signed request, this error reply binds to the original challenge and passes client reply verification.
-It does not recover the original result - the execution outcome is unknown to the caller.
+With replay protection, a retry after a lost signed request reply can return `EK09` with reason `REPLAY_DETECTED`.
+When the server signs this error reply, it binds the reply to the original challenge.
+The first request may have run.
 A retry while the original request is still executing receives HTTP 409 for its duplicate request ID.
 Without replay protection, a retry can execute the handler again.
 Applications must reconcile uncertain outcomes before repeating operations that cannot safely run twice.
@@ -71,10 +70,12 @@ The following table covers other responses.
 | 408, 409, 499, 204 for requests and failures outside 4xx | `EK09` | `HTTP_OUTCOME_UNKNOWN` |
 | Other 4xx | `EK02` | `HTTP_INVALID` |
 
+`EK02` means the server refused the request. Do not repeat it unchanged.
+
 For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
 The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.
 
-A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK02` and reason `REPLY_UNSIGNED`.
+A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK09` and reason `REPLY_UNSIGNED`.
 The synthesised reply lacks a signature.
 Stream, channel and event acknowledgements retain their existing 204 handling.
 

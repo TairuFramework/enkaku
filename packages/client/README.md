@@ -44,15 +44,15 @@ It verifies the reply signature, compares normalised server DIDs, and requires `
 An active request ID cannot be reused when either call requires verification.
 Unselected calls retain their ordinary behaviour.
 
-`ServerAuthenticationError` extends `CodedError` and uses `EK02`.
+`ServerAuthenticationError` extends `CodedError` and uses `EK09`.
 `ServerAuthenticationReason` from `@enkaku/client` covers four reasons.
 
 | Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK02` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `EK02` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
-| `EK02` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
-| `EK02` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK09` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK09` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK09` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK09` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 The error exposes `expected` and `actual` DIDs where known, and `cause` for verification failures.
 `ServerAuthenticationErrorParams` describes its constructor options.
@@ -62,10 +62,11 @@ An invalid code or missing reason produces `EK01` with reason `INVALID_ERROR_REP
 The original code remains in `data.code`.
 
 `EK08` means the call did not run. `EK09` means check before retrying.
-`EK02` means do not retry unchanged. It does not prove that the call did not run.
-Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+`EK02` means the server refused the request. Do not repeat it unchanged.
+Replay checks report `EK02 INVALID_MESSAGE_TIME` for a missing, expired or excessively distant signed time bound.
+Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.
-When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
 
 `client.verifiedServerID` starts as `undefined` and becomes the normalised server DID after a verified result or error.
 It updates before the request settles and clears whenever the transport is replaced, including reconnection.

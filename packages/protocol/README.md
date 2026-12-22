@@ -35,34 +35,35 @@ All other handler exceptions, including rethrown peer errors, reach the caller a
 | Code | Enkaku reasons |
 | --- | --- |
 | `EK01` | `HANDLER_FAILED`, `INVALID_ERROR_REPLY` |
-| `EK02` | `INVALID_MESSAGE`, `MESSAGE_TOO_LARGE`, `ENCRYPTION_REQUIRED`, `REPLAY_DETECTED` and the reply checks below |
+| `EK02` | `INVALID_MESSAGE`, `MESSAGE_TOO_LARGE`, `ENCRYPTION_REQUIRED`, `INVALID_MESSAGE_TIME` |
 | `EK04` | `ACCESS_DENIED` |
 | `EK06` | `DOCUMENT_MISSING` |
 | `EK07` | `CONTROLLER_LIMIT`, `HANDLER_LIMIT` |
 | `EK08` | `CONNECTION_FAILED` |
-| `EK09` | `CONNECTION_LOST`, `REQUEST_TIMEOUT`, `HANDLER_TIMEOUT` |
+| `EK09` | `CONNECTION_LOST`, `REQUEST_TIMEOUT`, `HANDLER_TIMEOUT`, `REPLAY_DETECTED` and the reply checks below |
 | `EK10` | `REQUEST_ABORTED`, `CLIENT_CLOSED` |
 | `EK11` | `NO_HANDLER` |
 
 The table includes local client failures. The [HTTP transport](../http-fetch/README.md) defines additional reasons for HTTP responses.
 
 `EK08` means the call did not run. `EK09` means check before retrying.
-`EK02` means do not retry unchanged. It does not prove that the call did not run.
-Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+`EK02` means the server refused the request. Do not repeat it unchanged.
+Replay checks report `EK02 INVALID_MESSAGE_TIME` for a missing, expired or excessively distant signed time bound.
+Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.
-When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
 
 ### Reply authentication
 
-`ServerAuthenticationError` extends `CodedError` and uses `EK02`.
+`ServerAuthenticationError` extends `CodedError` and uses `EK09`.
 `ServerAuthenticationReason` from `@enkaku/client` covers four reasons.
 
 | Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK02` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `EK02` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
-| `EK02` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
-| `EK02` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK09` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK09` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK09` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK09` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 ## Missing sender document
 

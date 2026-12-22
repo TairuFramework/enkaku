@@ -264,7 +264,7 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
       }
       await warm()
       await expect(echo('target')).rejects.toMatchObject({
-        code: 'EK02',
+        code: 'EK09',
         reason: 'REPLAY_DETECTED',
       })
       expect(requests.slice(2).map(short)).toEqual([true, false])
@@ -305,7 +305,7 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     injected.resolve(refusal(call.id))
     try {
       await expect(call).rejects.toMatchObject({
-        code: 'EK02',
+        code: 'EK09',
         reason: kind === 'HTTP' ? 'REPLY_UNSIGNED' : 'REPLAY_DETECTED',
       })
       expect(requests.slice(2).map(short)).toEqual([true, false])

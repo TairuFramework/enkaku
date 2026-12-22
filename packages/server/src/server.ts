@@ -268,7 +268,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       }
       if (disposer.signal.aborted) return
       if (!result.ok) {
-        rejectReplay(rid, message.payload)
+        const error = replayError(result)
+        context.send(error.toPayload(rid), { rid })
+        emitHandlerError(events, 'auth', error, message.payload)
         return
       }
     }
@@ -308,12 +310,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
   const encoder = new TextEncoder()
 
-  function rejectReplay(rid: string, payload: { typ: string } & Record<string, unknown>): void {
-    const error = new HandlerError(
-      EnkakuErrors.params('REPLAY_DETECTED', { message: 'Replay detected' }),
+  function replayError(result: Extract<ReplayCheckResult, { ok: false }>): HandlerError {
+    return new HandlerError(
+      result.reason === 'replay_detected'
+        ? EnkakuErrors.params('REPLAY_DETECTED', { message: 'Replay detected' })
+        : EnkakuErrors.params('INVALID_MESSAGE_TIME', { message: 'Message time is not accepted' }),
     )
-    context.send(error.toPayload(rid), { rid })
-    emitHandlerError(events, 'auth', error, payload)
   }
 
   function abortRunningHandler(rid: string, reason: unknown): void {
@@ -1000,9 +1002,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           if (!replayResult.ok) {
             span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, replayResult.reason)
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
-            const error = new HandlerError(
-              EnkakuErrors.params('REPLAY_DETECTED', { message: 'Replay detected' }),
-            )
+            const error = replayError(replayResult)
             recordSpanError(span, error, redacted)
             span.end()
             if (message.payload.typ !== 'event') {

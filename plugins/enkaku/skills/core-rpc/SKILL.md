@@ -23,10 +23,11 @@ The caller receives its code, message and data. The cause stays on the server.
 All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
 
 `EK08` means the call did not run. `EK09` means check before retrying.
-`EK02` means do not retry unchanged. It does not prove that the call did not run.
-Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+`EK02` means the server refused the request. Do not repeat it unchanged.
+Replay checks report `EK02 INVALID_MESSAGE_TIME` for a missing, expired or excessively distant signed time bound.
+Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.
-When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
+When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
 
 ### Pattern 1: Defining a Protocol
 
@@ -138,7 +139,7 @@ await client.dispose()
 - Streams return `StreamCall` with readable stream and result promise
 - `RequestError` covers private peer errors, connection failures and timeouts.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
-- `ServerAuthenticationError` uses `EK02`. Its reason identifies the failed reply check.
+- `ServerAuthenticationError` uses `EK09`. Its reason identifies the failed reply check.
 - `omitSignedData: true` omits duplicate signed text on all outgoing signed messages (default false).
   Receivers rebuild canonical JSON; custom signers and other-language peers must match that encoding
   or retain `data`. Nested capabilities and the original signed token are preserved.
@@ -403,5 +404,4 @@ const server = serve<Protocol>({
 
 For complete API documentation, advanced patterns, and troubleshooting: `docs/reference/domains/core-rpc.md`
 
-For replay protection — the server-side dedup layer, the `ReplayCache` interface, and the
-`EK02` (`REPLAY_DETECTED`) error: `docs/reference/domains/replay-protection.md`
+See `docs/reference/domains/replay-protection.md` for `ReplayCache`, `EK09 REPLAY_DETECTED` and `EK02 INVALID_MESSAGE_TIME`.

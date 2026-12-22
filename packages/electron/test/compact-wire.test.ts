@@ -246,7 +246,7 @@ test.each(['header', 'payload', 'signature', 'malformed', 'non-object'] as const
         })
       } else {
         await expect(client.request('echo')).rejects.toMatchObject({
-          code: 'EK02',
+          code: 'EK09',
           reason: 'REPLY_INVALID_SIGNATURE',
         })
         expect(client.verifiedServerID).toBeUndefined()

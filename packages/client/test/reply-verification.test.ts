@@ -315,7 +315,7 @@ describe('reply authentication', () => {
   ] as const)('classifies reply authentication failures: %s', async (kind, reason) => {
     const fixture = setup()
     const call = fixture.client.request('echo')
-    const rejected = expect(call).rejects.toMatchObject({ code: 'EK02', reason })
+    const rejected = expect(call).rejects.toMatchObject({ code: 'EK09', reason })
     const message = await fixture.read()
     let reply: unknown = await fixture.signed(message)
     if (kind.startsWith('unsigned') || kind === 'headerless') {

@@ -674,7 +674,7 @@ describe('redactProcedures edge cases', () => {
           : replyPayload?.typ,
       )
     }
-    expect(codes.sort()).toEqual(['EK04:ACCESS_DENIED', 'EK02:REPLAY_DETECTED', 'result'].sort())
+    expect(codes.sort()).toEqual(['EK04:ACCESS_DENIED', 'EK09:REPLAY_DETECTED', 'result'].sort())
     await edge.stop()
     return edge.records
   }
@@ -697,7 +697,7 @@ describe('redactProcedures edge cases', () => {
         }),
         expect.objectContaining({
           message: 'enkaku.server.handle.setAttribute',
-          properties: ['enkaku.error.code', 'EK02:REPLAY_DETECTED'],
+          properties: ['enkaku.error.code', 'EK09:REPLAY_DETECTED'],
         }),
         expect.objectContaining({
           message: 'enkaku.server.handle.setStatus',
