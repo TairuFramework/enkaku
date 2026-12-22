@@ -240,8 +240,7 @@ export type ReplyWriteOptions = {
 }
 
 export type ServerReply<Protocol extends ProtocolDefinition> =
-  | AnyServerPayloadOf<Protocol>
-  | ErrorReplyPayload<string, ErrorData>
+  AnyServerPayloadOf<Protocol> | ErrorReplyPayload<string, ErrorData>
 
 export type HandlerContext<Protocol extends ProtocolDefinition> = {
   controllers: Record<string, HandlerController>
