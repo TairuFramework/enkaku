@@ -257,15 +257,6 @@ const myProtocol = {
       type: 'object',
       properties: { token: { type: 'string' } },
     },
-    error: {
-      type: 'object',
-      properties: {
-        code: { type: 'string', enum: ['INVALID_CREDENTIALS', 'ACCOUNT_LOCKED'] },
-        message: { type: 'string' },
-      },
-      required: ['code', 'message'],
-      additionalProperties: false,
-    },
   },
 } as const satisfies ProtocolDefinition
 
@@ -278,7 +269,6 @@ type MyProtocol = typeof myProtocol
 - `satisfies ProtocolDefinition` validates structure without widening types
 - JSON Schema `additionalProperties: false` prevents extra fields
 - `required` array specifies mandatory fields
-- Custom error schemas allow specific error codes per procedure
 - Omitting `param` makes it optional in client calls
 
 **Type extraction**:
@@ -295,15 +285,6 @@ type AddResult = ReturnOf<MyProtocol['math/add']['result']>
 ```
 
 ### Pattern: Client Error Handling
-
-For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
-The caller receives its code, message and data. The cause stays on the server.
-All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
-
-`EK08` means the call did not run. `EK09` means check before retrying.
-`EK02` means do not retry unchanged. It does not prove that the call did not run.
-If a signed request loses its reply, repeating it can trigger `REPLAY_DETECTED`.
-When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
 
 **Use case**: Handle errors from server, transport failures, and timeouts
 
@@ -373,6 +354,14 @@ client.disposed.then(() => {
 ```
 
 **Key points**:
+- For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
+- The caller receives its code, message and data. The cause stays on the server.
+- All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
+- `EK08` means the call did not run. `EK09` means check before retrying.
+- `EK02` means do not retry unchanged. It does not prove that the call did not run.
+- Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+- A new client call generates a fresh `jti` and can run the handler again.
+- When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
 - `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
 - Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.

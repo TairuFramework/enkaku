@@ -1,6 +1,6 @@
 import { type AnyServerPayloadOf, EnkakuErrors, type ProtocolDefinition } from '@enkaku/protocol'
 import { toPromise } from '@sozai/async'
-import type { CodedError } from '@sozai/error'
+import { type CodedError, formatErrorCode, parseErrorCode } from '@sozai/error'
 import type { Logger } from '@sozai/log'
 
 import { HandlerError } from './error.js'
@@ -46,23 +46,27 @@ function canSend(controller: HandlerController | undefined): boolean {
   return !signal.aborted || signal.reason === 'Close'
 }
 
+export function redactedErrorFields(error: CodedError) {
+  const { code } = error
+  const reason = parseErrorCode(formatErrorCode(error))?.reason
+  return reason === undefined ? { code } : { code, reason }
+}
+
 type LogHandlerErrorRedactedParams = {
   logger: Logger
   payload: { typ: string; prc: string; rid: string }
-  code: string
-  reason: string
+  error: HandlerError
   name: string | undefined
   sendable: boolean
 }
 
 function logHandlerErrorRedacted(params: LogHandlerErrorRedactedParams): void {
-  const { logger, payload, code, reason, name, sendable } = params
+  const { logger, payload, error, name, sendable } = params
   const properties = {
     type: payload.typ,
     procedure: payload.prc,
     rid: payload.rid,
-    code,
-    reason,
+    ...redactedErrorFields(error),
     name,
   }
   logger.warn('handler {procedure} (rid={rid}) threw {name} with code {code}', properties)
@@ -128,8 +132,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
       logHandlerErrorRedacted({
         logger: context.logger,
         payload,
-        code: error.code,
-        reason: error.reason,
+        error,
         name: getErrorName(cause),
         sendable: canSend(controller),
       })

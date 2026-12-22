@@ -9,7 +9,7 @@ import { CodedError, isPublicError } from '@sozai/error'
 
 import { HandlerError } from '../error.js'
 import type { EventHandler, EventHandlerContext, HandlerContext } from '../types.js'
-import { emitHandlerError, getErrorName, isRedacted } from '../utils.js'
+import { emitHandlerError, getErrorName, isRedacted, redactedErrorFields } from '../utils.js'
 
 export type EventMessageOf<
   Protocol extends ProtocolDefinition,
@@ -47,18 +47,18 @@ export function handleEvent<
     Procedure
   >
   return toPromise(() => handler(handlerContext)).catch((cause) => {
-    const error =
-      cause instanceof Error && !(cause instanceof HandlerError) && !isPublicError(cause)
-        ? new CodedError({
-            ...EnkakuErrors.params('HANDLER_FAILED', { cause, message: cause.message }),
-            public: false,
-          })
-        : HandlerError.from(cause)
+    let error: CodedError
+    if (cause instanceof Error && !(cause instanceof HandlerError) && !isPublicError(cause)) {
+      const { code, data } = EnkakuErrors.params('HANDLER_FAILED')
+      error = new CodedError({ code, data, cause, message: cause.message })
+    } else {
+      error = HandlerError.from(cause)
+    }
+
     if (redacted) {
       ctx.logger.debug('handler error for event {procedure}: {name} with code {code}', {
         procedure: msg.payload.prc,
-        code: error.code,
-        reason: error.reason,
+        ...redactedErrorFields(error),
         name: getErrorName(cause),
       })
     } else if (data == null) {

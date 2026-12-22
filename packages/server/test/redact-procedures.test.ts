@@ -3,10 +3,12 @@ import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
 import type { Logger } from '@sozai/log'
 import type { Span, Tracer } from '@sozai/otel'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
+import * as requests from '../src/handlers/request.js'
 import {
   type AllowContext,
+  HandlerError,
   type InvocationHook,
   InvocationRejectedError,
   type ProcedureHandlers,
@@ -802,4 +804,56 @@ describe('channel send routing', () => {
     await edge.stop()
     expect(recordsWithSecret(edge.records)).toEqual([])
   })
+})
+
+test.each(['handler', 'encryption', 'errno'] as const)('redacts %s failures', async (failure) => {
+  const records: Array<LogRecord> = []
+  const transports = new DirectTransports<AnyServerMessageOf<Protocol>, Message>()
+  const error = new HandlerError({ code: 'KB04', data: { reason: SECRET } })
+  const fail = () => {
+    throw error
+  }
+  const server = serve<Protocol>({
+    requireAuth: false,
+    encryptionPolicy: failure === 'encryption' ? 'required' : 'none',
+    redactProcedures: ['secretRequest', 'secretEvent'],
+    handlers: { ...createHandlers(), secretRequest: fail, secretEvent: fail },
+    logger: createRecordingLogger(records),
+    tracer: createRecordingTracer(records),
+    transport: transports.server,
+  })
+  const handle = vi.spyOn(requests, 'handleRequest')
+
+  try {
+    if (failure === 'errno') {
+      handle.mockReturnValueOnce(
+        Object.assign(new Error(SECRET, { cause: TestErrors.create('SECRET') }), {
+          code: 'ENOENT',
+        }),
+      )
+    }
+    const input = { secret: SECRET, fail: true }
+    if (failure === 'handler') {
+      await transports.client.write(token({ typ: 'event', prc: 'secretEvent', data: input }))
+    }
+    await transports.client.write(
+      token({ typ: 'request', prc: 'secretRequest', rid: 'r1', prm: input }),
+    )
+    const reply = await transports.client.read()
+
+    if (failure === 'handler') {
+      expect(reply.value?.payload).toMatchObject({ data: { reason: SECRET } })
+      expect(recordsWithSecret(records)).toEqual([])
+    } else {
+      const code = failure === 'errno' ? 'ENOENT' : 'EK02:ENCRYPTION_REQUIRED'
+      expect(records).toContainEqual(
+        expect.objectContaining({ properties: ['enkaku.error.code', code] }),
+      )
+      expect(serialise(records)).not.toContain('KB04:SECRET')
+    }
+  } finally {
+    handle.mockRestore()
+    await server.dispose()
+    await transports.dispose()
+  }
 })

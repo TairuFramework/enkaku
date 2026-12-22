@@ -4,6 +4,7 @@ import { randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
 import { describe, expect, test, vi } from 'vitest'
 
+import * as calls from '../src/call-message.js'
 import { type AllowContext, type ProcedureHandlers, serve } from '../src/index.js'
 
 const protocol = {
@@ -360,4 +361,41 @@ describe('auth-mode message ordering', () => {
     await server.dispose()
     await transports.dispose()
   })
+})
+
+test.each(['send', 'abort'] as const)('hides verification details for a later %s', async (typ) => {
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const identity = randomIdentity()
+  const server = serve<Protocol>({
+    identity,
+    handlers: { chat: async () => 'done' },
+    transport: transports.server,
+  })
+  const payload =
+    typ === 'send'
+      ? { typ, rid: 'c1', prc: 'chat', val: 'hello' }
+      : { typ, rid: 'c1', rsn: 'Close' }
+  const message = await identity.signToken({ payload })
+  const verify = vi
+    .spyOn(calls, 'verifyCallMessage')
+    .mockRejectedValueOnce(new Error('private verification detail'))
+
+  try {
+    await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    const reply = await transports.client.read()
+
+    expect(verify).toHaveBeenCalledOnce()
+    expect(reply.value?.payload).toMatchObject({
+      code: 'EK04',
+      msg: 'Access denied',
+      data: { reason: 'ACCESS_DENIED' },
+    })
+  } finally {
+    verify.mockRestore()
+    await server.dispose()
+    await transports.dispose()
+  }
 })

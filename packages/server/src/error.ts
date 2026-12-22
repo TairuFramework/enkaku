@@ -7,7 +7,7 @@ import {
   toErrorObject,
 } from '@sozai/error'
 
-export type HandlerErrorParams = Omit<CodedErrorParams, 'public'>
+export type HandlerErrorParams = CodedErrorParams
 
 export class HandlerError extends CodedError {
   static from(cause: unknown): HandlerError {

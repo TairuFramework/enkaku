@@ -9,7 +9,7 @@ import {
 
 type ErrorReplyPayload = ProtocolErrorReplyPayload<string, Record<string, unknown> | undefined>
 
-export type RequestErrorParams = Omit<CodedErrorParams, 'public'>
+export type RequestErrorParams = CodedErrorParams
 
 export class RequestError extends CodedError {
   static fromPayload(payload: ErrorReplyPayload): RequestError {
@@ -25,7 +25,8 @@ export class RequestError extends CodedError {
   }
 
   constructor(params: RequestErrorParams) {
-    super({ ...params, public: false })
+    const { code, data, message } = params
+    super({ code, data, message, ...('cause' in params ? { cause: params.cause } : {}) })
     this.name = 'RequestError'
   }
 
@@ -75,12 +76,8 @@ export class ServerAuthenticationError extends CodedError {
   #actual?: string
 
   constructor({ reason, expected, actual, cause }: ServerAuthenticationErrorParams) {
-    super(
-      EnkakuErrors.params(reason, {
-        message: `Server reply authentication failed: ${reason}`,
-        cause,
-      }),
-    )
+    const { code, data } = EnkakuErrors.params(reason)
+    super({ code, data, message: `Server reply authentication failed: ${reason}`, cause })
     this.name = 'ServerAuthenticationError'
     this.#expected = expected
     this.#actual = actual

@@ -57,6 +57,7 @@ const server = new Server({
 ```
 
 Throwing `new InvocationRejectedError({ error })` skips the handler and sends the chosen coded error.
+The invocation hook chooses what the caller sees, even when it rejects with an error received from a peer.
 WARNING -- supply only details the caller may see. The server sends the code, message and data even for an internal reason.
 Other hook exceptions produce `EK01` with reason `HANDLER_FAILED` and message `Invocation hook failed`.
 Events receive no reply. All hook failures emit `handlerError` with category `'invocation'` and mark the invocation span as failed.
@@ -118,7 +119,8 @@ With the option set, an invalid message naming no known procedure is also logged
 So is an invalid `send` or `abort` that arrives while authentication of its request is still pending.
 Log records keep the procedure name, request ID, message type, error code and reason.
 Error records also keep the error name, never its message or cause.
-Spans of a redacted procedure record the error code, reason and name only.
+Spans use the error’s own code and reason and ignore its causes.
+Redacted logs and spans omit reasons outside the registry pattern.
 Their error message and status message read `Error details redacted`, as does the validation error of an invalid message.
 Messages on the wire are unchanged.
 In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` events can too.

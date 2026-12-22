@@ -38,6 +38,8 @@ Applications must reconcile uncertain outcomes before repeating operations that 
 
 Only the first fetch for a request, stream, channel or event can produce `EK08` with reason `CONNECTION_FAILED`.
 The transport requires proof that no connection opened and that redirect handling excludes `follow`.
+WARNING -- never hide an earlier attempt inside a custom `fetch`.
+An internal retry can report a connection failure after the server already handled the request, invalidating the `EK08` guarantee.
 Only the affected call receives this code. `EK08` means the call did not run.
 If the client reports `EK09`, check the outcome before retrying.
 

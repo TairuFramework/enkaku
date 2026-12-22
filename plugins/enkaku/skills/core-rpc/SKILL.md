@@ -24,7 +24,8 @@ All other handler exceptions, including rethrown peer errors, reach the caller a
 
 `EK08` means the call did not run. `EK09` means check before retrying.
 `EK02` means do not retry unchanged. It does not prove that the call did not run.
-If a signed request loses its reply, repeating it can trigger `REPLAY_DETECTED`.
+Resending the same signed message after an HTTP peer reset can trigger `REPLAY_DETECTED` because the issuer and `jti` match.
+A new client call generates a fresh `jti` and can run the handler again.
 When `verifyReply` checks an unsigned failure reply, the client reports `REPLY_UNSIGNED`.
 
 ### Pattern 1: Defining a Protocol

@@ -67,7 +67,7 @@ Bun.serve({
 - The cause chain must show `ENOTFOUND`, `EAI_AGAIN` or `UND_ERR_CONNECT_TIMEOUT`, or a connect failure.
 - `ECONNREFUSED`, `EHOSTUNREACH` and `ENETUNREACH` require `syscall: 'connect'`. An `AggregateError` requires one or more entries that all prove connection failure.
 - Other fetch rejections give `EK09` with reason `CONNECTION_LOST`, including refused channel sends.
-- HTTP 409 and 499 give `EK09` with reason `HTTP_OUTCOME_UNKNOWN`. The same applies after a peer reset retry or on a channel `send`.
+- HTTP 409 and 499 give `EK09` with reason `HTTP_OUTCOME_UNKNOWN`. Any failed HTTP status gives this error after a peer reset retry or on a channel `send`.
 - A failed status after a followed redirect gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`. The first server already received the call.
 - The error retains the HTTP status in `data.status`. A failed send ends the channel.
 - WARNING -- check the outcome before retrying an `EK09` failure. The handler may have run even if a retry failed to connect.

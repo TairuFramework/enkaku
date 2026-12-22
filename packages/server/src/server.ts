@@ -28,7 +28,7 @@ import {
   verifyToken,
 } from '@kokuin/token'
 import { DisposeInterruption, Disposer, defer } from '@sozai/async'
-import { findCodedErrors, formatErrorCode, toErrorObject } from '@sozai/error'
+import { formatErrorCode, isErrorObject, toErrorObject } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -80,7 +80,7 @@ import type {
   ServerEmitter,
   ServerEvents,
 } from './types.js'
-import { emitHandlerError, getErrorName, isRedacted } from './utils.js'
+import { emitHandlerError, getErrorName, isRedacted, redactedErrorFields } from './utils.js'
 
 type ProcessMessageOf<Protocol extends ProtocolDefinition> =
   | EventMessageOf<Protocol>
@@ -105,8 +105,11 @@ export type AccessControlParams = (
 const REDACTED_ERROR_MESSAGE = 'Error details redacted'
 
 function recordSpanError(span: Span, error: Error, redacted: boolean): void {
-  const coded = findCodedErrors(error)[0]
-  const code = coded ? formatErrorCode(coded) : 'code' in error ? error.code : undefined
+  const code = isErrorObject(error)
+    ? formatErrorCode(error)
+    : 'code' in error
+      ? error.code
+      : undefined
   if (typeof code === 'string') span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, code)
 
   const message = redacted ? REDACTED_ERROR_MESSAGE : error.message
@@ -714,8 +717,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           logger.warn('invocation hook failed for {procedure}: {name}', {
             procedure: payload.prc,
             rid,
-            code: error.code,
-            reason: error.reason,
+            ...redactedErrorFields(error),
             name: getErrorName(cause),
           })
         } else {

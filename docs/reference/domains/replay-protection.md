@@ -46,8 +46,8 @@ const server = serve({ handlers, identity, accessRules, transport })
 const open = serve({ handlers, requireAuth: false, transport })
 ```
 
-Which message types are checked: signed `event`, channel `send`, and channel
-`abort`. The server checks replays before looking up the controller. A replay still returns `EK02` with reason `REPLAY_DETECTED` after the channel closes.
+The server checks signed `request`, `stream`, `channel`, `event`, `send` and `abort` messages.
+The server checks replays before looking up the controller. A replay still returns `EK02` with reason `REPLAY_DETECTED` after the channel closes.
 
 ## How it works
 
@@ -55,15 +55,12 @@ For each verified message the server computes a **dedup key** and asks the cache
 whether it has been seen:
 
 ```
-key = normalizeDID(payload.iss) + ":" + (payload.jti ?? message.signature)
+key = normalizeDID(payload.iss) + ":" + (payload.jti ?? encodeMultibase(multihashSHA256(new TextEncoder().encode(message.data))))
 ```
 
 - The key is **namespaced by issuer** (`iss`), so two different issuers can reuse
   the same `jti` value without colliding.
-- If the message carries a `jti` (JWT ID) claim, that is used as the per-issuer
-  discriminator; otherwise the message **signature** is used. Because the check
-  only runs on signature-verified messages, both forms are tamper-safe — an
-  attacker cannot forge a `jti`/signature that maps onto another issuer's key.
+- Without a `jti`, the server uses a hash of `message.data`.
 
 Each recorded entry has an **expiry** after which it may be dropped:
 
@@ -258,10 +255,6 @@ reply and `handlerError` event, without a request processing span.
 - **Cross-instance replays.** The default cache is per-process. Behind a load
   balancer, a message replayed against a _different_ instance is not caught unless
   you supply a shared/persistent `cache`.
-- **Known follow-up.** The dedup key is recorded before the message's encryption
-  policy is checked, so a message that will fail the encryption check still
-  consumes its key; a corrected retry that reuses the same `jti` would be rejected
-  as a replay. The HTTP transport reuses the original signature on a peer reset retry.
 
 ## API quick reference
 

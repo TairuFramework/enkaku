@@ -27,6 +27,7 @@ import {
 } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { b64uToUTF, toB64U } from '@sozai/codec'
+import { formatErrorCode } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -575,7 +576,7 @@ export class Client<
               : 'completed',
         )
         if (error instanceof RequestError) {
-          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, formatErrorCode(error))
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, error.message)
         }
         span.setStatus({

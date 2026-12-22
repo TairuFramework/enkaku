@@ -1,9 +1,11 @@
-import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
+import { type AnyClientMessageOf, type AnyServerMessageOf, EnkakuErrors } from '@enkaku/protocol'
 import { DirectTransports, Transport } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
 import { isPublicError } from '@sozai/error'
+import type { Tracer } from '@sozai/otel'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
+import { toConnectionError } from '../src/connection-error.js'
 import { Client, RequestError } from '../src/index.js'
 
 type Protocol = {
@@ -52,9 +54,9 @@ async function failRequest({ failure, sent }: FailureParams) {
 }
 
 type Reply = { code: string; msg: string; data?: Record<string, unknown> }
-async function replyWith(payload: Reply) {
+async function replyWith(payload: Reply, tracer?: Tracer) {
   const pair = new DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>()
-  const client = new Client<Protocol>({ transport: pair.client })
+  const client = new Client<Protocol>({ transport: pair.client, tracer })
   onTestFinished(async () => {
     await client.dispose()
     await pair.dispose()
@@ -242,4 +244,36 @@ test('deliberate disposal leaves a pending event to finish its write', async () 
   await client.dispose('shutdown')
   writing.reject(new DOMException('closed', 'AbortError'))
   await expect(event).resolves.toBeUndefined()
+})
+
+test('a failed open takes precedence over a matching request ID', () => {
+  const rid = 'r1'
+  const cause = EnkakuErrors.create('ACCESS_DENIED', { data: { rid } })
+
+  expect(toConnectionError({ cause, rid, handedOff: true, openFailed: true })).toMatchObject({
+    code: 'EK08',
+    reason: 'CONNECTION_FAILED',
+  })
+})
+
+test('request errors drop registry visibility', () => {
+  expect(isPublicError(new RequestError(EnkakuErrors.params('ACCESS_DENIED')))).toBe(false)
+})
+
+test('records the code and reason on a client span', async () => {
+  const setAttribute = vi.fn()
+  const tracer = {
+    startSpan: () => ({
+      setAttribute,
+      setStatus: vi.fn(),
+      recordException: vi.fn(),
+      end: vi.fn(),
+      spanContext: vi.fn(),
+    }),
+  } as unknown as Tracer
+  const payload = { code: 'EK04', msg: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
+
+  await expect(replyWith(payload, tracer)).rejects.toBeInstanceOf(RequestError)
+
+  expect(setAttribute).toHaveBeenCalledWith('enkaku.error.code', 'EK04:ACCESS_DENIED')
 })
