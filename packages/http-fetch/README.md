@@ -37,8 +37,9 @@ Applications must reconcile uncertain outcomes before repeating operations that 
 
 HTTP 204 for a `request` message fails with a synthesised `EK_HTTP_REQUEST_FAILED` reply instead of leaving the request pending.
 Non-success HTTP responses, including 409, use the same error code with the HTTP status in `data.status`.
-An unverified request rejects with `RequestError`.
-A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK11` (`ErrorCodes.REPLY_UNSIGNED`), because the synthesised reply is unsigned.
+An unverified request rejects with `RequestError` and reason `INVALID_ERROR_REPLY` for this unrecognised code.
+A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK02` and reason `REPLY_UNSIGNED`.
+The synthesised reply lacks a signature.
 Stream, channel and event acknowledgements retain their existing 204 handling.
 
 ## Response limits

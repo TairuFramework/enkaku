@@ -5,7 +5,7 @@ import {
   type AnyClientMessageOf,
   type AnyServerMessageOf,
   createServerMessageSchema,
-  ErrorCodes,
+  EnkakuErrors,
 } from '@enkaku/protocol'
 import {
   HandlerError,
@@ -260,25 +260,21 @@ test('sends a one MiB payload over HTTP once with or without signed data', async
 async function assertUnsignedFailure(call: PromiseLike<unknown>) {
   const error = await Promise.resolve(call).catch((error: unknown) => error)
   expect(error).toBeInstanceOf(ServerAuthenticationError)
-  expect(error).toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
+  expect(error).toMatchObject({ code: 'EK02', reason: 'REPLY_UNSIGNED' })
 }
 
 const failures = [
-  ['denied authorisation', ErrorCodes.ACCESS_DENIED, 'Access denied'],
-  ['wrong audience', ErrorCodes.ACCESS_DENIED, 'Invalid audience'],
-  ['replay', ErrorCodes.REPLAY_DETECTED, 'Replay detected'],
-  [
-    'encryption',
-    ErrorCodes.ENCRYPTION_REQUIRED,
-    'Encryption required but message is not encrypted',
-  ],
-  ['invocation rejection', 'CUSTOM_DENIED', 'Custom denial'],
-  ['unexpected invocation throw', ErrorCodes.HANDLER_ERROR, 'Invocation hook failed'],
-  ['controller limit', ErrorCodes.CONTROLLER_LIMIT, 'Server controller limit reached'],
-  ['handler limit', ErrorCodes.HANDLER_LIMIT, 'Server handler limit reached'],
-  ['missing handler', ErrorCodes.HANDLER_ERROR, 'No handler for procedure: echo'],
-  ['handler throw', ErrorCodes.HANDLER_ERROR, 'Original handler failure'],
-  ['timeout', ErrorCodes.TIMEOUT, 'Request timeout'],
+  ['denied authorisation', 'ACCESS_DENIED', 'Access denied'],
+  ['wrong audience', 'ACCESS_DENIED', 'Invalid audience'],
+  ['replay', 'REPLAY_DETECTED', 'Replay detected'],
+  ['encryption', 'ENCRYPTION_REQUIRED', 'Encryption required but message is not encrypted'],
+  ['invocation rejection', 'ACCESS_DENIED', 'Custom denial'],
+  ['unexpected invocation throw', 'HANDLER_FAILED', 'Invocation hook failed'],
+  ['controller limit', 'CONTROLLER_LIMIT', 'Server controller limit reached'],
+  ['handler limit', 'HANDLER_LIMIT', 'Server handler limit reached'],
+  ['missing handler', 'NO_HANDLER', 'No handler for procedure: echo'],
+  ['handler throw', 'HANDLER_FAILED', 'Original handler failure'],
+  ['timeout', 'HANDLER_TIMEOUT', 'Request timeout'],
 ] as const
 
 describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportKind) => {
@@ -437,7 +433,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       await context.write(request)
       expect(await replayed).toMatchObject({
         category: 'auth',
-        error: { code: ErrorCodes.REPLAY_DETECTED },
+        error: { code: 'EK02', data: { reason: 'REPLAY_DETECTED' } },
       })
       expect(hookMessages).toHaveLength(1)
     } finally {
@@ -502,7 +498,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       if (writerRejects) {
         await expect(call).rejects.toMatchObject({
           message: 'Transport write failed',
-          cause: { message: 'Invalid token: data does not match header and payload' },
+          reason: 'CONNECTION_LOST',
+          cause: { cause: { message: 'Invalid token: data does not match header and payload' } },
         })
         expect(requestContext.bodies).toEqual([])
       } else {
@@ -524,7 +521,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         replyContext.client.request('echo', { param: 'original' }),
       ).rejects.toMatchObject({
         name: 'ServerAuthenticationError',
-        code: writerRejects ? ErrorCodes.REPLY_UNSIGNED : ErrorCodes.REPLY_INVALID_SIGNATURE,
+        code: 'EK02',
+        reason: writerRejects ? 'REPLY_UNSIGNED' : 'REPLY_INVALID_SIGNATURE',
       })
     } finally {
       await replyContext.dispose()
@@ -585,7 +583,7 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
 
   test.each(failures)(
     'preserves signed server failures through client verification: %s',
-    async (trigger, code, msg) => {
+    async (trigger, reason, msg) => {
       const release = Promise.withResolvers<string>()
       const started = Promise.withResolvers<void>()
       if (trigger === 'timeout') vi.useFakeTimers()
@@ -638,7 +636,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
             ? {
                 handlers: {
                   echo: () => {
-                    throw new HandlerError({ code, message: msg, data: { original: true } })
+                    throw new HandlerError(
+                      EnkakuErrors.params(reason, { message: msg, data: { original: true } }),
+                    )
                   },
                 },
               }
@@ -647,7 +647,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
             ? {
                 onInvocation: () => {
                   throw trigger === 'invocation rejection'
-                    ? new InvocationRejectedError({ code, message: msg })
+                    ? new InvocationRejectedError({
+                        error: EnkakuErrors.create(reason, { message: msg }),
+                      })
                     : new Error('Private details')
                 },
               }
@@ -669,7 +671,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
         expect(error).toBeInstanceOf(RequestError)
         expect(error).not.toBeInstanceOf(ServerAuthenticationError)
         expect(error).toMatchObject({
-          code,
+          code: EnkakuErrors.params(reason).code,
+          reason,
           message: msg,
           data: trigger === 'handler throw' ? { original: true } : {},
         })
@@ -698,13 +701,14 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
       })
       try {
         await assertUnsignedFailure(context.client.request('echo', { param: 'input' }))
-        expect(context.replies[0]?.payload.code).toBe(
-          trigger === 'schema'
-            ? ErrorCodes.INVALID_MESSAGE
-            : trigger === 'signature'
-              ? ErrorCodes.ACCESS_DENIED
-              : ErrorCodes.MESSAGE_TOO_LARGE,
-        )
+        expect(context.replies[0]?.payload.data).toMatchObject({
+          reason:
+            trigger === 'schema'
+              ? 'INVALID_MESSAGE'
+              : trigger === 'signature'
+                ? 'ACCESS_DENIED'
+                : 'MESSAGE_TOO_LARGE',
+        })
         expect(context.client.verifiedServerID).toBeUndefined()
       } finally {
         await context.dispose()
@@ -784,7 +788,9 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
               ? ({
                   onInvocation: ({ type }) => {
                     if (type !== 'request')
-                      throw new InvocationRejectedError({ code: 'DENIED', message: 'Denied' })
+                      throw new InvocationRejectedError({
+                        error: EnkakuErrors.create('ACCESS_DENIED', { message: 'Denied' }),
+                      })
                   },
                 } satisfies Partial<ServerBaseParams<Protocol>>)
               : {}),
@@ -795,7 +801,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
           expect(isSignedToken(context.replies[0] as Token)).toBe(signAll)
           expect(context.client.verifiedServerID).toBeUndefined()
           const stream = context.client.createStream('watch')
-          if (failure) await expect(stream).rejects.toMatchObject({ code: 'DENIED' })
+          if (failure)
+            await expect(stream).rejects.toMatchObject({ code: 'EK04', reason: 'ACCESS_DENIED' })
           else {
             expect(await stream.readable.getReader().read()).toMatchObject({
               value: 'stream value',
@@ -803,7 +810,8 @@ describe.each(['direct', 'HTTP'] as const)('signed replies over %s', (transportK
             await expect(stream).resolves.toBe('stream end')
           }
           const channel = context.client.createChannel('chat')
-          if (failure) await expect(channel).rejects.toMatchObject({ code: 'DENIED' })
+          if (failure)
+            await expect(channel).rejects.toMatchObject({ code: 'EK04', reason: 'ACCESS_DENIED' })
           else {
             await channel.send('channel value')
             expect(await channel.readable.getReader().read()).toMatchObject({
@@ -874,9 +882,9 @@ describe('signed HTTP failure and retry behaviour', () => {
     })
     try {
       await expect(context.client.request('echo', { param: 'input' })).rejects.toMatchObject({
-        code: ErrorCodes.REPLAY_DETECTED,
+        code: 'EK02',
+        data: { reason: 'REPLAY_DETECTED' },
         message: 'Replay detected',
-        data: {},
       })
       expect(context.client.verifiedServerID).toBe(normalizeDID(context.identity.id))
       expect(calls).toBe(1)
@@ -938,7 +946,7 @@ describe.each(['direct', 'HTTP'] as const)(
       const context = await createSignedReplyContext({
         transportKind,
         onReply: (message) => {
-          if (message.payload.code === ErrorCodes.REQUEST_ABORTED) acknowledgementReady.resolve()
+          if (EnkakuErrors.is(message.payload, 'REQUEST_ABORTED')) acknowledgementReady.resolve()
         },
         server: { handlers: { echo: () => release.promise } },
       })
@@ -974,7 +982,8 @@ describe.each(['direct', 'HTTP'] as const)(
         expect(abortError?.payload).toMatchObject({
           typ: 'error',
           rid: call.id,
-          code: ErrorCodes.ACCESS_DENIED,
+          code: 'EK04',
+          data: { reason: 'ACCESS_DENIED' },
         })
         expect(isSignedToken(abortError as Token)).toBe(false)
         expect(abortError?.payload.req).toBeUndefined()
@@ -983,7 +992,8 @@ describe.each(['direct', 'HTTP'] as const)(
         expect(verified.payload).toMatchObject({
           typ: 'error',
           rid: call.id,
-          code: ErrorCodes.REQUEST_ABORTED,
+          code: 'EK10',
+          data: { reason: 'REQUEST_ABORTED' },
           req: context.requests[0]?.payload.jti,
         })
         expect(verified.payload.req).not.toBe('legitimate-abort-challenge')

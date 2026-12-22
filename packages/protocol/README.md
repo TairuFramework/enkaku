@@ -25,15 +25,15 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 
 ## Reply authentication error codes
 
-`ErrorCodes` includes these client-side reply authentication failures. The server also uses `EK11` with reason `NO_HANDLER` for missing handlers.
-`ServerAuthenticationErrorCode` is the union of these four values, derived from `ErrorCodes`.
+`ServerAuthenticationError` extends `CodedError` and uses `EK02`.
+`ServerAuthenticationReason` from `@enkaku/client` covers four reasons.
 
-| Code | Constant | Meaning |
+| Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK11` | `ErrorCodes.REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
-| `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
-| `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK02` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK02` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK02` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK02` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 ## Missing sender document
 

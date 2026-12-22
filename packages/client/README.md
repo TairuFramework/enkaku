@@ -44,20 +44,22 @@ It verifies the reply signature, compares normalised server DIDs, and requires `
 An active request ID cannot be reused when either call requires verification.
 Unselected calls retain their ordinary behaviour.
 
-The exported `ServerAuthenticationError` extends `Error` and exposes these `code` values:
+`ServerAuthenticationError` extends `CodedError` and uses `EK02`.
+`ServerAuthenticationReason` from `@enkaku/client` covers four reasons.
 
-| Code | Constant | Meaning |
+| Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK11` | `ErrorCodes.REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
-| `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
-| `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK02` | `REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
+| `EK02` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK02` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK02` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 The error exposes `expected` and `actual` DIDs where known, and `cause` for verification failures.
-`ServerAuthenticationErrorCode` from `@enkaku/protocol` is the code union.
 `ServerAuthenticationErrorParams` describes its constructor options.
 Authentication failures reject the selected request without closing the transport or failing other requests.
-A verified error reply retains its original `RequestError` code, message and data.
+A valid error reply becomes a private `RequestError` with the original code, message and data.
+An invalid code or missing reason produces `EK01` with reason `INVALID_ERROR_REPLY`.
+The original code remains in `data.code`.
 
 `client.verifiedServerID` starts as `undefined` and becomes the normalised server DID after a verified result or error.
 It updates before the request settles and clears whenever the transport is replaced, including reconnection.
@@ -66,6 +68,22 @@ Stale verification outcomes cannot update it or settle a newer call.
 Verification proves possession of the expected signing key, with a reply bound to this request.
 It provides no confidentiality and cannot detect a live relay forwarding requests and authentic replies.
 Servers sharing one signing identity remain indistinguishable.
+
+## Request failures
+
+`RequestError` extends `CodedError`. Its `toJSON()` returns the code, message and data.
+Both `ConnectionError` and `RequestTimeoutError` extend `RequestError`.
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| `EK08` | `CONNECTION_FAILED` | The call did not run. |
+| `EK09` | `CONNECTION_LOST` | The transport received the call and the handler may have run. |
+| `EK09` | `REQUEST_TIMEOUT` | The deadline expired. Data includes `procedure` and `timeoutMs`. |
+| `EK10` | `CLIENT_CLOSED` | The client had already closed before the write. |
+
+WARNING -- check the outcome before retrying an `EK09` failure. A retry could repeat a write.
+After a transport failure, `client.signal.reason` reports `CONNECTION_FAILED` if the client closes.
+Each pending call reports its own outcome. Caller abort reasons pass through unchanged.
 
 ## Downstream Kumiai adoption
 

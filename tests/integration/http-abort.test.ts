@@ -81,7 +81,8 @@ describe('HTTP request cancellation', () => {
           return cancellation === 'timeout: 300'
             ? expect(call).rejects.toMatchObject({
                 name: 'RequestTimeoutError',
-                code: 'RequestTimeout',
+                code: 'EK09',
+                reason: 'REQUEST_TIMEOUT',
                 data: { procedure: 'withheld', timeoutMs: 300 },
               })
             : expect(call).rejects.toBe(reason)

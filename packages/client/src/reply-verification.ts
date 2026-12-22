@@ -1,4 +1,4 @@
-import { ErrorCodes, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
+import type { ServerMessage, UnknownReplyPayload } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
   type DIDDoc,
@@ -40,7 +40,7 @@ export async function verifyServerReply({
   if (!isSignedToken(message)) {
     return {
       verified: false,
-      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNSIGNED }),
+      error: new ServerAuthenticationError({ reason: 'REPLY_UNSIGNED' }),
     }
   }
 
@@ -64,7 +64,7 @@ export async function verifyServerReply({
       return {
         verified: false,
         error: new ServerAuthenticationError({
-          code: ErrorCodes.REPLY_IDENTITY_MISMATCH,
+          reason: 'REPLY_IDENTITY_MISMATCH',
           expected,
           actual,
         }),
@@ -79,7 +79,7 @@ export async function verifyServerReply({
     ) {
       return {
         verified: false,
-        error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNBOUND }),
+        error: new ServerAuthenticationError({ reason: 'REPLY_UNBOUND' }),
       }
     }
 
@@ -93,7 +93,7 @@ export async function verifyServerReply({
   } catch (cause) {
     return {
       verified: false,
-      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_INVALID_SIGNATURE, cause }),
+      error: new ServerAuthenticationError({ reason: 'REPLY_INVALID_SIGNATURE', cause }),
     }
   }
 }

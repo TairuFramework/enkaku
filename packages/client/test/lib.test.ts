@@ -84,7 +84,7 @@ describe('Client', () => {
       await transports.client.dispose()
       expect(handleTransportDisposed).toHaveBeenCalled()
       expect(client.signal.aborted).toBe(true)
-      expect(client.signal.reason).toBe('TransportDisposed')
+      expect(client.signal.reason).toMatchObject({ code: 'EK08', reason: 'CONNECTION_FAILED' })
       expect(logger.debug).toHaveBeenCalledWith('transport disposed')
     })
 
@@ -101,7 +101,7 @@ describe('Client', () => {
 
       await transports.client.dispose()
       expect(client.signal.aborted).toBe(true)
-      expect(client.signal.reason).toBe('TransportDisposed')
+      expect(client.signal.reason).toMatchObject({ code: 'EK08', reason: 'CONNECTION_FAILED' })
       expect(logger.debug).toHaveBeenCalledWith('transport disposed')
     })
 
@@ -177,7 +177,9 @@ describe('Client', () => {
           },
         }) as ClientTransportOf<Protocol>,
       })
-      await client.sendEvent('test/event', { data: { hello: 'test' } })
+      await expect(
+        client.sendEvent('test/event', { data: { hello: 'test' } }),
+      ).rejects.toMatchObject({ reason: 'CONNECTION_LOST', message: 'Transport read failed' })
 
       expect(handleTransportError).toHaveBeenCalled()
       expect(replacementStart).toHaveBeenCalled()
@@ -215,7 +217,9 @@ describe('Client', () => {
           },
         }) as ClientTransportOf<Protocol>,
       })
-      await client.sendEvent('test/event', { data: { hello: 'test' } })
+      await expect(
+        client.sendEvent('test/event', { data: { hello: 'test' } }),
+      ).rejects.toMatchObject({ reason: 'CONNECTION_LOST', message: 'Transport read failed' })
 
       expect(handleTransportError).toHaveBeenCalled()
       expect(client.signal.aborted).toBe(true)
@@ -248,11 +252,13 @@ describe('Client', () => {
           },
         }) as ClientTransportOf<Protocol>,
       })
-      await client.sendEvent('test/event', { data: { hello: 'test' } })
+      await expect(
+        client.sendEvent('test/event', { data: { hello: 'test' } }),
+      ).rejects.toMatchObject({ reason: 'CONNECTION_LOST', message: 'Transport read failed' })
 
       expect(client.signal.aborted).toBe(true)
       expect((client.signal.reason as Error).message).toBe('Transport read failed')
-      expect((client.signal.reason as Error).cause).toBe(cause)
+      expect(client.signal.reason).toMatchObject({ reason: 'CONNECTION_FAILED', cause: { cause } })
       expect(logger.debug).toHaveBeenCalledWith('failed to read from transport', { cause })
       expect(logger.debug).toHaveBeenCalledWith('aborting following unhandled transport error', {
         cause,

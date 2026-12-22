@@ -1,100 +1,86 @@
-import type { ErrorReplyPayload, ServerAuthenticationErrorCode } from '@enkaku/protocol'
+import { EnkakuErrors, type ErrorReplyPayload as ProtocolErrorReplyPayload } from '@enkaku/protocol'
+import {
+  CodedError,
+  type CodedErrorParams,
+  type ErrorObject,
+  isErrorObject,
+  toErrorObject,
+} from '@sozai/error'
 
-export type ErrorObjectType<
-  Code extends string = string,
-  Data extends Record<string, unknown> = Record<string, unknown>,
-> = {
-  code: Code
-  message: string
-  data?: Data
-}
+type ErrorReplyPayload = ProtocolErrorReplyPayload<string, Record<string, unknown> | undefined>
 
-export type RequestErrorParams<
-  Code extends string = string,
-  Data extends Record<string, unknown> = Record<string, unknown>,
-> = ErrorOptions & ErrorObjectType<Code, Data>
+export type RequestErrorParams = Omit<CodedErrorParams, 'public'>
 
-export class RequestError<
-    Code extends string = string,
-    Data extends Record<string, unknown> = Record<string, unknown>,
-  >
-  extends Error
-  implements ErrorObjectType<Code, Data>
-{
-  static fromPayload<
-    Code extends string = string,
-    Data extends Record<string, unknown> = Record<string, unknown>,
-  >(payload: ErrorReplyPayload<Code, Data>): RequestError<Code, Data> {
-    return new RequestError({
-      code: payload.code,
-      data: payload.data as Data,
-      message: payload.msg,
-    })
+export class RequestError extends CodedError {
+  static fromPayload(payload: ErrorReplyPayload): RequestError {
+    const value = { code: payload.code, message: payload.msg, data: payload.data }
+    if (isErrorObject(value)) return new RequestError(value)
+
+    return new RequestError(
+      EnkakuErrors.params('INVALID_ERROR_REPLY', {
+        message: typeof payload.msg === 'string' ? payload.msg : 'Invalid error reply',
+        data: { code: payload.code },
+      }),
+    )
   }
 
-  #code: Code
-  #data: Data
-
-  constructor(params: RequestErrorParams<Code, Data>) {
-    const { code, data, message, ...options } = params
-    super(message, options)
-    this.#code = code
-    this.#data = data as Data
-  }
-
-  get code(): Code {
-    return this.#code
-  }
-
-  get data(): Data {
-    return this.#data
+  constructor(params: RequestErrorParams) {
+    super({ ...params, public: false })
+    this.name = 'RequestError'
   }
 
   toString() {
-    return `[RequestError] code ${this.#code}: ${this.message}`
+    return `[RequestError] code ${this.code}: ${this.message}`
   }
 
-  toJSON(): ErrorObjectType<Code, Data> {
-    return { code: this.#code, data: this.#data, message: this.message }
+  toJSON(): ErrorObject {
+    return toErrorObject(this)
   }
 }
 
-export class RequestTimeoutError extends RequestError<
-  'RequestTimeout',
-  { procedure: string; timeoutMs: number }
-> {
+export class ConnectionError extends RequestError {
+  constructor(params: RequestErrorParams) {
+    super(params)
+    this.name = 'ConnectionError'
+  }
+}
+
+export class RequestTimeoutError extends RequestError {
   constructor(procedure: string, timeoutMs: number) {
-    super({
-      code: 'RequestTimeout',
-      data: { procedure, timeoutMs },
-      message: `Request '${procedure}' timed out after ${timeoutMs}ms`,
-    })
+    super(
+      EnkakuErrors.params('REQUEST_TIMEOUT', {
+        data: { procedure, timeoutMs },
+        message: `Request '${procedure}' timed out after ${timeoutMs}ms`,
+      }),
+    )
     this.name = 'RequestTimeoutError'
   }
 }
 
+export type ServerAuthenticationReason =
+  'REPLY_UNSIGNED' | 'REPLY_INVALID_SIGNATURE' | 'REPLY_IDENTITY_MISMATCH' | 'REPLY_UNBOUND'
+
 export type ServerAuthenticationErrorParams = {
-  code: ServerAuthenticationErrorCode
+  reason: ServerAuthenticationReason
   expected?: string
   actual?: string
   cause?: unknown
 }
 
-export class ServerAuthenticationError extends Error {
-  #code: ServerAuthenticationErrorCode
+export class ServerAuthenticationError extends CodedError {
   #expected?: string
   #actual?: string
 
-  constructor({ code, expected, actual, cause }: ServerAuthenticationErrorParams) {
-    super(`Server reply authentication failed: ${code}`, { cause })
+  constructor({ reason, expected, actual, cause }: ServerAuthenticationErrorParams) {
+    super(
+      EnkakuErrors.params(reason, {
+        message: `Server reply authentication failed: ${reason}`,
+        cause,
+      }),
+    )
     this.name = 'ServerAuthenticationError'
-    this.#code = code
     this.#expected = expected
     this.#actual = actual
-  }
-
-  get code(): ServerAuthenticationErrorCode {
-    return this.#code
   }
 
   get expected(): string | undefined {

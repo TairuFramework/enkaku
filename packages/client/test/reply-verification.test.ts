@@ -1,5 +1,4 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, UnknownReplyPayload } from '@enkaku/protocol'
-import { ErrorCodes } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { type CryptoProvider, nobleCrypto } from '@kokuin/crypto'
 import {
@@ -84,10 +83,10 @@ function peerIdentity() {
 }
 
 describe('reply authentication', () => {
-  test('rejects a settlement exception without affecting another request', async () => {
+  test('rejects a malformed error without affecting another request', async () => {
     const fixture = setup()
     const failed = fixture.client.request('echo')
-    const rejected = expect(failed).rejects.toBeInstanceOf(TypeError)
+    const rejected = expect(failed).rejects.toMatchObject({ reason: 'INVALID_ERROR_REPLY' })
     const request = await fixture.read()
     const good = fixture.client.request('echo')
     const goodRequest = await fixture.read()
@@ -108,7 +107,7 @@ describe('reply authentication', () => {
     const call = fixture.client.request('echo', { id: 'reusable' })
     const rejected = expect(call).rejects.toMatchObject({
       name: 'ServerAuthenticationError',
-      code: ErrorCodes.REPLY_UNBOUND,
+      reason: 'REPLY_UNBOUND',
     })
     await fixture.write(await fixture.signed(await fixture.read(), { typ }))
     await rejected
@@ -135,7 +134,8 @@ describe('reply authentication', () => {
       await fixture.write(
         await fixture.signed(request, {
           typ: 'error',
-          code: ErrorCodes.REQUEST_ABORTED,
+          code: 'EK10',
+          data: { reason: 'REQUEST_ABORTED' },
           msg: malformed ? { toString: null, valueOf: null } : 'Aborted',
         }),
       )
@@ -152,7 +152,8 @@ describe('reply authentication', () => {
     await fixture.write(
       await fixture.signed(await fixture.read(), {
         typ,
-        code: 'FAILED',
+        code: 'EK01',
+        data: { reason: 'HANDLER_FAILED' },
         msg: 'Failed',
       }),
     )
@@ -166,7 +167,7 @@ describe('reply authentication', () => {
         procedure: 'echo',
         rid: call.id,
         ...(typ === 'error'
-          ? { error: expect.objectContaining({ code: 'FAILED' }) }
+          ? { error: expect.objectContaining({ code: 'EK01', data: { reason: 'HANDLER_FAILED' } }) }
           : { result: 'ok' }),
       }),
     )
@@ -184,7 +185,7 @@ describe('reply authentication', () => {
     for (const input of [params, { ...known, message: unknown }]) {
       expect(await verifyServerReply(input)).toMatchObject({
         verified: false,
-        error: { code: ErrorCodes.REPLY_INVALID_SIGNATURE },
+        error: { reason: 'REPLY_INVALID_SIGNATURE' },
       })
     }
     const full = { ...params, message: await identity.signToken({ payload }) }
@@ -241,17 +242,17 @@ describe('reply authentication', () => {
       expect(fixture.client.verifiedServerID).toBe(normalizeDID(fixture.signer.id))
       expect(error).toBeInstanceOf(RequestError)
       expect(error).toMatchObject({
-        code: 'ORIGINAL',
+        code: 'KB04',
         message: 'Original failure',
-        data: { detail: 42 },
+        data: { reason: 'ORIGINAL', detail: 42 },
       })
     })
     await fixture.write(
       await fixture.signed(await fixture.read(), {
         typ: 'error',
-        code: 'ORIGINAL',
+        code: 'KB04',
         msg: 'Original failure',
-        data: { detail: 42 },
+        data: { reason: 'ORIGINAL', detail: 42 },
       }),
     )
     await observed
@@ -267,7 +268,7 @@ describe('reply authentication', () => {
     const fixture = setup({ signer: identity, serverID })
     const call = fixture.client.request('echo')
     const rejected = expect(call).rejects.toMatchObject({
-      code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+      reason: 'REPLY_INVALID_SIGNATURE',
       cause: { message: 'Non-canonical did:peer:4 long form' },
     })
     await fixture.write(await fixture.signed(await fixture.read()))
@@ -276,29 +277,29 @@ describe('reply authentication', () => {
   })
 
   test.each([
-    ['unsigned', ErrorCodes.REPLY_UNSIGNED],
-    ['headerless', ErrorCodes.REPLY_UNSIGNED],
-    ['other signer', ErrorCodes.REPLY_IDENTITY_MISMATCH],
-    ['missing req', ErrorCodes.REPLY_UNBOUND],
-    ['wrong req', ErrorCodes.REPLY_UNBOUND],
-    ['tampered payload', ErrorCodes.REPLY_INVALID_SIGNATURE],
-    ['tampered signature', ErrorCodes.REPLY_INVALID_SIGNATURE],
-    ['unsigned overlapping', ErrorCodes.REPLY_UNSIGNED],
-    ['tampered overlapping', ErrorCodes.REPLY_INVALID_SIGNATURE],
-    ['other overlapping', ErrorCodes.REPLY_IDENTITY_MISMATCH],
-  ] as const)('classifies reply authentication failures: %s', async (kind, code) => {
+    ['unsigned', 'REPLY_UNSIGNED'],
+    ['headerless', 'REPLY_UNSIGNED'],
+    ['other signer', 'REPLY_IDENTITY_MISMATCH'],
+    ['missing req', 'REPLY_UNBOUND'],
+    ['wrong req', 'REPLY_UNBOUND'],
+    ['tampered payload', 'REPLY_INVALID_SIGNATURE'],
+    ['tampered signature', 'REPLY_INVALID_SIGNATURE'],
+    ['unsigned overlapping', 'REPLY_UNSIGNED'],
+    ['tampered overlapping', 'REPLY_INVALID_SIGNATURE'],
+    ['other overlapping', 'REPLY_IDENTITY_MISMATCH'],
+  ] as const)('classifies reply authentication failures: %s', async (kind, reason) => {
     const fixture = setup()
     const call = fixture.client.request('echo')
-    const rejected = expect(call).rejects.toMatchObject({ code })
+    const rejected = expect(call).rejects.toMatchObject({ code: 'EK02', reason })
     const message = await fixture.read()
     let reply: unknown = await fixture.signed(message)
     if (kind.startsWith('unsigned') || kind === 'headerless') {
       const payload = {
         typ: 'error' as const,
         rid: call.id,
-        code: ErrorCodes.REQUEST_ABORTED,
+        code: 'EK10',
+        data: { reason: 'REQUEST_ABORTED' },
         msg: 'Impersonated acknowledgement',
-        data: {},
         iss: randomIdentity().id,
       }
       reply = kind === 'headerless' ? { payload } : createUnsignedToken({ payload })
@@ -357,7 +358,7 @@ describe('reply authentication', () => {
     const fixture = setup({ crypto })
     const call = fixture.client.request('echo')
     const rejected = expect(call).rejects.toMatchObject({
-      code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+      reason: 'REPLY_INVALID_SIGNATURE',
     })
     await fixture.write(structuredClone(await fixture.signed(await fixture.read())))
     await rejected
@@ -368,7 +369,7 @@ describe('reply authentication', () => {
     const other = randomIdentity()
     const call = fixture.client.request('echo')
     const rejected = expect(call).rejects.toMatchObject({
-      code: ErrorCodes.REPLY_IDENTITY_MISMATCH,
+      reason: 'REPLY_IDENTITY_MISMATCH',
       expected: normalizeDID(fixture.signer.id),
       actual: normalizeDID(other.id),
     })
@@ -467,7 +468,7 @@ describe('reply authentication', () => {
     await fixture.write(previous)
     await first
     const second = fixture.client.request('echo', { id: 'reused' })
-    const rejected = expect(second).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNBOUND })
+    const rejected = expect(second).rejects.toMatchObject({ reason: 'REPLY_UNBOUND' })
     const request = await fixture.read()
     expect('jti' in request.payload ? request.payload.jti : undefined).not.toBe(
       previous.payload.req,
@@ -502,7 +503,7 @@ describe('reply authentication', () => {
     )
     await observed
     expect(observer).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ code: ErrorCodes.REPLY_UNSIGNED }),
+      expect.objectContaining({ reason: 'REPLY_UNSIGNED' }),
     )
     await fixture.write(await fixture.signed(request))
     await expect(good).resolves.toBe('ok')
@@ -521,7 +522,10 @@ describe('reply authentication', () => {
     )
     await expect(result).resolves.toBe('legacy')
     const error = fixture.client.request('echo')
-    const rejected = expect(error).rejects.toMatchObject({ code: 'LEGACY' })
+    const rejected = expect(error).rejects.toMatchObject({
+      reason: 'INVALID_ERROR_REPLY',
+      data: { code: 'LEGACY' },
+    })
     await fixture.read()
     await fixture.write(
       createUnsignedToken({
@@ -656,8 +660,7 @@ describe('verification completion gate', () => {
 
 type VerifiedReply = { verified: true; serverID: string; payload: UnknownReplyPayload }
 type ReplyVerificationOutcome =
-  | VerifiedReply
-  | { verified: false; error: ServerAuthenticationError }
+  VerifiedReply | { verified: false; error: ServerAuthenticationError }
 
 function verificationOutcome(verified: boolean): ReplyVerificationOutcome {
   return verified
@@ -666,7 +669,7 @@ function verificationOutcome(verified: boolean): ReplyVerificationOutcome {
         serverID: 'did:example:server',
         payload: { typ: 'result', rid: 'request', val: 'ok' },
       }
-    : { verified: false, error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNSIGNED }) }
+    : { verified: false, error: new ServerAuthenticationError({ reason: 'REPLY_UNSIGNED' }) }
 }
 
 describe('verification transport lifetime', () => {
@@ -740,7 +743,10 @@ describe('verification transport lifetime', () => {
       handleTransportDisposed: () => replacement.client,
     })
     const call = fixture.client.request('echo', { id: 'reused' })
-    const rejected = expect(call).rejects.toBe(change === 'abort' ? 'cancel' : 'TransportDisposed')
+    const rejected =
+      change === 'abort'
+        ? expect(call).rejects.toBe('cancel')
+        : expect(call).rejects.toMatchObject({ code: 'EK09', reason: 'CONNECTION_LOST' })
     const request = await fixture.read()
     const reply = await fixture.signed(request)
     if (!valid) reply.signature = 'A'.repeat(86)
@@ -804,29 +810,29 @@ describe('reply authentication regression guards', () => {
   test('does not let an unsigned abort-message error impersonate an acknowledgement', async () => {
     const fixture = setup()
     const call = fixture.client.request('echo', { id: 'abort-target' })
-    const rejected = expect(call).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
+    const rejected = expect(call).rejects.toMatchObject({ reason: 'REPLY_UNSIGNED' })
     const original = await fixture.read()
     await fixture.write(
       createUnsignedToken({
         payload: {
           typ: 'error',
           rid: call.id,
-          code: ErrorCodes.REQUEST_ABORTED,
+          code: 'EK10',
+          data: { reason: 'REQUEST_ABORTED' },
           msg: 'Unsigned abort-message error',
-          data: {},
         },
       }),
     )
     await rejected
     const next = fixture.client.request('echo', { id: 'abort-target' })
-    const nextRejected = expect(next).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNBOUND })
+    const nextRejected = expect(next).rejects.toMatchObject({ reason: 'REPLY_UNBOUND' })
     await fixture.read()
     await fixture.write(
       await fixture.signed(original, {
         typ: 'error',
-        code: 'ORIGINAL',
+        code: 'KB04',
         msg: 'Original signed server error',
-        data: {},
+        data: { reason: 'ORIGINAL' },
       }),
     )
     await nextRejected

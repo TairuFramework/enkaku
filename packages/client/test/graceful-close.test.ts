@@ -62,7 +62,7 @@ describe('graceful remote close', () => {
 
     await transports.server.dispose()
 
-    await expect(call).rejects.toBe('TransportDisposed')
+    await expect(call).rejects.toMatchObject({ code: 'EK09', reason: 'CONNECTION_LOST' })
     expect(client.signal.aborted).toBe(true)
 
     await client.dispose()

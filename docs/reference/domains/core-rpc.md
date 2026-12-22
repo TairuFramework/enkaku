@@ -318,12 +318,11 @@ try {
   })
 } catch (err) {
   if (err instanceof RequestError) {
-    // Server returned an error response
-    console.log('Error code:', err.code) // 'INVALID_CREDENTIALS'
+    console.log('Error code:', err.code)
+    console.log('Error reason:', err.reason)
     console.log('Error message:', err.message)
-    console.log('Error data:', err.data) // Custom error data if provided
+    console.log('Error data:', err.data)
   } else {
-    // Network error, timeout, or other failure
     console.error('Request failed:', err)
   }
 }
@@ -365,7 +364,9 @@ client.disposed.then(() => {
 ```
 
 **Key points**:
-- `RequestError` indicates server returned error response
+- `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
+- `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
+- Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.
 - Cancellation surfaces as the signal's abort _reason_, not as an `AbortSignal` instance
 - `handleTransportError` enables reconnection: return a replacement transport to adopt it,
   return nothing to abort the client. Its sibling `handleTransportDisposed` does the same when
@@ -534,9 +535,7 @@ server.events.on('handlerError', ({ error, payload, category, messageType }) => 
 - Providing `protocol` enables JSON Schema validation. Without it the server logs that
   validation is disabled and dispatches unvalidated
 - Invalid messages trigger `invalidMessage` event and are rejected before any handler runs
-- Handler errors trigger `handlerError` event. Its payload is `{ error, payload, category,
-  messageType }` -- there is no `rid` on this event; `rid` appears on `handlerStart`,
-  `handlerEnd`, `handlerAbort`, and `handlerTimeout`
+- The `handlerError` event carries a local `CodedError` in `error`, alongside `payload`, `category` and `messageType`.
 - Events allow custom logging/monitoring
 
 ### Pattern: Using Standalone for Testing
@@ -1409,8 +1408,7 @@ const server = serve<MyProtocol>({
 })
 ```
 
-An unhandled procedure does not produce an error reply: the server emits `handlerError` and
-sends nothing, so the client call simply never settles. That is the hang.
+An authorised request without a handler rejects with `RequestError` code `EK11` and reason `NO_HANDLER`.
 
 ### Issue: Stream Not Receiving Data
 

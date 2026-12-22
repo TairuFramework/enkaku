@@ -61,7 +61,13 @@ async function setup(params: Partial<ClientParams<Protocol>> = {}) {
   function refuse(rid: string) {
     return transport.server.write(
       createUnsignedToken({
-        payload: { typ: 'error', rid, code: 'EK15', data: {}, msg: 'Missing document' },
+        payload: {
+          typ: 'error',
+          rid,
+          code: 'EK06',
+          data: { reason: 'DOCUMENT_MISSING' },
+          msg: 'Missing document',
+        },
       }),
     )
   }
@@ -132,7 +138,7 @@ test('a second refusal is a request error', async () => {
   await f.read()
   await f.refuse(call.id)
   await rejected
-  await expect(call).rejects.toMatchObject({ code: 'EK15' })
+  await expect(call).rejects.toMatchObject({ code: 'EK06', reason: 'DOCUMENT_MISSING' })
   expect(f.writes).toHaveBeenCalledTimes(2)
 })
 
@@ -157,7 +163,7 @@ test.each(['write', 'sign'])('a resend that fails to %s rejects the call', async
   const error = new Error('failed')
   if (mode === 'write') f.writes.mockRejectedValueOnce(error)
   else vi.spyOn(f.identity, 'signToken').mockRejectedValueOnce(error)
-  const rejected = expect(call).rejects.toBe(error)
+  const rejected = expect(call).rejects.toMatchObject({ reason: 'CONNECTION_LOST', cause: error })
   await f.refuse(call.id)
   await rejected
 })
@@ -210,7 +216,7 @@ test('a transport replaced before the resend gets nothing for the old call', asy
   const hold = f.hold()
   await f.refuse(call.id)
   await Promise.race([hold.started, call])
-  const rejected = expect(call).rejects.toBe('TransportDisposed')
+  const rejected = expect(call).rejects.toMatchObject({ code: 'EK09', reason: 'CONNECTION_LOST' })
   const replaced = f.client.events.once('transportReplaced')
   await f.transport.dispose()
   await replaced
@@ -226,7 +232,10 @@ test.each(['stream', 'channel'])(
     const f = await setup()
     const call = kind === 'stream' ? f.client.createStream('watch') : f.client.createChannel('chat')
     await f.transport.server.read()
-    const rejected = expect(call).rejects.toMatchObject({ code: 'EK15' })
+    const rejected = expect(call).rejects.toMatchObject({
+      code: 'EK06',
+      reason: 'DOCUMENT_MISSING',
+    })
     await f.refuse(call.id)
     await rejected
     expect(f.writes).toHaveBeenCalledTimes(1)
@@ -268,7 +277,7 @@ test.each(['jti', 'iat'])('a request signed without %s cannot be resent', async 
     return sign({ ...params, payload })
   }
   const call = f.client.request('echo')
-  const rejected = expect(call).rejects.toMatchObject({ code: 'EK15' })
+  const rejected = expect(call).rejects.toMatchObject({ code: 'EK06', reason: 'DOCUMENT_MISSING' })
   const first = await f.transport.server.read()
   expect(first.value?.payload).not.toHaveProperty(claim)
   await f.refuse(call.id)
@@ -299,7 +308,10 @@ test.each([false, true])(
 test('queued sends stay off a replacement transport', async () => {
   const f = await setup()
   const channel = f.client.createChannel('chat')
-  const rejected = expect(channel).rejects.toBe('TransportDisposed')
+  const rejected = expect(channel).rejects.toMatchObject({
+    code: 'EK09',
+    reason: 'CONNECTION_LOST',
+  })
   await f.transport.server.read()
   const gate = defer<void>()
   const entered = defer<void>()
@@ -329,7 +341,10 @@ test('a failed opening write stops queued sends', async () => {
   const hold = f.hold('send')
   const channel = f.client.createChannel('chat')
   const failure = new Error('opening failed')
-  const rejected = expect(channel).rejects.toBe(failure)
+  const rejected = expect(channel).rejects.toMatchObject({
+    reason: 'CONNECTION_LOST',
+    cause: failure,
+  })
   const sends = [channel.send('one'), channel.send('two')]
   await hold.started
   opening.reject(failure)
@@ -350,7 +365,10 @@ test.each(['channel', 'stream', 'request'])(
         : typ === 'stream'
           ? f.client.createStream('watch')
           : f.client.request('echo')
-    const rejected = expect(call).rejects.toBe('TransportDisposed')
+    const rejected = expect(call).rejects.toMatchObject({
+      code: 'EK08',
+      reason: 'CONNECTION_FAILED',
+    })
     await hold.started
     const replaced = f.client.events.once('transportReplaced')
     await f.transport.client.dispose()
@@ -361,3 +379,37 @@ test.each(['channel', 'stream', 'request'])(
     expect(f.replaced.mock.calls.map(([m]) => m.payload.typ)).toEqual(['event'])
   },
 )
+
+test.each(['refused', 'coded'] as const)(
+  'a resend preserves the original handoff on failure: %s',
+  async (kind) => {
+    const f = await setup()
+    const call = f.client.request('echo')
+    await f.read()
+    const cause =
+      kind === 'refused'
+        ? Object.assign(new Error('refused'), { syscall: 'connect' })
+        : Object.assign(new Error('denied'), {
+            code: 'EK04',
+            data: { reason: 'ACCESS_DENIED', rid: call.id },
+          })
+    f.writes.mockRejectedValueOnce(cause)
+    const rejected = expect(call).rejects.toMatchObject({
+      reason: kind === 'refused' ? 'CONNECTION_LOST' : 'ACCESS_DENIED',
+      cause,
+    })
+    await f.refuse(call.id)
+    await rejected
+  },
+)
+
+test('a refused channel send cannot rule out execution of the opening', async () => {
+  const f = await setup()
+  const channel = f.client.createChannel('chat')
+  await f.transport.server.read()
+  const cause = Object.assign(new Error('refused'), { syscall: 'connect' })
+  f.writes.mockRejectedValueOnce(cause)
+  const rejected = expect(channel).rejects.toMatchObject({ reason: 'CONNECTION_LOST', cause })
+  await channel.send('next')
+  await rejected
+})

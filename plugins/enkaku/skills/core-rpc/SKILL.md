@@ -126,7 +126,9 @@ await client.dispose()
 - TypeScript infers param and result types from protocol
 - Request returns `Promise<Result>` with abort support
 - Streams return `StreamCall` with readable stream and result promise
-- Client handles message routing and error handling automatically
+- `RequestError` covers private peer errors, connection failures and timeouts.
+- `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
+- `ServerAuthenticationError` uses `EK02`. Its reason identifies the failed reply check.
 - `omitSignedData: true` omits duplicate signed text on all outgoing signed messages (default false).
   Receivers rebuild canonical JSON; custom signers and other-language peers must match that encoding
   or retain `data`. Nested capabilities and the original signed token are preserved.
