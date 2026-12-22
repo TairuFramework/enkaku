@@ -18,8 +18,7 @@
   },
   "devDependencies": {
     "@kigu/dev": "catalog:",
-    "typedoc": "catalog:",
-    "typedoc-plugin-markdown": "catalog:"
+    "typescript": "catalog:"
   },
   "packageManager": "pnpm@12.30.1"
 }

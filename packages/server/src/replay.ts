@@ -93,8 +93,7 @@ export function resolveReplay(
 }
 
 export type ReplayCheckResult =
-  | { ok: true }
-  | { ok: false; reason: 'replay_detected' | 'replay_stale' | 'replay_unbounded' }
+  { ok: true } | { ok: false; reason: 'replay_detected' | 'replay_stale' | 'replay_unbounded' }
 
 export async function checkReplay(
   message: SignedToken,
