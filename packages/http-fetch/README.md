@@ -70,7 +70,8 @@ The following table covers other responses.
 | 408, 409, 499, 204 for requests and failures outside 4xx | `EK09` | `HTTP_OUTCOME_UNKNOWN` |
 | Other 4xx | `EK02` | `HTTP_INVALID` |
 
-`EK02` means the server refused the request. Do not repeat it unchanged.
+`EK02` means the server refused the message. Do not repeat it unchanged.
+A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 
 For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
 The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.

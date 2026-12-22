@@ -648,15 +648,15 @@ describe('redactProcedures edge cases', () => {
         },
       },
     } as unknown as Partial<ServerParams<EdgeProtocol>>)
-    const exp = Math.floor(Date.now() / 1000) + 60
-    const payload = (rid: string) => {
+    const now = Math.floor(Date.now() / 1000)
+    const payload = (rid: string, time: { exp: number } | { iat: number } = { exp: now + 60 }) => {
       return {
         typ: 'request',
         aud: serverIdentity.id,
         prc: 'secretRequest',
         rid,
         prm: { secret: SECRET, fail: false },
-        exp,
+        ...time,
       } as const
     }
     const deniedMessage = await denied.signToken({ payload: payload('a1') })
@@ -664,8 +664,10 @@ describe('redactProcedures edge cases', () => {
     const replayed = await allowed.signToken({ payload: payload('a2') })
     await edge.transports.client.write(replayed as unknown as EdgeMessage)
     await edge.transports.client.write(replayed as unknown as EdgeMessage)
+    const stale = await allowed.signToken({ payload: payload('a3', { iat: now - 120 }) })
+    await edge.transports.client.write(stale as unknown as EdgeMessage)
     const codes: Array<unknown> = []
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const reply = await edge.transports.client.read()
       const replyPayload = reply.value?.payload
       codes.push(
@@ -674,7 +676,9 @@ describe('redactProcedures edge cases', () => {
           : replyPayload?.typ,
       )
     }
-    expect(codes.sort()).toEqual(['EK04:ACCESS_DENIED', 'EK09:REPLAY_DETECTED', 'result'].sort())
+    expect(codes.sort()).toEqual(
+      ['EK02:INVALID_MESSAGE_TIME', 'EK04:ACCESS_DENIED', 'EK09:REPLAY_DETECTED', 'result'].sort(),
+    )
     await edge.stop()
     return edge.records
   }
@@ -698,6 +702,14 @@ describe('redactProcedures edge cases', () => {
         expect.objectContaining({
           message: 'enkaku.server.handle.setAttribute',
           properties: ['enkaku.error.code', 'EK09:REPLAY_DETECTED'],
+        }),
+        expect.objectContaining({
+          message: 'enkaku.server.handle.setAttribute',
+          properties: ['enkaku.error.code', 'EK02:INVALID_MESSAGE_TIME'],
+        }),
+        expect.objectContaining({
+          message: 'enkaku.server.handle.setAttribute',
+          properties: ['enkaku.auth.reason', 'replay_stale'],
         }),
         expect.objectContaining({
           message: 'enkaku.server.handle.setStatus',

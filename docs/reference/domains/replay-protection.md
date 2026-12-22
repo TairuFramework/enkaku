@@ -69,14 +69,16 @@ expiresAt = exp + leeway                      // if the token has an `exp` claim
           = (iat ?? now) + maxAge + leeway    // otherwise
 ```
 
-Before recording, when `rejectStale` is enabled (the default), the message is
-checked for a signed time bound and rejected if it is outside its window:
+Token verification rejects tokens past `exp` without any clock tolerance.
+Replay `leeway` applies only after verification.
+With `rejectStale` enabled by default, the server checks the signed time before recording the message.
+
 - If neither `exp` nor `iat` is present, it is rejected as `replay_unbounded`.
-- If `exp` is present and `now > exp + leeway`, it is rejected as `replay_stale`.
-- Else if `iat` is present and `now > iat + maxAge + leeway`, it is rejected as `replay_stale`.
+- A custom replay clock can report `now > exp + leeway` after verification. The server then reports `replay_stale`.
+- Without `exp`, the server reports `replay_stale` when `now > iat + maxAge + leeway`.
 - If the validity end (`exp`, or `iat + maxAge` without `exp`) is more than
   `maxLifetime + leeway` ahead of **now**, it is rejected as `replay_unbounded`.
-  This catches future-dated `iat` claims even when `exp - iat` is short.
+  Without `exp`, this check catches an `iat` too far ahead.
 
 `replay_unbounded` means there is no signed time bound, or the bound lies further
 ahead than `maxLifetime + leeway`. The server rejects both cases before writing to the cache.
@@ -205,12 +207,16 @@ Calls with a request ID also receive an error reply. Events receive no reply.
 | Replay check | Code and reason | Meaning |
 | --- | --- | --- |
 | `replay_detected` | `EK09 REPLAY_DETECTED` | The cache recognised a duplicate. The first copy may have run. |
-| `replay_stale` | `EK02 INVALID_MESSAGE_TIME` | The signed time bound expired. |
+| `replay_stale` | `EK02 INVALID_MESSAGE_TIME` | With the default clock, the message has an old `iat` and no `exp`. |
 | `replay_unbounded` | `EK02 INVALID_MESSAGE_TIME` | The signed time bound is missing or too far ahead. |
 
-When the server refuses a message with `EK02`, do not repeat it unchanged.
-Token verification can reject an expired token with `EK04 ACCESS_DENIED` before the replay check runs.
+`EK02` means the server refused the message. Do not repeat it unchanged.
+A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+
+Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+Before replay checks, token verification rejects a token past its `exp` with `EK04 ACCESS_DENIED`.
 After an HTTP peer reset, the transport can resend the same signed request.
+If the replay cache recognises the duplicate, the server refuses it with `EK09 REPLAY_DETECTED`.
 When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
 For `EK09`, check the outcome before retrying.
 
