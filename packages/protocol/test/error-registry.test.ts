@@ -1,0 +1,43 @@
+import { isPublicError } from '@sozai/error'
+import { expect, test } from 'vitest'
+
+import { type EnkakuErrorReason, EnkakuErrors } from '../src/index.js'
+
+const PUBLIC = {
+  HANDLER_FAILED: 'EK01',
+  ACCESS_DENIED: 'EK04',
+  CONTROLLER_LIMIT: 'EK07',
+  HANDLER_LIMIT: 'EK07',
+  HANDLER_TIMEOUT: 'EK09',
+  MESSAGE_TOO_LARGE: 'EK02',
+  ENCRYPTION_REQUIRED: 'EK02',
+  INVALID_MESSAGE: 'EK02',
+  REPLAY_DETECTED: 'EK02',
+  REQUEST_ABORTED: 'EK10',
+  DOCUMENT_MISSING: 'EK06',
+  NO_HANDLER: 'EK11',
+}
+const LOCAL = {
+  INVALID_ERROR_REPLY: 'EK01',
+  REPLY_UNSIGNED: 'EK02',
+  REPLY_INVALID_SIGNATURE: 'EK02',
+  REPLY_IDENTITY_MISMATCH: 'EK02',
+  REPLY_UNBOUND: 'EK02',
+  REQUEST_TIMEOUT: 'EK09',
+  CONNECTION_FAILED: 'EK08',
+  CONNECTION_LOST: 'EK09',
+  CLIENT_CLOSED: 'EK10',
+}
+
+test('declares every reason with its code and visibility', () => {
+  const errors = Object.keys(EnkakuErrors.definitions).map((reason) => {
+    return EnkakuErrors.create(reason as EnkakuErrorReason)
+  })
+  const codes = (isPublic: boolean) => {
+    return Object.fromEntries(
+      errors.filter((e) => isPublicError(e) === isPublic).map((e) => [e.reason, e.code]),
+    )
+  }
+  expect(codes(true)).toEqual(PUBLIC)
+  expect(codes(false)).toEqual(LOCAL)
+})

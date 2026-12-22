@@ -39,6 +39,7 @@
   "dependencies": {
     "@enkaku/transport": "workspace:^",
     "@kokuin/token": "catalog:",
+    "@sozai/error": "catalog:",
     "@sozai/schema": "catalog:"
   },
   "publishConfig": {
