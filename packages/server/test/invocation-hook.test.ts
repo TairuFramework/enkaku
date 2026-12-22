@@ -7,6 +7,7 @@ import { expect, test, vi } from 'vitest'
 
 import type { AccessRules, InvocationContext, ProcedureHandlers } from '../src/index.js'
 import { InvocationRejectedError, Server } from '../src/index.js'
+import { TestErrors } from './error-registry.js'
 
 const protocol = {
   ping: { type: 'request', param: { type: 'null' }, result: { type: 'string' } },
@@ -111,7 +112,9 @@ test.each([false, true])(
   async (unexpected) => {
     const cause = unexpected
       ? new Error('secret detail')
-      : new InvocationRejectedError({ code: 'APP_DENIED', message: 'Denied here' })
+      : new InvocationRejectedError({
+          error: TestErrors.create('SECRET', { message: 'Denied here' }),
+        })
     const fixture = setup({
       onInvocation: () => {
         throw cause
@@ -122,7 +125,11 @@ test.each([false, true])(
     fixture.server.handle(fixture.transports.server)
     try {
       const { response } = await fixture.call()
-      expect(response).toMatchObject({ typ: 'error', code: unexpected ? 'EK01' : 'APP_DENIED' })
+      expect(response).toMatchObject({
+        typ: 'error',
+        code: unexpected ? 'EK01' : 'KB04',
+        data: { reason: unexpected ? 'HANDLER_FAILED' : 'SECRET' },
+      })
       expect(response).toMatchObject({ msg: unexpected ? 'Invocation hook failed' : 'Denied here' })
       expect(fixture.handler).not.toHaveBeenCalled()
       expect(errors).toHaveBeenCalledWith(
@@ -225,7 +232,9 @@ test.each(['request', 'stream', 'channel', 'event'] as const)(
       auth: false,
       onInvocation: async (ctx) => {
         contexts.push(ctx)
-        throw new InvocationRejectedError({ code: 'DENIED', message: 'Denied' })
+        throw new InvocationRejectedError({
+          error: TestErrors.create('SECRET', { message: 'Denied' }),
+        })
       },
     })
     const server = fixture.server
@@ -260,7 +269,8 @@ test.each(['request', 'stream', 'channel', 'event'] as const)(
       if (type !== 'event') {
         expect((await fixture.transports.client.read()).value?.payload).toMatchObject({
           typ: 'error',
-          code: 'DENIED',
+          code: 'KB04',
+          data: { reason: 'SECRET' },
         })
       }
     } finally {
@@ -280,7 +290,10 @@ test('access and replay failures do not call the hook', async () => {
     const { message } = await fixture.call()
     expect(hook).toHaveBeenCalledTimes(1)
     await fixture.transports.client.write(message)
-    expect((await fixture.transports.client.read()).value?.payload).toMatchObject({ code: 'EK09' })
+    expect((await fixture.transports.client.read()).value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'REPLAY_DETECTED' },
+    })
     expect(hook).toHaveBeenCalledTimes(1)
   } finally {
     await fixture.server.dispose()
@@ -379,6 +392,25 @@ test('server-subject access proof is reused by the invocation hook', async () =>
     ).toMatchObject({ typ: 'result' })
     expect(results).toEqual([true, true])
     expect(verifyToken).toHaveBeenCalledTimes(1)
+  } finally {
+    await fixture.server.dispose()
+    await fixture.transports.dispose()
+  }
+})
+
+test('sends the coded error chosen by the hook', async () => {
+  const fixture = setup({
+    onInvocation: () => {
+      throw new InvocationRejectedError({ error: TestErrors.create('SECRET', { message: 'No' }) })
+    },
+  })
+  fixture.server.handle(fixture.transports.server)
+  try {
+    expect((await fixture.call()).response).toMatchObject({
+      code: 'KB04',
+      data: { reason: 'SECRET' },
+      msg: 'No',
+    })
   } finally {
     await fixture.server.dispose()
     await fixture.transports.dispose()

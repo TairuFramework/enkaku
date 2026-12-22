@@ -1,10 +1,11 @@
 import {
   type ClientMessage,
-  ErrorCodes,
+  EnkakuErrors,
   type EventPayloadOf,
   type ProtocolDefinition,
 } from '@enkaku/protocol'
 import { toPromise } from '@sozai/async'
+import { CodedError, isPublicError } from '@sozai/error'
 
 import { HandlerError } from '../error.js'
 import type { EventHandler, EventHandlerContext, HandlerContext } from '../types.js'
@@ -21,7 +22,9 @@ export function handleEvent<
 >(ctx: HandlerContext<Protocol>, msg: EventMessageOf<Protocol, Procedure>): Error | Promise<void> {
   const handler = ctx.handlers[msg.payload.prc] as EventHandler<Protocol, Procedure>
   if (handler == null) {
-    return new Error(`No handler for procedure: ${msg.payload.prc}`)
+    return EnkakuErrors.create('NO_HANDLER', {
+      message: `No handler for procedure: ${msg.payload.prc}`,
+    })
   }
 
   const data = msg.payload.data
@@ -44,14 +47,18 @@ export function handleEvent<
     Procedure
   >
   return toPromise(() => handler(handlerContext)).catch((cause) => {
-    const error = HandlerError.from(cause, {
-      code: ErrorCodes.HANDLER_ERROR,
-      message: (cause as Error).message ?? 'Handler execution failed',
-    })
+    const error =
+      cause instanceof Error && !(cause instanceof HandlerError) && !isPublicError(cause)
+        ? new CodedError({
+            ...EnkakuErrors.params('HANDLER_FAILED', { cause, message: cause.message }),
+            public: false,
+          })
+        : HandlerError.from(cause)
     if (redacted) {
       ctx.logger.debug('handler error for event {procedure}: {name} with code {code}', {
         procedure: msg.payload.prc,
         code: error.code,
+        reason: error.reason,
         name: getErrorName(cause),
       })
     } else if (data == null) {

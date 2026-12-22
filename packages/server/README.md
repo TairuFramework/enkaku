@@ -37,6 +37,8 @@ The access-check functions return an `AccessDecision` exposing the same `verifyD
 ```ts
 import { InvocationRejectedError, Server } from '@enkaku/server'
 
+import { AppErrors } from './error-registry.js'
+
 const server = new Server({
   protocol,
   handlers,
@@ -45,17 +47,34 @@ const server = new Server({
   async onInvocation(ctx) {
     if (ctx.caller?.sub != null && !(await ctx.verifyDelegation())) {
       throw new InvocationRejectedError({
-        code: 'DELEGATION_REQUIRED',
-        message: 'A valid delegation is required',
+        error: AppErrors.create('DELEGATION_REQUIRED', {
+          message: 'A valid delegation is required',
+        }),
       })
     }
   },
 })
 ```
 
-Throwing `InvocationRejectedError({ code, message, cause? })` skips the handler and preserves the supplied code and message in the error reply.
-Other exceptions produce code `EK01` and message `Invocation hook failed`, without exposing the exception message.
+Throwing `new InvocationRejectedError({ error })` skips the handler and sends the chosen coded error.
+WARNING -- supply only details the caller may see. The server sends the code, message and data even for an internal reason.
+Other hook exceptions produce `EK01` with reason `HANDLER_FAILED` and message `Invocation hook failed`.
 Events receive no reply. All hook failures emit `handlerError` with category `'invocation'` and mark the invocation span as failed.
+
+## Handler errors
+
+The reply carries a category code in `code`, an exact reason in `data.reason` and a message in `msg`.
+`HandlerError.from(cause)` preserves an explicit `HandlerError` or the details of a public coded error from any namespace.
+Handlers can throw `new HandlerError(AppErrors.params(reason, options))` to expose those details explicitly.
+The server never sends the cause.
+Other failures, including errors received from peers, produce `EK01` with reason `HANDLER_FAILED` and message `Handler execution failed`.
+
+Access checks run before handler lookup.
+Denied callers receive `EK04` with reason `ACCESS_DENIED`.
+An authorised call without a handler receives `EK11` with reason `NO_HANDLER`.
+Events receive no reply.
+The local `handlerError` event carries a `CodedError`.
+For event handlers, it can retain a private message for local diagnostics.
 
 ## Outgoing stream backpressure
 
@@ -83,7 +102,7 @@ The default now applies backpressure where previous versions allowed unbounded o
 
 The server delivers a `send` message only when its `prc` matches the procedure of the channel open on its `rid`.
 Any other `send`, including one addressed to a request or stream, is an invalid message.
-The server emits `invalidMessage` and replies with error code `EK08` on that `rid`.
+The server emits `invalidMessage` and replies with `EK02` and reason `INVALID_MESSAGE` on that `rid`.
 As with other invalid sends, the client then treats the channel as failed, while the server handler may keep running.
 `abort` messages carry no procedure and are routed by `rid` alone.
 
@@ -97,9 +116,9 @@ Invalid messages that name a redacted procedure are logged without their validat
 Channel `send` messages and invalid messages use the procedure of the live request for their `rid`, not the client-supplied `prc`.
 With the option set, an invalid message naming no known procedure is also logged without its validation error.
 So is an invalid `send` or `abort` that arrives while authentication of its request is still pending.
-Log records keep the procedure name, request ID, message type and error code.
+Log records keep the procedure name, request ID, message type, error code and reason.
 Error records also keep the error name, never its message or cause.
-Spans of a redacted procedure record the error code and name only.
+Spans of a redacted procedure record the error code, reason and name only.
 Their error message and status message read `Error details redacted`, as does the validation error of an invalid message.
 Messages on the wire are unchanged.
 In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` events can too.

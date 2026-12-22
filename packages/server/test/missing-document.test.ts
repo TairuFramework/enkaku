@@ -101,7 +101,12 @@ test('a request from an unknown short ID is told its document is missing', async
   const { clear, send, handler, handlerError, checkAndRecord } = await setup()
   clear()
   const response = await send('request')
-  expect(response.payload).toMatchObject({ typ: 'error', code: 'EK15', rid: 'r1' })
+  expect(response.payload).toMatchObject({
+    typ: 'error',
+    code: 'EK06',
+    data: { reason: 'DOCUMENT_MISSING' },
+    rid: 'r1',
+  })
   expect(isSignedToken(response)).toBe(false)
   expect(handler).not.toHaveBeenCalled()
   expect(handlerError).not.toHaveBeenCalled()
@@ -120,7 +125,11 @@ test('an unknown capability issuer is an access denial', async () => {
   })
   const response = await send('request', stringifyToken(capability))
   expect(get).toHaveBeenCalledWith(subject)
-  expect(response.payload).toMatchObject({ typ: 'error', code: 'EK02' })
+  expect(response.payload).toMatchObject({
+    typ: 'error',
+    code: 'EK04',
+    data: { reason: 'ACCESS_DENIED' },
+  })
   expect(handlerError).toHaveBeenCalledWith(expect.objectContaining({ category: 'auth' }))
 })
 
@@ -130,6 +139,10 @@ test.each(['stream', 'channel'] as const)(
     const { clear, send } = await setup()
     clear()
     const response = await send(typ)
-    expect(response.payload).toMatchObject({ typ: 'error', code: 'EK02' })
+    expect(response.payload).toMatchObject({
+      typ: 'error',
+      code: 'EK04',
+      data: { reason: 'ACCESS_DENIED' },
+    })
   },
 )

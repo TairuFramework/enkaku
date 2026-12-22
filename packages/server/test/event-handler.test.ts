@@ -4,6 +4,7 @@ import { EventEmitter } from '@sozai/event'
 import type { Logger } from '@sozai/log'
 import { describe, expect, test, vi } from 'vitest'
 
+import { HandlerError } from '../src/error.js'
 import { handleEvent } from '../src/handlers/event.js'
 import type { HandlerContext, ServerEvents } from '../src/types.js'
 
@@ -68,10 +69,17 @@ describe('handleEvent()', () => {
 
     const emittedError = await handlerError
     expect(emittedError.error.message).toBe('Failed!')
+    expect(HandlerError.from(emittedError.error).toPayload('r1')).toEqual({
+      typ: 'error',
+      rid: 'r1',
+      code: 'EK01',
+      msg: 'Handler execution failed',
+      data: { reason: 'HANDLER_FAILED' },
+    })
     expect(emittedError.payload).toEqual(clientToken.payload)
     expect(emittedError).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK01' }),
+        error: expect.objectContaining({ code: 'EK01', data: { reason: 'HANDLER_FAILED' } }),
         category: 'handler',
         messageType: 'event',
       }),

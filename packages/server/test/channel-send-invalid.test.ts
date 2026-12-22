@@ -16,7 +16,7 @@ const protocol = {
 type Protocol = typeof protocol
 
 describe('Invalid channel send', () => {
-  test('replies EK08 and emits invalidMessage for a send with an invalid value', async () => {
+  test('replies EK02 and emits invalidMessage for a send with an invalid value', async () => {
     const handler = vi.fn(async (ctx: { readable: ReadableStream<string> }) => {
       for await (const _value of ctx.readable) {
       }
@@ -65,7 +65,10 @@ describe('Invalid channel send', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('c1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
     expect(invalidEvents.length).toBe(1)
 
     await server.dispose()

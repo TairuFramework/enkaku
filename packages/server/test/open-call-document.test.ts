@@ -216,7 +216,7 @@ test('a refused duplicate does not let a send overtake the invocation hook', asy
   await entered.promise
   try {
     await client.write(channel)
-    expect(await response()).toMatchObject({ code: 'EK09' })
+    expect(await response()).toMatchObject({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } })
     clear()
     await write({ typ: 'send', val: 'early' })
     await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(3))
@@ -249,7 +249,7 @@ test('a refused duplicate ID leaves the running call abortable', async () => {
   const request = await write({ typ: 'request' })
   await started
   await client.write(request)
-  expect(await response()).toMatchObject({ code: 'EK09' })
+  expect(await response()).toMatchObject({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } })
   clear()
   await abort()
 })
@@ -259,7 +259,7 @@ test('a handler limit refusal for the same ID leaves the running call abortable'
   await write({ typ: 'request' })
   await started
   await write({ typ: 'request' })
-  expect(await response()).toMatchObject({ code: 'EK04' })
+  expect(await response()).toMatchObject({ code: 'EK07', data: { reason: 'HANDLER_LIMIT' } })
   clear()
   await abort()
 })
@@ -283,7 +283,11 @@ test('nothing is kept for finished calls', async () => {
     await write({ typ: 'request', rid: abort })
     await running
     await write({ typ: 'request', rid: limit })
-    expect(await response()).toMatchObject({ code: 'EK04', rid: limit })
+    expect(await response()).toMatchObject({
+      code: 'EK07',
+      data: { reason: 'HANDLER_LIMIT' },
+      rid: limit,
+    })
     await write({ typ: 'request', rid: reject })
     expect(await response()).toMatchObject({ typ: 'error', rid: reject })
     const stopped = server.events.once('handlerEnd')
@@ -294,7 +298,7 @@ test('nothing is kept for finished calls', async () => {
   clear()
   for (const rid of ids) {
     await write({ typ: 'abort', rid })
-    expect(await response()).toMatchObject({ code: 'EK02', rid })
+    expect(await response()).toMatchObject({ code: 'EK04', data: { reason: 'ACCESS_DENIED' }, rid })
   }
 })
 
@@ -304,7 +308,8 @@ test('only the opener can send', async () => {
   await started
   await write({ typ: 'send', other: true, val: 'intruder' })
   expect(await response()).toMatchObject({
-    code: 'EK02',
+    code: 'EK04',
+    data: { reason: 'ACCESS_DENIED' },
     msg: 'Send issuer does not match channel owner',
   })
 })

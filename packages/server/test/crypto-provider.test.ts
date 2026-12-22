@@ -154,7 +154,7 @@ describe('Server crypto provider', () => {
     const reply = await roundTrip(rejectTransports, message)
 
     expect(reply?.typ).toBe('error')
-    expect(reply?.code).toBe('EK02')
+    expect(reply).toMatchObject({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } })
     expect(handlers.test).not.toHaveBeenCalled()
 
     await accepting.dispose()
@@ -227,14 +227,24 @@ describe('Server crypto provider', () => {
     })
     await transports.client.write(send as unknown as AnyClientMessageOf<Protocol>)
     let response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK02', rid: 'c1' })
+    expect(response.value?.payload).toMatchObject({
+      typ: 'error',
+      code: 'EK04',
+      data: { reason: 'ACCESS_DENIED' },
+      rid: 'c1',
+    })
 
     const abort = await client.signToken({
       payload: { ...base, typ: 'abort', rid: 'c1', rsn: 'stop', jti: 'abort' },
     })
     await transports.client.write(abort as unknown as AnyClientMessageOf<Protocol>)
     response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK02', rid: 'c1' })
+    expect(response.value?.payload).toMatchObject({
+      typ: 'error',
+      code: 'EK04',
+      data: { reason: 'ACCESS_DENIED' },
+      rid: 'c1',
+    })
     expect(crypto.verified.map(typOf)).toEqual(['channel', 'send', 'abort'])
 
     await server.dispose()
@@ -361,7 +371,7 @@ describe('Server crypto provider', () => {
       transport: strictTransports.server,
     })
     const reply = await roundTrip(strictTransports, message)
-    expect(reply).toMatchObject({ typ: 'error', code: 'EK02' })
+    expect(reply).toMatchObject({ typ: 'error', code: 'EK04', data: { reason: 'ACCESS_DENIED' } })
 
     await permissive.dispose()
     await strict.dispose()

@@ -52,7 +52,7 @@ describe('Stream crash cleanup', () => {
     expect(errorHandler).toHaveBeenCalled()
     expect(errorHandler).toHaveBeenCalledWith(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK01' }),
+        error: expect.objectContaining({ code: 'EK01', data: { reason: 'HANDLER_FAILED' } }),
         category: 'handler',
         messageType: 'stream',
       }),
@@ -109,7 +109,7 @@ describe('Stream crash cleanup', () => {
     expect(errorHandler).toHaveBeenCalled()
     expect(errorHandler).toHaveBeenCalledWith(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK01' }),
+        error: expect.objectContaining({ code: 'EK01', data: { reason: 'HANDLER_FAILED' } }),
         category: 'handler',
         messageType: 'channel',
       }),

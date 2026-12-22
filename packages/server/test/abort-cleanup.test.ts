@@ -72,9 +72,19 @@ for (const type of ['request', 'stream', 'channel'] as const) {
           expect(write.mock.calls[0]?.[0].payload).toEqual(
             reason === 'Close'
               ? fail
-                ? expect.objectContaining({ typ: 'error', rid: 'cleanup', code: 'EK01' })
+                ? expect.objectContaining({
+                    typ: 'error',
+                    rid: 'cleanup',
+                    code: 'EK01',
+                    data: { reason: 'HANDLER_FAILED' },
+                  })
                 : { typ: 'result', rid: 'cleanup', val: 'cleaned' }
-              : expect.objectContaining({ typ: 'error', rid: 'cleanup', code: 'EK10' }),
+              : expect.objectContaining({
+                  typ: 'error',
+                  rid: 'cleanup',
+                  code: 'EK10',
+                  data: { reason: 'REQUEST_ABORTED' },
+                }),
           )
         } finally {
           gate.resolve()

@@ -392,4 +392,4 @@ const server = serve<Protocol>({
 For complete API documentation, advanced patterns, and troubleshooting: `docs/reference/domains/core-rpc.md`
 
 For replay protection — the server-side dedup layer, the `ReplayCache` interface, and the
-`EK09` (`REPLAY_DETECTED`) error: `docs/reference/domains/replay-protection.md`
+`EK02` (`REPLAY_DETECTED`) error: `docs/reference/domains/replay-protection.md`

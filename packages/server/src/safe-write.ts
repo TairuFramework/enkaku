@@ -1,12 +1,12 @@
-import type { AnyServerPayloadOf, ProtocolDefinition, ServerTransportOf } from '@enkaku/protocol'
+import type { ProtocolDefinition, ServerTransportOf } from '@enkaku/protocol'
 import { createUnsignedToken, type SigningIdentity } from '@kokuin/token'
 import { isBenignTeardownError } from '@sozai/async'
 
-import type { HandlerContext, ReplyMetadata } from './types.js'
+import type { HandlerContext, ReplyMetadata, ServerReply } from './types.js'
 
 export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
   transport: ServerTransportOf<Protocol>
-  payload: AnyServerPayloadOf<Protocol>
+  payload: ServerReply<Protocol>
   reply?: ReplyMetadata
   identity?: SigningIdentity
   signReply?: boolean | ((procedure: string) => boolean)

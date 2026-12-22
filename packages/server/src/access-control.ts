@@ -141,6 +141,12 @@ async function evaluateProcedureAccess(
   throw new Error('Access denied')
 }
 
+export class InvalidAudienceError extends Error {
+  constructor() {
+    super('Invalid audience')
+  }
+}
+
 export async function checkClientToken(
   serverID: string,
   rules: AccessRules,
@@ -158,7 +164,7 @@ export async function checkClientToken(
 
   if (normalizeDID(payload.iss) === normalizedServerID) {
     if (payload.aud != null && normalizeDID(payload.aud) !== normalizedServerID) {
-      throw new Error('Invalid audience')
+      throw new InvalidAudienceError()
     }
     if (payload.exp != null) {
       assertNonExpired({ payload, atTime: options?.atTime })
@@ -176,7 +182,7 @@ export async function checkClientToken(
   }
 
   if (payload.aud == null || normalizeDID(payload.aud) !== normalizedServerID) {
-    throw new Error('Invalid audience')
+    throw new InvalidAudienceError()
   }
   return evaluateProcedureAccess(
     serverID,

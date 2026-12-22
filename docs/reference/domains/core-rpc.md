@@ -1356,7 +1356,7 @@ const protocol = {
 
 ### Issue: Handler Never Called
 
-**Symptoms**: Client request hangs, server handler doesn't execute
+**Symptoms**: The server does not run the handler
 
 **Causes**:
 - Handler not registered for procedure
@@ -1470,7 +1470,6 @@ for await (const data of stream.readable) {
 
 **Causes**:
 - Handler never settles -- the result reply is only sent once the handler's promise resolves
-- No handler registered for the procedure: the server emits `handlerError` and sends no reply
 
 **Solutions**:
 ```typescript
@@ -1522,8 +1521,9 @@ server.events.on('handlerError', ({ error, payload }) => {
 - Abandoned calls that are never closed or aborted
 - Not disposing client/server
 
-Note the server bounds its own exposure: live controllers and concurrent handlers are capped by
-`ResourceLimits` (`EK03`/`EK04`), and expired controllers are evicted on timeout (`EK05`).
+The server caps live controllers and concurrent handlers through `ResourceLimits`.
+It returns `EK07` with reason `CONTROLLER_LIMIT` or `HANDLER_LIMIT`.
+When a controller expires, the server removes it and returns `EK09` with reason `HANDLER_TIMEOUT`.
 
 **Solutions**:
 ```typescript
@@ -1582,10 +1582,8 @@ const server = new Server<MyProtocol>({
 **Symptoms**: Calls that used to work start failing after a protocol update
 
 **What actually happens**: there is no protocol negotiation or versioning in Enkaku. The
-`protocol` server param drives one thing -- message validation. A client sending a message the
-server's protocol rejects gets an `EK08` (`INVALID_MESSAGE`) error reply, and the server emits
-`invalidMessage`. A procedure the server has no handler for produces no reply at all, so the
-call hangs (see _Handler Never Called_).
+`protocol` server param drives one thing -- message validation. The server emits `invalidMessage` for invalid messages and answers invalid calls with `EK02` and reason `INVALID_MESSAGE`.
+If an authorised call passes validation but lacks a handler, the server returns `EK11` with reason `NO_HANDLER`.
 
 **Causes**:
 - Client and server built against different protocol definitions

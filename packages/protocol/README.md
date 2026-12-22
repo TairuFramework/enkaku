@@ -25,7 +25,7 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 
 ## Reply authentication error codes
 
-`ErrorCodes` includes these client-side reply authentication failures. The server does not emit these codes.
+`ErrorCodes` includes these client-side reply authentication failures. The server also uses `EK11` with reason `NO_HANDLER` for missing handlers.
 `ServerAuthenticationErrorCode` is the union of these four values, derived from `ErrorCodes`.
 
 | Code | Constant | Meaning |
@@ -38,8 +38,8 @@ Accepting a signed envelope in a schema does not verify its signature - clients 
 ## Missing sender document
 
 A client sends its full identity document in requests only until the server holds it. Events and the opening message of a stream or channel always carry it.
-When the server no longer holds the document of a request's sender, it answers with the unsigned error `EK15` (`ErrorCodes.DOCUMENT_MISSING`).
-The client resends that request once with the full document. A second `EK15` rejects the call with a `RequestError`.
+When the server lacks the sender’s document, it returns an unsigned error with code `EK06` and reason `DOCUMENT_MISSING`.
+The client resends that request once with the full document. A second `DOCUMENT_MISSING` rejects the call with a `RequestError`.
 
 The optional `doc` flag of a request says that the client holds the server's document, so the server can sign its reply with the short identity.
 Servers from before this flag reject requests that carry it. Upgrade servers and clients together.

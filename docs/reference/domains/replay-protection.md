@@ -6,9 +6,7 @@ Replay protection stops an attacker (or a buggy client) from re-sending a
 previously-accepted, signed message and having the server act on it a second
 time. Signature verification alone does not prevent this: a captured message is
 byte-for-byte valid, so it verifies every time it is replayed. Enkaku's server
-adds a deduplication layer that records each message it has already processed and
-rejects any later message that reuses the same identity — returning the `EK09`
-(`REPLAY_DETECTED`) error.
+records each message it processes. It rejects duplicates with `EK02` and reason `REPLAY_DETECTED`.
 
 The feature lives entirely in the server (`@enkaku/server`). It is:
 - **On by default** whenever the server authenticates messages (an `identity` is
@@ -49,9 +47,7 @@ const open = serve({ handlers, requireAuth: false, transport })
 ```
 
 Which message types are checked: signed `event`, channel `send`, and channel
-`abort`. For `send`/`abort` the replay check runs **before** the target
-controller is looked up, so a replayed message still surfaces `EK09` even if the
-channel it targeted has already been torn down.
+`abort`. The server checks replays before looking up the controller. A replay still returns `EK02` with reason `REPLAY_DETECTED` after the channel closes.
 
 ## How it works
 
@@ -86,7 +82,7 @@ checked for a signed time bound and rejected if it is outside its window:
   This catches future-dated `iat` claims even when `exp - iat` is short.
 
 `replay_unbounded` means there is no signed time bound, or the bound lies further
-ahead than `maxLifetime`. Both cases return `EK09` before the cache is written.
+ahead than `maxLifetime`. Both cases return `EK02` before the cache is written.
 With `rejectStale: false`, neither staleness nor `maxLifetime` is checked. Messages
 without either claim are accepted on first sight and deduplicated until
 `now + maxAge + leeway`.
@@ -161,7 +157,7 @@ type ReplayCache = {
 ```
 
 The contract is a single atomic check-and-record. Returning `false` causes the
-server to reject the message with `EK09`. The method may be synchronous or return
+server to reject the message with `EK02`. The method may be synchronous or return
 a `Promise` — the server always `await`s it.
 
 **Atomicity matters.** Two identical messages can arrive close together; if the
@@ -206,22 +202,23 @@ unacceptable for your threat model.
 
 ## Error handling & observability
 
-A rejected message produces:
-- A `HandlerError` with code `EK09` (`ErrorCodes.REPLAY_DETECTED`), sent back to
-  the client for request-bearing messages (fire-and-forget `event`s get no reply).
-- A `handlerError` server event in the `auth` category:
+The server emits `handlerError` in the `auth` category for each rejected message.
+For calls with a request ID, the server replies with code `EK02` and reason `REPLAY_DETECTED`.
+Events receive no reply.
 
 ```ts
-server.events.on('handlerError', ({ error, category }) => {
-  if (error.code === 'EK09') {
-    // category === 'auth' — a replay (or stale message) was rejected
+import { EnkakuErrors } from '@enkaku/protocol'
+
+server.events.on('handlerError', ({ error }) => {
+  if (EnkakuErrors.is(error, 'REPLAY_DETECTED')) {
+    recordReplay()
   }
 })
 ```
 
 On the request processing path, the rejection sets the span's auth attributes
 (`AUTH_REASON` = `replay_detected` | `replay_stale` | `replay_unbounded`, `AUTH_ALLOWED` = `false`)
-and records the error. Channel `send` and `abort` rejections use the same `EK09`
+and records the error. Channel `send` and `abort` rejections use the same `EK02`
 reply and `handlerError` event, without a request processing span.
 
 ## Security considerations
@@ -232,7 +229,7 @@ reply and `handlerError` event, without a request processing span.
   to an unknown channel now returns the same `ACCESS_DENIED` whether or not the
   channel exists — i.e. it does **not** leak channel existence.
 - **Messages without `exp` or `iat`.** With `rejectStale` on, the server refuses
-  these messages as `replay_unbounded` (`EK09`) before writing to the cache.
+  these messages as `replay_unbounded` (`EK02`) before writing to the cache.
   Set `rejectStale: false` to allow them with deduplication only. Their cache
   lifetime is `now + maxAge + leeway`, so they can be accepted again after expiry
   or eviction.

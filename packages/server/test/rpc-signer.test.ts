@@ -58,7 +58,11 @@ test.each(['write', 'authority'] as const)(
       expect(reply.value?.payload).toMatchObject({ typ: 'result', val: 'pong' })
       expect(handler).toHaveBeenCalledOnce()
     } else {
-      expect(reply.value?.payload).toMatchObject({ typ: 'error', code: 'EK02' })
+      expect(reply.value?.payload).toMatchObject({
+        typ: 'error',
+        code: 'EK04',
+        data: { reason: 'ACCESS_DENIED' },
+      })
       expect(handler).not.toHaveBeenCalled()
     }
   },

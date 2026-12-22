@@ -115,7 +115,7 @@ describe('Channel send authorization', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
         messageType: 'send',
       }),
@@ -244,7 +244,7 @@ describe('Channel send authorization', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
         messageType: 'send',
       }),

@@ -52,7 +52,10 @@ describe('encryption policy enforcement', () => {
     const read = await transports.client.read()
 
     expect(read.value?.payload.typ).toBe('error')
-    expect((read.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+    expect(read.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'ENCRYPTION_REQUIRED' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await transports.dispose()
@@ -168,7 +171,7 @@ describe('encryption policy enforcement', () => {
     expect(notifyHandler).not.toHaveBeenCalled()
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK07' }),
+        error: expect.objectContaining({ code: 'EK02', data: { reason: 'ENCRYPTION_REQUIRED' } }),
         category: 'encryption',
         messageType: 'event',
       }),
@@ -212,13 +215,16 @@ describe('encryption policy enforcement', () => {
 
     const read = await transports.client.read()
     expect(read.value?.payload.typ).toBe('error')
-    expect((read.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+    expect(read.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'ENCRYPTION_REQUIRED' },
+    })
 
     const emitted = await handlerErrorEvent
     expect(handler).not.toHaveBeenCalled()
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK07' }),
+        error: expect.objectContaining({ code: 'EK02', data: { reason: 'ENCRYPTION_REQUIRED' } }),
         category: 'encryption',
         messageType: 'request',
       }),
@@ -300,7 +306,10 @@ describe('encryption policy enforcement', () => {
     const read = await transports.client.read()
 
     expect(read.value?.payload.typ).toBe('error')
-    expect((read.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+    expect(read.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'ENCRYPTION_REQUIRED' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await transports.dispose()

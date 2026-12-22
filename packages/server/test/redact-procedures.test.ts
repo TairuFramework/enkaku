@@ -13,6 +13,7 @@ import {
   type ServerParams,
   serve,
 } from '../src/index.js'
+import { TestErrors } from './error-registry.js'
 
 const SECRET = 'sk-top-secret-value'
 
@@ -260,11 +261,18 @@ async function run(
   const byRID = (rid: string) => replies.filter((reply) => reply.rid === rid)
   expect(byRID('r-ok')).toEqual([{ typ: 'result', rid: 'r-ok', val: SECRET }])
   expect(byRID('r-fail')).toEqual([
-    expect.objectContaining({ typ: 'error', rid: 'r-fail', code: 'EK01' }),
+    expect.objectContaining({
+      typ: 'error',
+      rid: 'r-fail',
+      code: 'EK01',
+      data: { reason: 'HANDLER_FAILED' },
+    }),
   ])
   expect(byRID('s-ok').map((reply) => reply.typ)).toEqual(['receive', 'result'])
   expect(byRID('c-fail').map((reply) => reply.typ)).toEqual(['receive', 'error'])
-  expect(byRID('r-invalid')).toEqual([expect.objectContaining({ typ: 'error', code: 'EK08' })])
+  expect(byRID('r-invalid')).toEqual([
+    expect.objectContaining({ typ: 'error', code: 'EK02', data: { reason: 'INVALID_MESSAGE' } }),
+  ])
 
   return records
 }
@@ -302,6 +310,7 @@ describe('redactProcedures', () => {
             procedure: 'secretRequest',
             rid: 'r-fail',
             code: 'EK01',
+            reason: 'HANDLER_FAILED',
             name: 'Error',
           }),
         }),
@@ -336,7 +345,9 @@ describe('redactProcedures with an invocation hook', () => {
       throw new Error(`hook failed with ${SECRET}`)
     },
     'a rejecting hook': () => {
-      throw new InvocationRejectedError({ code: 'DENIED', message: `denied ${SECRET}` })
+      throw new InvocationRejectedError({
+        error: TestErrors.create('SECRET', { message: `denied ${SECRET}` }),
+      })
     },
   } satisfies Record<string, InvocationHook>
 
@@ -393,7 +404,7 @@ describe('redactProcedures with an invocation hook', () => {
     async (hook) => {
       const records = await invoke(['secretRequest'], hooks[hook])
       expect(recordsWithSecret(records)).toEqual([])
-      const code = hook === 'a failing hook' ? 'EK01' : 'DENIED'
+      const code = hook === 'a failing hook' ? 'EK01:HANDLER_FAILED' : 'KB04:SECRET'
       expect(records).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -419,7 +430,13 @@ describe('redactProcedures with an invocation hook', () => {
       expect.arrayContaining([
         expect.objectContaining({
           level: 'warn',
-          properties: { procedure: 'secretRequest', rid: 'r1', name: 'Error' },
+          properties: {
+            procedure: 'secretRequest',
+            rid: 'r1',
+            name: 'Error',
+            code: 'EK01',
+            reason: 'HANDLER_FAILED',
+          },
         }),
       ]),
     )
@@ -648,10 +665,14 @@ describe('redactProcedures edge cases', () => {
     const codes: Array<unknown> = []
     for (let i = 0; i < 3; i++) {
       const reply = await edge.transports.client.read()
-      const replyPayload = reply.value?.payload as Record<string, unknown>
-      codes.push(replyPayload.typ === 'error' ? replyPayload.code : replyPayload.typ)
+      const replyPayload = reply.value?.payload
+      codes.push(
+        replyPayload?.typ === 'error'
+          ? `${replyPayload.code}:${replyPayload.data.reason}`
+          : replyPayload?.typ,
+      )
     }
-    expect(codes.sort()).toEqual(['EK02', 'EK09', 'result'].sort())
+    expect(codes.sort()).toEqual(['EK04:ACCESS_DENIED', 'EK02:REPLAY_DETECTED', 'result'].sort())
     await edge.stop()
     return edge.records
   }
@@ -670,11 +691,11 @@ describe('redactProcedures edge cases', () => {
       expect.arrayContaining([
         expect.objectContaining({
           message: 'enkaku.server.handle.setAttribute',
-          properties: ['enkaku.error.code', 'EK02'],
+          properties: ['enkaku.error.code', 'EK04:ACCESS_DENIED'],
         }),
         expect.objectContaining({
           message: 'enkaku.server.handle.setAttribute',
-          properties: ['enkaku.error.code', 'EK09'],
+          properties: ['enkaku.error.code', 'EK02:REPLAY_DETECTED'],
         }),
         expect.objectContaining({
           message: 'enkaku.server.handle.setStatus',
@@ -706,7 +727,12 @@ describe('channel send routing', () => {
     }
     await edge.stop()
     expect(replies).toEqual([
-      expect.objectContaining({ typ: 'error', rid: 'e1', code: 'EK08' }),
+      expect.objectContaining({
+        typ: 'error',
+        rid: 'e1',
+        code: 'EK02',
+        data: { reason: 'INVALID_MESSAGE' },
+      }),
       { typ: 'receive', rid: 'e1', val: 'right' },
       { typ: 'result', rid: 'e1', val: 'done' },
     ])
@@ -731,7 +757,12 @@ describe('channel send routing', () => {
     }
     await edge.stop()
     expect(replies).toEqual([
-      expect.objectContaining({ typ: 'error', rid: 'q1', code: 'EK08' }),
+      expect.objectContaining({
+        typ: 'error',
+        rid: 'q1',
+        code: 'EK02',
+        data: { reason: 'INVALID_MESSAGE' },
+      }),
       { typ: 'result', rid: 'q1', val: 'slow' },
     ])
     expect(invalid).toHaveLength(1)
@@ -764,7 +795,9 @@ describe('channel send routing', () => {
     await edge.transports.client.write(open as unknown as EdgeMessage)
     await edge.write({ typ: 'send', prc: 'plainEcho', rid: 'w1', val: { leak: SECRET } })
     const reply = await edge.transports.client.read()
-    expect(reply.value?.payload).toEqual(expect.objectContaining({ typ: 'error', code: 'EK08' }))
+    expect(reply.value?.payload).toEqual(
+      expect.objectContaining({ typ: 'error', code: 'EK02', data: { reason: 'INVALID_MESSAGE' } }),
+    )
     release()
     await edge.stop()
     expect(recordsWithSecret(edge.records)).toEqual([])

@@ -52,14 +52,17 @@ test('rejects a signed request without exp or iat on its first send', async () =
 
   await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
   const response = await transports.client.read()
-  expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
+  expect(response.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'REPLAY_DETECTED' },
+  })
   expect(handler).not.toHaveBeenCalled()
 
   await server.dispose()
   await transports.dispose()
 })
 
-test('rejects a signed request with a far-future exp with EK09', async () => {
+test('rejects a signed request with a far-future exp with EK02', async () => {
   const signer = randomIdentity()
   const handler = vi.fn(() => 'pong')
   const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
@@ -86,7 +89,10 @@ test('rejects a signed request with a far-future exp with EK09', async () => {
 
   await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
   const response = await transports.client.read()
-  expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
+  expect(response.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'REPLAY_DETECTED' },
+  })
   expect(handler).not.toHaveBeenCalled()
 
   await server.dispose()
@@ -122,14 +128,14 @@ test('accepts a request without exp or iat once when rejectStale is false', asyn
   expect(first.value?.payload).toEqual(expect.objectContaining({ typ: 'result', val: 'pong' }))
   await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
   const second = await transports.client.read()
-  expect((second.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
+  expect(second.value?.payload).toMatchObject({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } })
   expect(handler).toHaveBeenCalledTimes(1)
 
   await server.dispose()
   await transports.dispose()
 })
 
-test('rejects a replayed signed event with EK09', async () => {
+test('rejects a replayed signed event with EK02', async () => {
   const signer = randomIdentity()
   const handler = vi.fn()
   const handlers = { notify: handler } as unknown as ProcedureHandlers<Protocol>
@@ -163,7 +169,7 @@ test('rejects a replayed signed event with EK09', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -203,7 +209,9 @@ test('rejects a replay across two connections to the same server', async () => {
 
   const emitted = await errorEvent
   expect(emitted).toEqual(
-    expect.objectContaining({ error: expect.objectContaining({ code: 'EK09' }) }),
+    expect.objectContaining({
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
+    }),
   )
 
   await server.dispose()
@@ -244,7 +252,9 @@ test('rejects a stale message (no exp, old iat) when rejectStale is on', async (
 
   const emitted = await errorEvent
   expect(emitted).toEqual(
-    expect.objectContaining({ error: expect.objectContaining({ code: 'EK09' }) }),
+    expect.objectContaining({
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
+    }),
   )
   expect(handler).not.toHaveBeenCalled()
 
@@ -328,7 +338,7 @@ test('uses a custom cache when provided', async () => {
   expect(spy).toHaveBeenCalled()
 })
 
-test('rejects a replayed signed channel send with EK09', async () => {
+test('rejects a replayed signed channel send with EK02', async () => {
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
   const receivedValues: Array<unknown> = []
@@ -385,7 +395,7 @@ test('rejects a replayed signed channel send with EK09', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -394,7 +404,7 @@ test('rejects a replayed signed channel send with EK09', async () => {
   await transports.dispose()
 })
 
-test('rejects a replayed signed channel abort with EK09', async () => {
+test('rejects a replayed signed channel abort with EK02', async () => {
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
 
@@ -452,7 +462,7 @@ test('rejects a replayed signed channel abort with EK09', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -520,7 +530,7 @@ test('rejects a replayed abort even after its target controller is gone', async 
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -621,7 +631,7 @@ test('delegates the dedup decision to a custom cache', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -663,11 +673,17 @@ test('does not consume the replay key when a message fails the encryption check'
 
   await transports.client.write(message)
   const first = await transports.client.read()
-  expect((first.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+  expect(first.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'ENCRYPTION_REQUIRED' },
+  })
 
   await transports.client.write(message)
   const second = await transports.client.read()
-  expect((second.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+  expect(second.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'ENCRYPTION_REQUIRED' },
+  })
 
   expect(handler).not.toHaveBeenCalled()
 
@@ -949,11 +965,16 @@ test.each(
       expect(errors).toHaveBeenCalledWith(
         expect.objectContaining({
           category: 'auth',
-          error: expect.objectContaining({ code: 'EK09' }),
+          error: expect.objectContaining({ code: 'EK02', data: { reason: 'REPLAY_DETECTED' } }),
         }),
       )
       expect(replies).toContainEqual(
-        expect.objectContaining({ typ: 'error', rid: 'first', code: 'EK09' }),
+        expect.objectContaining({
+          typ: 'error',
+          rid: 'first',
+          code: 'EK02',
+          data: { reason: 'REPLAY_DETECTED' },
+        }),
       )
     }
     if (typ === 'send') {

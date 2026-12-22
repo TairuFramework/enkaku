@@ -1,9 +1,4 @@
-import {
-  type AnyClientMessageOf,
-  type AnyServerMessageOf,
-  ErrorCodes,
-  type ProtocolDefinition,
-} from '@enkaku/protocol'
+import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
@@ -301,7 +296,8 @@ describe('auth-mode message ordering', () => {
     expect(reply.value?.payload).toMatchObject({
       typ: 'error',
       rid: 'c1',
-      code: ErrorCodes.ACCESS_DENIED,
+      code: 'EK04',
+      data: { reason: 'ACCESS_DENIED' },
       msg: 'Access denied',
     })
 

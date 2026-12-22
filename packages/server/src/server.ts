@@ -2,10 +2,9 @@ import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel
 import {
   type AbortCallPayload,
   type AnyClientMessageOf,
-  type AnyServerPayloadOf,
   type ClientMessage,
   createClientMessageSchema,
-  ErrorCodes,
+  EnkakuErrors,
   type ProtocolDefinition,
   type SendCallPayload,
   type ServerTransportOf,
@@ -29,6 +28,7 @@ import {
   verifyToken,
 } from '@kokuin/token'
 import { DisposeInterruption, Disposer, defer } from '@sozai/async'
+import { findCodedErrors, formatErrorCode, toErrorObject } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -50,7 +50,11 @@ import {
 } from '@sozai/schema'
 
 import type { AccessDecision, AccessRules, EncryptionPolicy } from './access-control.js'
-import { checkClientToken, resolveEncryptionPolicy } from './access-control.js'
+import {
+  checkClientToken,
+  InvalidAudienceError,
+  resolveEncryptionPolicy,
+} from './access-control.js'
 import { type CallOpener, verifyCallMessage } from './call-message.js'
 import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
@@ -101,11 +105,14 @@ export type AccessControlParams = (
 const REDACTED_ERROR_MESSAGE = 'Error details redacted'
 
 function recordSpanError(span: Span, error: Error, redacted: boolean): void {
+  const coded = findCodedErrors(error)[0]
+  const code = coded ? formatErrorCode(coded) : 'code' in error ? error.code : undefined
+  if (typeof code === 'string') span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, code)
+
   const message = redacted ? REDACTED_ERROR_MESSAGE : error.message
   span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, message)
   span.setStatus({ code: SpanStatusCode.ERROR, message })
   if (redacted) {
-    const code = (error as { code?: unknown }).code
     span.recordException(
       typeof code === 'string' ? { name: error.name, code } : { name: error.name },
     )
@@ -218,11 +225,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const { rid, typ } = message.payload
     await authenticating[rid]
     let verified: SignedToken
+    const unsigned = !isSignedToken(message as Token)
+    const unsignedMessage =
+      typ === 'abort' ? 'Abort message must be signed' : 'Channel send message must be signed'
     try {
-      if (!isSignedToken(message as Token)) {
-        throw new Error(
-          typ === 'abort' ? 'Abort message must be signed' : 'Channel send message must be signed',
-        )
+      if (unsigned) {
+        throw new Error(unsignedMessage)
       }
       verified = await verifyCallMessage({
         token: message as SignedToken,
@@ -234,12 +242,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
     } catch (cause) {
       if (disposer.signal.aborted) return
-      const error = new HandlerError({
-        cause,
-        code: ErrorCodes.ACCESS_DENIED,
-        message: (cause as Error).message ?? 'Access denied',
-      })
-      context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      const error = new HandlerError(
+        EnkakuErrors.params('ACCESS_DENIED', {
+          cause,
+          message: unsigned ? unsignedMessage : 'Access denied',
+        }),
+      )
+      context.send(error.toPayload(rid), { rid })
       emitHandlerError(events, 'auth', error, message.payload)
       return
     }
@@ -297,11 +306,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   const encoder = new TextEncoder()
 
   function rejectReplay(rid: string, payload: { typ: string } & Record<string, unknown>): void {
-    const error = new HandlerError({
-      code: ErrorCodes.REPLAY_DETECTED,
-      message: 'Replay detected',
-    })
-    context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+    const error = new HandlerError(
+      EnkakuErrors.params('REPLAY_DETECTED', { message: 'Replay detected' }),
+    )
+    context.send(error.toPayload(rid), { rid })
     emitHandlerError(events, 'auth', error, payload)
   }
 
@@ -329,14 +337,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           if (opener?.handler != null && opener.handler === running[rid]) releaseOpener(rid, opener)
           controller.abort('Timeout')
           events.emit('handlerAbort', { rid, reason: 'Timeout' })
-          const error = new HandlerError({
-            code: ErrorCodes.TIMEOUT,
-            message: 'Request timeout',
-          })
+          const error = new HandlerError(
+            EnkakuErrors.params('HANDLER_TIMEOUT', { message: 'Request timeout' }),
+          )
           if ('sendTimeout' in controller && controller.sendTimeout != null) {
             void controller.sendTimeout()
           } else {
-            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+            context.send(error.toPayload(rid), { rid })
           }
           events.emit('handlerTimeout', { rid })
           limiter.removeController(rid)
@@ -407,11 +414,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       typeof rid === 'string' &&
       (typ === 'request' || typ === 'stream' || typ === 'channel' || typ === 'send')
     ) {
-      const error = new HandlerError({
-        code: ErrorCodes.INVALID_MESSAGE,
-        message: 'Invalid protocol message',
-      })
-      context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+      const error = new HandlerError(
+        EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message' }),
+      )
+      context.send(error.toPayload(rid), { rid })
     }
   }
 
@@ -460,24 +466,22 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const longLived = procedure != null && limiter.limits.longLivedProcedures.includes(procedure)
 
     if (!limiter.canAddController()) {
-      const error = new HandlerError({
-        code: ErrorCodes.CONTROLLER_LIMIT,
-        message: 'Server controller limit reached',
-      })
+      const error = new HandlerError(
+        EnkakuErrors.params('CONTROLLER_LIMIT', { message: 'Server controller limit reached' }),
+      )
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        context.send(error.toPayload(rid), { rid, reply })
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
     }
 
     if (!longLived && limiter.activeHandlers >= limiter.limits.maxConcurrentHandlers) {
-      const error = new HandlerError({
-        code: ErrorCodes.HANDLER_LIMIT,
-        message: 'Server handler limit reached',
-      })
+      const error = new HandlerError(
+        EnkakuErrors.params('HANDLER_LIMIT', { message: 'Server handler limit reached' }),
+      )
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        context.send(error.toPayload(rid), { rid, reply })
       }
       emitHandlerError(events, 'limit', error, message.payload)
       return
@@ -496,9 +500,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (returned instanceof Error) {
       limiter.removeController(rid)
       limiter.releaseHandler(longLived)
-      const error = HandlerError.from(returned, { code: ErrorCodes.HANDLER_ERROR })
+      const error = HandlerError.from(returned)
       if (message.payload.typ !== 'event') {
-        context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid, reply })
+        context.send(error.toPayload(rid), { rid, reply })
       }
       emitHandlerError(events, 'handler', error, message.payload)
     } else {
@@ -525,12 +529,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             limiter.releaseHandler(longLived)
             delete running[rid]
           }
-          emitHandlerError(
-            events,
-            'handler',
-            HandlerError.from(err, { code: ErrorCodes.HANDLER_ERROR }),
-            message.payload,
-          )
+          emitHandlerError(events, 'handler', HandlerError.from(err), message.payload)
         })
     }
   }
@@ -561,12 +560,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
 
   function handleEncryptionViolation({ message, reply }: HandleEncryptionViolationParams): void {
-    const error = new HandlerError({
-      code: ErrorCodes.ENCRYPTION_REQUIRED,
-      message: 'Encryption required but message is not encrypted',
-    })
+    const error = new HandlerError(
+      EnkakuErrors.params('ENCRYPTION_REQUIRED', {
+        message: 'Encryption required but message is not encrypted',
+      }),
+    )
     if (message.payload.typ !== 'event') {
-      context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+      context.send(error.toPayload(message.payload.rid), {
         rid: message.payload.rid,
         reply,
       })
@@ -633,12 +633,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         const handlerResult = handle()
 
         if (handlerResult instanceof Error) {
-          if ('code' in handlerResult) {
-            handlerSpan.setAttribute(
-              EnkakuAttributeKeys.ERROR_CODE,
-              (handlerResult as Record<string, unknown>).code as string,
-            )
-          }
           recordSpanError(handlerSpan, handlerResult, redacted)
           handlerSpan.end()
           return handlerResult
@@ -650,12 +644,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             handlerSpan.end()
           })
           .catch((err: Error) => {
-            if ('code' in err) {
-              handlerSpan.setAttribute(
-                EnkakuAttributeKeys.ERROR_CODE,
-                (err as Record<string, unknown>).code as string,
-              )
-            }
             recordSpanError(handlerSpan, err, redacted)
             handlerSpan.end()
           })
@@ -664,12 +652,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
 
       if (result instanceof Error) {
-        if ('code' in result) {
-          span.setAttribute(
-            EnkakuAttributeKeys.ERROR_CODE,
-            (result as Record<string, unknown>).code as string,
-          )
-        }
         recordSpanError(span, result, redacted)
         span.end()
         return result
@@ -680,12 +662,6 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           span.end()
         })
         .catch((err: Error) => {
-          if ('code' in err) {
-            span.setAttribute(
-              EnkakuAttributeKeys.ERROR_CODE,
-              (err as Record<string, unknown>).code as string,
-            )
-          }
           recordSpanError(span, err, redacted)
           span.end()
         })
@@ -728,27 +704,28 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
     } catch (cause) {
       const rejected = cause instanceof InvocationRejectedError
-      const error = new HandlerError({
-        cause,
-        code: rejected ? cause.code : ErrorCodes.HANDLER_ERROR,
-        message: rejected ? cause.message : 'Invocation hook failed',
-      })
+      const error = rejected
+        ? new HandlerError({ ...toErrorObject(cause.error), cause })
+        : new HandlerError(
+            EnkakuErrors.params('HANDLER_FAILED', { cause, message: 'Invocation hook failed' }),
+          )
       if (!rejected) {
         if (redacted) {
           logger.warn('invocation hook failed for {procedure}: {name}', {
             procedure: payload.prc,
             rid,
+            code: error.code,
+            reason: error.reason,
             name: getErrorName(cause),
           })
         } else {
           logger.warn('invocation hook failed', { cause })
         }
       }
-      span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
       recordSpanError(span, error, redacted)
       span.end()
       if (payload.typ !== 'event') {
-        context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
+        context.send(error.toPayload(payload.rid), {
           rid: payload.rid,
           reply,
         })
@@ -835,7 +812,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
         if (!checkMessageEncryption(message)) {
           span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, 'encryption_required')
-          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, 'EK_ENCRYPTION')
+          span.setAttribute(
+            EnkakuAttributeKeys.ERROR_CODE,
+            formatErrorCode(EnkakuErrors.params('ENCRYPTION_REQUIRED')),
+          )
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
@@ -911,17 +891,18 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             }
 
             const { rid } = message.payload
-            const error = new HandlerError({
-              code: ErrorCodes.DOCUMENT_MISSING,
-              message: 'Sender identity document missing',
-            })
+            const error = new HandlerError(
+              EnkakuErrors.params('DOCUMENT_MISSING', {
+                message: 'Sender identity document missing',
+              }),
+            )
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
             span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, 'document_missing')
-            span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+            span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, formatErrorCode(error))
             span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
             span.end()
             logger.debug('missing sender document for request {rid}', { rid })
-            context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+            context.send(error.toPayload(rid), { rid })
             return
           }
           message = {
@@ -967,21 +948,21 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setAttribute(EnkakuAttributeKeys.AUTH_DID, did)
           }
           span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
-          if (!redacted && !(cause as Error).message?.includes('unsigned')) {
-            span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, (cause as Error).message)
+          if (!redacted && cause instanceof Error) {
+            span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, cause.message)
           }
 
-          const error = new HandlerError({
-            cause,
-            code: ErrorCodes.ACCESS_DENIED,
-            message: (cause as Error).message ?? 'Access denied',
-          })
-          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+          const error = new HandlerError(
+            EnkakuErrors.params('ACCESS_DENIED', {
+              cause,
+              message: cause instanceof InvalidAudienceError ? 'Invalid audience' : 'Access denied',
+            }),
+          )
           recordSpanError(span, error, redacted)
           span.end()
 
           if (message.payload.typ !== 'event') {
-            context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+            context.send(error.toPayload(message.payload.rid), {
               rid: message.payload.rid,
               reply,
             })
@@ -992,7 +973,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
         if (!checkMessageEncryption(message)) {
           span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, 'encryption_required')
-          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, 'EK_ENCRYPTION')
+          span.setAttribute(
+            EnkakuAttributeKeys.ERROR_CODE,
+            formatErrorCode(EnkakuErrors.params('ENCRYPTION_REQUIRED')),
+          )
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, 'Encryption required')
           span.setStatus({ code: SpanStatusCode.ERROR, message: 'Encryption required' })
           span.end()
@@ -1014,15 +998,13 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           if (!replayResult.ok) {
             span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, replayResult.reason)
             span.setAttribute(EnkakuAttributeKeys.AUTH_ALLOWED, false)
-            const error = new HandlerError({
-              code: ErrorCodes.REPLAY_DETECTED,
-              message: 'Replay detected',
-            })
-            span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+            const error = new HandlerError(
+              EnkakuErrors.params('REPLAY_DETECTED', { message: 'Replay detected' }),
+            )
             recordSpanError(span, error, redacted)
             span.end()
             if (message.payload.typ !== 'event') {
-              context.send(error.toPayload(message.payload.rid) as AnyServerPayloadOf<Protocol>, {
+              context.send(error.toPayload(message.payload.rid), {
                 rid: message.payload.rid,
                 reply,
               })
@@ -1076,13 +1058,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (msg != null) {
       const msgSize = encoder.encode(JSON.stringify(msg.payload)).byteLength
       if (msgSize > limiter.limits.maxMessageSize) {
-        const error = new HandlerError({
-          code: ErrorCodes.MESSAGE_TOO_LARGE,
-          message: 'Message exceeds maximum size',
-        })
+        const error = new HandlerError(
+          EnkakuErrors.params('MESSAGE_TOO_LARGE', { message: 'Message exceeds maximum size' }),
+        )
         if ('rid' in msg.payload && msg.payload.rid != null) {
           const rid = msg.payload.rid as string
-          context.send(error.toPayload(rid) as AnyServerPayloadOf<Protocol>, { rid })
+          context.send(error.toPayload(rid), { rid })
         }
         emitHandlerError(events, 'limit', error, msg.payload)
         handleNext()
@@ -1102,11 +1083,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 controller.issuer != null &&
                 normalizeDID(abortIssuer) !== normalizeDID(controller.issuer)
               ) {
-                const error = new HandlerError({
-                  code: ErrorCodes.ACCESS_DENIED,
-                  message: 'Abort issuer does not match owner',
-                })
-                context.send(error.toPayload(abortRID) as AnyServerPayloadOf<Protocol>, {
+                const error = new HandlerError(
+                  EnkakuErrors.params('ACCESS_DENIED', {
+                    message: 'Abort issuer does not match owner',
+                  }),
+                )
+                context.send(error.toPayload(abortRID), {
                   rid: abortRID,
                 })
                 emitHandlerError(events, 'auth', error, abortPayload)
@@ -1172,11 +1154,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                 controller.issuer != null &&
                 normalizeDID(sendIssuer) !== normalizeDID(controller.issuer)
               ) {
-                const error = new HandlerError({
-                  code: ErrorCodes.ACCESS_DENIED,
-                  message: 'Send issuer does not match channel owner',
-                })
-                context.send(error.toPayload(sendRID) as AnyServerPayloadOf<Protocol>, {
+                const error = new HandlerError(
+                  EnkakuErrors.params('ACCESS_DENIED', {
+                    message: 'Send issuer does not match channel owner',
+                  }),
+                )
+                context.send(error.toPayload(sendRID), {
                   rid: sendRID,
                 })
                 emitHandlerError(events, 'auth', error, sendPayload)

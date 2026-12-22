@@ -1,5 +1,6 @@
-import { type AnyServerPayloadOf, ErrorCodes, type ProtocolDefinition } from '@enkaku/protocol'
+import { type AnyServerPayloadOf, EnkakuErrors, type ProtocolDefinition } from '@enkaku/protocol'
 import { toPromise } from '@sozai/async'
+import type { CodedError } from '@sozai/error'
 import type { Logger } from '@sozai/log'
 
 import { HandlerError } from './error.js'
@@ -15,7 +16,7 @@ import type {
 export function emitHandlerError(
   events: ServerEmitter,
   category: HandlerErrorCategory,
-  error: HandlerError<string>,
+  error: CodedError,
   payload: { typ: string } & Record<string, unknown>,
 ): void {
   events.emit('handlerError', {
@@ -49,13 +50,21 @@ type LogHandlerErrorRedactedParams = {
   logger: Logger
   payload: { typ: string; prc: string; rid: string }
   code: string
+  reason: string
   name: string | undefined
   sendable: boolean
 }
 
 function logHandlerErrorRedacted(params: LogHandlerErrorRedactedParams): void {
-  const { logger, payload, code, name, sendable } = params
-  const properties = { type: payload.typ, procedure: payload.prc, rid: payload.rid, code, name }
+  const { logger, payload, code, reason, name, sendable } = params
+  const properties = {
+    type: payload.typ,
+    procedure: payload.prc,
+    rid: payload.rid,
+    code,
+    reason,
+    name,
+  }
   logger.warn('handler {procedure} (rid={rid}) threw {name} with code {code}', properties)
   if (sendable) {
     logger.trace('send error to {type} {procedure} with ID {rid}: {code}', properties)
@@ -114,15 +123,13 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
     if (beforeEnd != null) {
       await beforeEnd()
     }
-    const error = HandlerError.from(cause, {
-      code: ErrorCodes.HANDLER_ERROR,
-      message: 'Handler execution failed',
-    })
+    const error = HandlerError.from(cause)
     if (redacted) {
       logHandlerErrorRedacted({
         logger: context.logger,
         payload,
         code: error.code,
+        reason: error.reason,
         name: getErrorName(cause),
         sendable: canSend(controller),
       })
@@ -143,7 +150,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
           error,
         })
       }
-      await context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
+      await context.send(error.toPayload(payload.rid), {
         rid: payload.rid,
         reply,
       })
@@ -162,11 +169,10 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
   } finally {
     try {
       if (controller?.clientAborted === true && controller.signal.reason !== 'Close') {
-        const error = new HandlerError({
-          code: ErrorCodes.REQUEST_ABORTED,
-          message: 'Request aborted',
-        })
-        await context.send(error.toPayload(payload.rid) as AnyServerPayloadOf<Protocol>, {
+        const error = new HandlerError(
+          EnkakuErrors.params('REQUEST_ABORTED', { message: 'Request aborted' }),
+        )
+        await context.send(error.toPayload(payload.rid), {
           rid: payload.rid,
           reply,
         })
