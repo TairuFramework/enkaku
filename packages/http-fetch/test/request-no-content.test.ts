@@ -39,8 +39,8 @@ describe('http-fetch no-content responses', () => {
           payload: {
             typ: 'error',
             rid: 'request',
-            code: 'EK_HTTP_REQUEST_FAILED',
-            data: { status: 204 },
+            code: 'EK09',
+            data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 204 },
           },
         },
       })
@@ -131,9 +131,9 @@ describe('http-fetch no-content responses', () => {
             payload: {
               typ: 'error',
               rid: 'request',
-              code: 'EK_HTTP_REQUEST_FAILED',
+              code: 'EK09',
               msg: 'Transport request failed with status 503 (Service Unavailable)',
-              data: { status: 503 },
+              data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 503 },
             },
           },
         })

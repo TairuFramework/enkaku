@@ -83,9 +83,19 @@ for (const format of ['JSON', 'SSE'] as const) {
         else if (kind === 'malformed' || kind === 'non-object')
           await expect(call).rejects.toMatchObject({
             message: 'Transport read failed',
-            cause: { message: 'Failed to parse response', cause: expect.any(Error) },
+            name: 'ConnectionError',
+            code: 'EK09',
+            reason: 'CONNECTION_LOST',
+            cause: {
+              message: 'Transport read failed',
+              cause: { message: 'Failed to parse response', cause: expect.any(Error) },
+            },
           })
-        else await expect(call).rejects.toMatchObject({ code: 'EK12' })
+        else
+          await expect(call).rejects.toMatchObject({
+            code: 'EK02',
+            reason: 'REPLY_INVALID_SIGNATURE',
+          })
         if (kind !== 'valid') expect(client.verifiedServerID).toBeUndefined()
       } finally {
         await client.dispose()
@@ -104,7 +114,13 @@ test('a JSON string without a message payload rejects the request', async () => 
   try {
     await expect(client.request('echo')).rejects.toMatchObject({
       message: 'Transport read failed',
-      cause: { message: 'Failed to parse response', cause: expect.any(Error) },
+      name: 'ConnectionError',
+      code: 'EK09',
+      reason: 'CONNECTION_LOST',
+      cause: {
+        message: 'Transport read failed',
+        cause: { message: 'Failed to parse response', cause: expect.any(Error) },
+      },
     })
   } finally {
     await client.dispose()

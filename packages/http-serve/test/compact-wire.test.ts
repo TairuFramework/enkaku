@@ -56,14 +56,14 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
     expect(
       (await verifyToken({ token: payloadReply, keyPurpose: 'write', allowUnsigned: true }))
         .payload,
-    ).toMatchObject({ typ: 'error', code: 'EK02' })
+    ).toMatchObject({ typ: 'error', code: 'EK04', data: { reason: 'ACCESS_DENIED' } })
     const header = Buffer.from(JSON.stringify({ ...token.header, kid: '#tampered' })).toString(
       'base64url',
     )
     const headerReply = await request(`${header}.${compact.split('.')[1]}.${token.signature}`)
     expect(
       (await verifyToken({ token: headerReply, keyPurpose: 'write', allowUnsigned: true })).payload,
-    ).toMatchObject({ typ: 'error', code: 'EK02' })
+    ).toMatchObject({ typ: 'error', code: 'EK04', data: { reason: 'ACCESS_DENIED' } })
     for (const malformed of [
       'a.b.c',
       `${header}.${Buffer.from('null').toString('base64url')}.${token.signature}`,
@@ -81,7 +81,7 @@ test('HTTP server accepts compact signed requests and rejects payload and signat
     expect(
       (await verifyToken({ token: signatureReply, keyPurpose: 'write', allowUnsigned: true }))
         .payload,
-    ).toMatchObject({ typ: 'error', code: 'EK02' })
+    ).toMatchObject({ typ: 'error', code: 'EK04', data: { reason: 'ACCESS_DENIED' } })
   } finally {
     await server.dispose()
   }

@@ -34,9 +34,10 @@ The Transport layer in Enkaku provides the communication foundation for RPC syst
 **Key exports**:
 - `ClientTransport<Protocol>` - HTTP transport for RPC clients
 - `createTransportStream<Protocol>(params)` - Stream creation from a URL
-- `ResponseError` - HTTP error handling
+- `ResponseError` extends `CodedError` and retains the original response.
+- `HTTPTransportErrors` defines the [HTTP failure reasons](../../../packages/http-fetch/README.md#request-responses).
 
-**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@enkaku/transport`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`, `eventsource-parser`
+**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@enkaku/transport`, `@sozai/error`, `@sozai/http-client`, `@sozai/http-util`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`, `eventsource-parser`
 
 **How it works**:
 - Simple requests: POST request with immediate JSON response

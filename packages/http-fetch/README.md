@@ -24,7 +24,7 @@ A polyfill is planned in `@sozai/runtime-expo`.
 
 A POST that fails with a peer reset (`ECONNRESET`, `EPIPE` or undici's `UND_ERR_SOCKET`) is retried once.
 This recovers from a pooled keep-alive socket the server already closed, for example after it restarted on the same port.
-A second failure, or any other network error, errors the transport as before.
+If the retry rejects, the transport preserves the first reset. The client reports `EK09` with reason `CONNECTION_LOST`.
 The retry sends the identical serialised body, including the original request ID, signature and `jti`.
 With server replay protection, a retry after completed execution receives `REPLAY_DETECTED` instead of executing the handler again.
 For a selected signed request, this error reply binds to the original challenge and passes client reply verification.
@@ -33,11 +33,31 @@ A retry while the original request is still executing receives HTTP 409 for its 
 Without replay protection, a retry can execute the handler again.
 Applications must reconcile uncertain outcomes before repeating operations that cannot safely run twice.
 
+## Connection failures
+
+The client reports `EK08` with reason `CONNECTION_FAILED` when the initial fetch fails before sending.
+The transport recognises `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH` and `UND_ERR_CONNECT_TIMEOUT` in the cause chain.
+Only the affected call receives that classification. Other calls already in flight may have run.
+Fetch failures without those details, including typical browser and React Native failures, produce `EK09` with reason `CONNECTION_LOST`.
+
 ## Request responses
 
-HTTP 204 for a `request` message fails with a synthesised `EK_HTTP_REQUEST_FAILED` reply instead of leaving the request pending.
-Non-success HTTP responses, including 409, use the same error code with the HTTP status in `data.status`.
-An unverified request rejects with `RequestError` and reason `INVALID_ERROR_REPLY` for this unrecognised code.
+The transport synthesises an error reply for failed HTTP responses and for a request that receives 204.
+An unverified request rejects with `RequestError`. Its `data` contains `reason` and `status`.
+The exported `HTTPTransportErrors` registry defines these reasons.
+
+| HTTP status | Code | Reason |
+| --- | --- | --- |
+| 401 | `EK03` | `HTTP_UNAUTHENTICATED` |
+| 403 | `EK04` | `HTTP_DENIED` |
+| 404 | `EK05` | `HTTP_NOT_FOUND` |
+| 429 | `EK07` | `HTTP_LIMITED` |
+| 408, 204 for requests and failures outside 4xx | `EK09` | `HTTP_OUTCOME_UNKNOWN` |
+| Other 4xx | `EK02` | `HTTP_INVALID` |
+
+For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
+The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.
+
 A request selected by `verifyReply` rejects with `ServerAuthenticationError` code `EK02` and reason `REPLY_UNSIGNED`.
 The synthesised reply lacks a signature.
 Stream, channel and event acknowledgements retain their existing 204 handling.
@@ -70,7 +90,7 @@ A leading BOM-only line is conservatively counted towards the following event.
 The existing `maxBufferSize` parser option remains an additional character-based bound.
 
 An oversized JSON body or SSE event errors the readable with `ResponseLimitError` (`kind` and `maxBytes` getters).
-For JSON, its `cause` is the original Sozai `HTTPClientError` with code `RESPONSE_TOO_LARGE`.
+For JSON, its `cause` is the original Sozai `HTTPClientError` with code `SZ02` and reason `RESPONSE_TOO_LARGE`.
 Limit rejection initiates cancellation without awaiting it.
 Malformed UTF-8 errors it with `ResponseDecodingError`, preserving the decoder error as `cause`.
 SSE failures cancel the response reader and follow the existing disconnect path.

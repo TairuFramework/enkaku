@@ -849,7 +849,10 @@ describe('signed HTTP failure and retry behaviour', () => {
         else {
           const error = await call.catch((error: unknown) => error)
           expect(error).toBeInstanceOf(RequestError)
-          expect(error).toMatchObject({ code: 'EK_HTTP_REQUEST_FAILED', data: { status } })
+          expect(error).toMatchObject({
+            code: 'EK09',
+            data: { reason: 'HTTP_OUTCOME_UNKNOWN', status },
+          })
         }
         expect(context.client.verifiedServerID).toBeUndefined()
       } finally {

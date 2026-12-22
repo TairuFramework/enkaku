@@ -179,7 +179,8 @@ describe('createTransportStream()', () => {
     expect(first.value?.payload).toMatchObject({
       typ: 'error',
       rid: 'r1',
-      code: 'EK_HTTP_REQUEST_FAILED',
+      code: 'EK09',
+      data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 500 },
     })
 
     await writer.write({

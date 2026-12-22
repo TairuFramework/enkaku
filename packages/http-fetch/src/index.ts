@@ -5,6 +5,7 @@ import type {
   ProtocolDefinition,
   TransportMessage,
 } from '@enkaku/protocol'
+import { EnkakuErrors } from '@enkaku/protocol'
 import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
 import {
   AttributeKeys,
@@ -17,6 +18,7 @@ import { createRuntime, type Runtime } from '@sozai/runtime'
 import { createReadable, writeTo } from '@sozai/stream'
 import { createParser } from 'eventsource-parser'
 
+import { isConnectionFailure, ResponseError } from './errors.js'
 import {
   createEventDecoder,
   ResponseDecodingError,
@@ -25,6 +27,8 @@ import {
   UnreadableResponseError,
 } from './response.js'
 
+export { HTTPTransportErrors } from './error-registry.js'
+export { ResponseError } from './errors.js'
 export {
   ResponseDecodingError,
   type ResponseDecodingErrorParams,
@@ -42,19 +46,6 @@ const tracer = createTracer('transport.http')
 const HEADERS = { accept: 'application/json', 'content-type': 'application/json' }
 
 export type FetchFunction = typeof globalThis.fetch
-
-export class ResponseError extends Error {
-  #response: Response
-
-  constructor(response: Response) {
-    super(`Transport request failed with status ${response.status} (${response.statusText})`)
-    this.#response = response
-  }
-
-  get response(): Response {
-    return this.#response
-  }
-}
 
 class ResponseParsingError extends Error {}
 
@@ -159,11 +150,25 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       try {
         res = await runtime.fetch(params.url, init)
       } catch (error) {
-        if (signal?.aborted || !isPeerReset(error)) {
+        if (signal?.aborted) throw error
+        if (!isPeerReset(error)) {
+          if (isConnectionFailure(error)) {
+            const rid = (msg.payload as { rid?: string }).rid
+            throw EnkakuErrors.create('CONNECTION_FAILED', {
+              message: 'Transport write failed',
+              cause: error,
+              data: rid == null ? {} : { rid },
+            })
+          }
           throw error
         }
         span.addEvent('retry', { 'error.message': (error as Error).message })
-        res = await runtime.fetch(params.url, init)
+        try {
+          res = await runtime.fetch(params.url, init)
+        } catch (retryError) {
+          if (retryError instanceof Error) span.recordException(retryError)
+          throw error
+        }
       }
       if (
         res.status === 0 ||
@@ -277,7 +282,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         }
         const res = await sendMessage(msg, headers, abortController.signal)
         if (!res.ok) {
-          throw new ResponseError(res)
+          throw new ResponseError(res, (msg.payload as { rid?: string }).rid)
         }
         const sessionID = res.headers.get('enkaku-session-id')
         if (sessionID == null) {
@@ -328,17 +333,18 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           return
         }
         const rid = (msg.payload as { rid?: string }).rid
+        const error = new ResponseError(res)
         if (rid == null) {
-          throw new ResponseError(res)
+          throw error
         }
         try {
           controller.enqueue({
             payload: {
               typ: 'error',
               rid,
-              code: 'EK_HTTP_REQUEST_FAILED',
-              msg: `Transport request failed with status ${res.status} (${res.statusText})`,
-              data: { status: res.status },
+              code: error.code,
+              msg: error.message,
+              data: error.data,
             },
           } as unknown as AnyServerMessageOf<Protocol>)
         } catch {}
@@ -436,7 +442,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         throw cause
       }
       const error =
-        cause instanceof UnreadableResponseError
+        cause instanceof UnreadableResponseError || EnkakuErrors.is(cause, 'CONNECTION_FAILED')
           ? cause
           : new Error('Transport write failed', { cause })
       controller.error(error)

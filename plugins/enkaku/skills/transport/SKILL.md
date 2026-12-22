@@ -55,6 +55,8 @@ Bun.serve({
 
 **Key points**:
 - HTTP client handles SSE for streams/channels automatically
+- `EK08` with reason `CONNECTION_FAILED` means the call did not run. Socket connection timeouts also produce this error.
+- WARNING -- check the outcome before retrying an `EK09` failure. The handler may have run even if a retry failed to connect.
 - Server transport manages CORS (including OPTIONS preflight) and session state
 - Any host that speaks `Request` -> `Response` can serve it
 - Request-response uses immediate responses, streams use Server-Sent Events
