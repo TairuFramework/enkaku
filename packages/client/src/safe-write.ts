@@ -15,6 +15,7 @@ export type SafeWriteParams = {
   request?: ClientEvents['requestWritten']
   onHandoff?: () => void
   onWritten?: () => void
+  onEventFailure?: (error: Error) => void
   onFailure?: (error: Error) => void
 }
 
@@ -27,21 +28,27 @@ export async function safeWrite(params: SafeWriteParams): Promise<void> {
     if (params.request != null) events.fire('requestWritten', params.request)
     return
   } catch (error) {
-    if (isBenignTeardownError(error) && signal.aborted) {
-      await events.emit('writeDropped', {
-        rid,
-        reason: 'disposing',
-        error: error as Error,
-      })
-      if (rid == null && signal.reason instanceof ConnectionError) {
-        throw connectionFailure(signal.reason.cause, !transport.openFailed)
-      }
-      return
-    }
-    await events.emit('writeFailed', { error: error as Error, rid })
-    onFailure?.(error as Error)
+    const dropped = isBenignTeardownError(error) && signal.aborted
+    let eventError: Error | undefined
     if (rid == null) {
-      throw toConnectionError({ cause: error, handedOff: true, openFailed: transport.openFailed })
+      if (!dropped) {
+        eventError = toConnectionError({
+          cause: error,
+          handedOff: true,
+          openFailed: transport.openFailed,
+        })
+      } else if (signal.reason instanceof ConnectionError) {
+        eventError = connectionFailure(signal.reason.cause, !transport.openFailed)
+      }
+      if (eventError) params.onEventFailure?.(eventError)
     }
+
+    if (dropped) {
+      await events.emit('writeDropped', { rid, reason: 'disposing', error: error as Error })
+    } else {
+      await events.emit('writeFailed', { error: error as Error, rid })
+      if (rid != null) onFailure?.(error as Error)
+    }
+    if (eventError) throw eventError
   }
 }

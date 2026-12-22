@@ -3,6 +3,7 @@ import { Client } from '@enkaku/client'
 import { ClientTransport } from '@enkaku/http-fetch'
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { SocketTransport } from '@enkaku/socket'
+import { Transport } from '@enkaku/transport'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 type Protocol = {
@@ -63,3 +64,56 @@ test.each(Object.entries(calls))(
     expect(fetch).toHaveBeenCalledTimes(2)
   },
 )
+
+function accessDenied() {
+  return Object.assign(new Error('Access denied'), {
+    code: 'EK04',
+    data: { reason: 'ACCESS_DENIED' },
+  })
+}
+
+test.each([0, 20])('HTTP event preserves denial with writeFailed delay %i', async (delay) => {
+  const cause = accessDenied()
+  const transport = new ClientTransport<Protocol>({
+    url: 'http://localhost/rpc',
+    fetch: () => Promise.reject(cause),
+  })
+  const client = new Client<Protocol>({ transport })
+  const listener = vi.fn(() => setTimeout(delay))
+  if (delay) client.events.on('writeFailed', listener)
+  onTestFinished(async () => {
+    await client.dispose()
+  })
+
+  await expect(client.sendEvent('notify')).rejects.toMatchObject({
+    code: 'EK04',
+    reason: 'ACCESS_DENIED',
+  })
+  if (delay) {
+    expect(listener).toHaveBeenCalledWith({
+      error: expect.objectContaining({ cause }),
+      rid: undefined,
+    })
+  }
+})
+
+for (const delay of [0, 20]) {
+  test.each(Object.entries(calls))(
+    `coded open failure rejects %s with disposal delay ${delay}`,
+    async (_, call) => {
+      const transport = new Transport<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>({
+        stream: () => Promise.reject(accessDenied()),
+      })
+      const client = new Client<Protocol>({ transport })
+      if (delay) client.events.on('disposing', () => setTimeout(delay))
+      onTestFinished(async () => {
+        await client.dispose()
+      })
+
+      await expect(call(client)).rejects.toMatchObject({
+        code: 'EK08',
+        reason: 'CONNECTION_FAILED',
+      })
+    },
+  )
+}

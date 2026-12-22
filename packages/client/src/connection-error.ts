@@ -29,6 +29,8 @@ export function toConnectionError({
   openFailed,
   followup,
 }: ToConnectionErrorParams): RequestError {
+  if (openFailed) return connectionFailure(cause, false)
+
   const match = findCodedErrors(cause).find(({ data }) => data.rid === rid)
   if (match && followup && match.category === 'unavailable') {
     return connectionFailure(cause, true)
@@ -43,5 +45,5 @@ export function toConnectionError({
     return new RequestError({ code: match.code, data, message, cause })
   }
 
-  return connectionFailure(cause, handedOff && !openFailed)
+  return connectionFailure(cause, handedOff)
 }

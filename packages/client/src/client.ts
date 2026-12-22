@@ -367,6 +367,7 @@ type WriteParams<Protocol extends ProtocolDefinition> = {
   rid?: string
   owner?: AnyClientController
   onHandoff?: () => void
+  onEventFailure?: (error: Error) => void
 }
 
 export type ClientParams<Protocol extends ProtocolDefinition> = {
@@ -896,7 +897,14 @@ export class Client<
       : new RequestError(EnkakuErrors.params('CLIENT_CLOSED', options))
   }
 
-  async #startWrite({ payload, header, rid, owner, onHandoff }: WriteParams<Protocol>) {
+  async #startWrite({
+    payload,
+    header,
+    rid,
+    owner,
+    onHandoff,
+    onEventFailure,
+  }: WriteParams<Protocol>) {
     this.#assertOpen()
     const baseHeader = header ?? {}
     const enrichedHeader = otelInjectTraceContext(baseHeader)
@@ -963,6 +971,7 @@ export class Client<
           owner.written = true
         }
       },
+      onEventFailure,
       onFailure: (error) => {
         if (owner == null || rid == null) return
         owner.writeFailed = true
@@ -1102,6 +1111,7 @@ export class Client<
           const sent = this.#write({
             payload: payload as unknown as AnyClientPayloadOf<Protocol>,
             header: config.header,
+            onEventFailure: pending.reject,
             onHandoff: () => {
               handedOff = true
             },

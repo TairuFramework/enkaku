@@ -219,13 +219,17 @@ test('a dropped event rejects during transport loss even while disposal waits', 
     disposing.resolve()
     return release.promise
   })
+  const dropped = vi.fn(() => release.promise)
+  client.events.on('writeDropped', dropped)
   const event = client.sendEvent('notify')
   await started
   reading.reject(new Error('read'))
   await disposing.promise
-  writing.reject(new DOMException('closed', 'AbortError'))
+  const error = new DOMException('closed', 'AbortError')
+  writing.reject(error)
   try {
     await expect(event).rejects.toMatchObject({ reason: 'CONNECTION_LOST' })
+    expect(dropped).toHaveBeenCalledWith({ rid: undefined, reason: 'disposing', error })
   } finally {
     release.resolve()
   }

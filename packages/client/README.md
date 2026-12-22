@@ -89,6 +89,7 @@ Pending `sendEvent` calls reject when the transport fails.
 An event reports `CONNECTION_FAILED` if the transport never opened or the client closed from transport loss before handoff.
 After handoff, a shared failure reports `CONNECTION_LOST` unless the transport failed to open.
 An event's own write can report a coded `RequestError` without a request ID.
+If `handleTransportError` returns a replacement transport, a shared failure can reject an event with `EK09` before its own write error arrives.
 During signing, an event can use a replacement transport.
 Deliberate `client.dispose()` leaves pending writes to finish and allows benign teardown errors to resolve.
 
