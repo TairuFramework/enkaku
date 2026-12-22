@@ -478,14 +478,16 @@ describe('signed request replies', () => {
     try {
       await fixture.write(await fixture.message({ rid: 'collision' }))
       await entered.promise
+      const invalid = fixture.server.events.once('invalidMessage')
       await fixture.write(
         createUnsignedToken({
           payload: { typ: 'request', prc: 'echo', rid: 'collision', prm: 42 },
         }),
       )
-      const invalid = await fixture.read()
-      assertUnsigned(invalid)
-      expect(invalid.payload).toMatchObject({ code: 'EK02', data: { reason: 'INVALID_MESSAGE' } })
+      expect(await invalid).toMatchObject({
+        message: { payload: { rid: 'collision' } },
+        error: { code: 'EK02', data: { reason: 'INVALID_MESSAGE' } },
+      })
       release.resolve()
       await assertSigned({
         token: await fixture.read(),
@@ -695,14 +697,19 @@ describe('unsigned reply regression guards', () => {
           await fixture.write(barrier)
           await fixture.read()
         }
+        const failure = fixture.server.events.once('handlerError')
         await fixture.write(abort)
-        const response = await fixture.read()
-        assertUnsigned(response)
-        expect(response.payload).toMatchObject(
+        expect((await failure).error).toMatchObject(
           trigger === 'replayed'
             ? { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }
             : { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
         )
+        release.resolve('finished')
+        await assertSigned({
+          token: await fixture.read(),
+          issuer: fixture.identity.id,
+          payload: { typ: 'result', val: 'finished' },
+        })
       } finally {
         release.resolve('finished')
       }

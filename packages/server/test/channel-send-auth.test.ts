@@ -3,7 +3,7 @@ import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
-import { type ProcedureHandlers, serve } from '../src/index.js'
+import { HandlerError, type ProcedureHandlers, serve } from '../src/index.js'
 
 const protocol = {
   chat: {
@@ -105,13 +105,6 @@ describe('Channel send authorization', () => {
       }) as unknown as AnyClientMessageOf<Protocol>,
     )
 
-    const errorMsg = await transports.client.read()
-    expect(errorMsg.value?.payload.typ).toBe('error')
-    expect(errorMsg.value?.payload.rid).toBe('ch1')
-    expect((errorMsg.value?.payload as Record<string, unknown> | undefined)?.msg).toContain(
-      'signed',
-    )
-
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
@@ -122,6 +115,23 @@ describe('Channel send authorization', () => {
     )
 
     expect(receivedValues).toEqual([])
+
+    expect(emitted.error.message).toContain('signed')
+    expect(emitted.payload.rid).toBe('ch1')
+    await transports.client.write(
+      (await signer.signToken({
+        payload: {
+          typ: 'abort',
+          rid: 'ch1',
+          iat: Math.floor(Date.now() / 1000),
+          jti: crypto.randomUUID(),
+        },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch1',
+      code: 'EK10',
+    })
 
     await server.dispose()
     await transports.dispose()
@@ -235,12 +245,7 @@ describe('Channel send authorization', () => {
     })
     await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
 
-    const errorMsg = await transports.client.read()
-    expect(errorMsg.value?.payload.typ).toBe('error')
-    expect(errorMsg.value?.payload.rid).toBe('ch1')
-
     expect(receivedValues).toEqual([])
-
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
@@ -249,6 +254,22 @@ describe('Channel send authorization', () => {
         messageType: 'send',
       }),
     )
+
+    expect(emitted.payload.rid).toBe('ch1')
+    await transports.client.write(
+      (await signer.signToken({
+        payload: {
+          typ: 'abort',
+          rid: 'ch1',
+          iat: Math.floor(Date.now() / 1000),
+          jti: crypto.randomUUID(),
+        },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch1',
+      code: 'EK10',
+    })
 
     await server.dispose()
     await transports.dispose()
@@ -335,18 +356,16 @@ test.each<['send' | 'abort', string, string]>([
   }
 
   const event = server.events.once('handlerError')
-
+  const writes = vi.spyOn(transports.server, 'write')
   await transports.client.write(message)
-  const response = await transports.client.read()
-
+  const failure = await event
   const expected =
     signature === 'altered'
-      ? { code, data: { reason: 'ACCESS_DENIED' } }
-      : { code, msg: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
-
-  expect(response.value?.payload).toMatchObject(expected)
-  expect(response.value?.payload).not.toHaveProperty('cause')
-  expect(await event).toMatchObject({ category: 'auth', messageType: typ, error: { code } })
+      ? { code, message: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
+      : { code, message: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
+  expect(failure).toMatchObject({ category: 'auth', messageType: typ, error: expected })
+  expect(HandlerError.from(failure.error).toPayload(claims.rid)).not.toHaveProperty('cause')
+  expect(writes).not.toHaveBeenCalled()
   expect(handler).not.toHaveBeenCalled()
 
   await server.dispose()

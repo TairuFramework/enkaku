@@ -175,6 +175,10 @@
   dir: packages/http-serve
   intents:
     - short-identity-documents
+"@enkaku/http-serve@0.23.9":
+  dir: packages/http-serve
+  intents:
+    - request-id-ownership
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -323,6 +327,10 @@
   dir: packages/server
   intents:
     - short-identity-documents
+"@enkaku/server@0.23.14":
+  dir: packages/server
+  intents:
+    - request-id-ownership
 "@enkaku/server@0.23.3":
   dir: packages/server
   intents:
@@ -411,3 +419,7 @@
   dir: packages/transport
   intents:
     - compact-signed-wire
+"@enkaku/transport@0.23.5":
+  dir: packages/transport
+  intents:
+    - request-id-ownership

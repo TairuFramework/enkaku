@@ -26,6 +26,7 @@ export type HTTPMessageContext = {
 export type ServerBridge<Protocol extends ProtocolDefinition> = {
   dispose: () => void
   handleRequest: RequestHandler
+  holdMessage?(message: unknown): (() => void) | undefined
   getMessageContext: (message: unknown) => HTTPMessageContext | undefined
   stream: ReadableWritablePair<AnyClientMessageOf<Protocol>, AnyServerMessageOf<Protocol>>
 }
@@ -36,9 +37,10 @@ type ActiveSession = {
   lastAccess: number
 }
 
-type InflightRequest =
+type InflightRequest = { message: object; held?: boolean } & (
   | ({ type: 'request'; headers: Record<string, string> } & Deferred<Response>)
   | { type: 'stream'; sessionID: string }
+)
 
 export type SessionDropReason = 'buffer-overflow' | 'write-error' | 'idle-timeout'
 
@@ -112,6 +114,22 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
   const sessions: Map<string, ActiveSession> = new Map()
   const inflight: Map<string, InflightRequest> = new Map()
+  const reserved = new Map<string, object>()
+  function holdMessage(message: unknown) {
+    const rid = (message as { payload?: { rid?: string } } | null)?.payload?.rid
+    if (typeof rid !== 'string') return
+    const entry = inflight.get(rid)
+    if (entry == null || entry.message !== message || entry.held) return
+    entry.held = true
+    return () => {
+      entry.held = false
+      if (reserved.get(rid) === message) reserved.delete(rid)
+    }
+  }
+  function abandon(rid: string, entry: InflightRequest) {
+    inflight.delete(rid)
+    if (entry.held) reserved.set(rid, entry.message)
+  }
   const inflightTimers: Map<string, ReturnType<typeof setTimeout>> = new Map()
   const contexts = new WeakMap<object, HTTPMessageContext>()
   let disposed = false
@@ -132,7 +150,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
   function clearSessionInflight(sessionID: string, reason: unknown = 'SessionClosed'): void {
     for (const [rid, entry] of inflight) {
       if (entry.type === 'stream' && entry.sessionID === sessionID) {
-        inflight.delete(rid)
+        abandon(rid, entry)
         reportRequestAborted(rid, reason)
       }
     }
@@ -226,6 +244,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
       }
     }
     inflight.clear()
+    reserved.clear()
     for (const session of sessions.values()) {
       try {
         session.controller?.close()
@@ -251,7 +270,8 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           clearTimeout(timer)
           inflightTimers.delete(rid)
         }
-        inflight.delete(rid)
+        if (msg.payload.typ === 'error') abandon(rid, request)
+        else inflight.delete(rid)
         let body: string
         try {
           body = JSON.stringify(encodeMessage(msg))
@@ -270,12 +290,13 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         )
         reportFrameWritten(body, { kind: 'response', rid })
       } else {
-        if (msg.payload.typ === 'result' || msg.payload.typ === 'error') {
+        if (msg.payload.typ === 'error') abandon(rid, request)
+        else if (msg.payload.typ === 'result') {
           inflight.delete(rid)
         }
         const session = sessions.get(request.sessionID)
         if (session == null) {
-          inflight.delete(rid)
+          abandon(rid, request)
           reportWriteError(new Error(`Session not found: ${request.sessionID}`), rid)
           return
         }
@@ -460,18 +481,18 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           controller.enqueue(message)
           return new Response(null, { headers, status: 204 })
         case 'request': {
-          if (inflight.size >= maxInflightRequests) {
+          const rid = message.payload.rid
+          if (inflight.has(rid) || reserved.has(rid)) {
+            return Response.json({ error: 'Duplicate request ID' }, { headers, status: 409 })
+          }
+          if (inflight.size + reserved.size >= maxInflightRequests) {
             return Response.json(
               { error: 'Inflight request limit reached' },
               { headers, status: 503 },
             )
           }
-          const rid = message.payload.rid
-          if (inflight.has(rid)) {
-            return Response.json({ error: 'Duplicate request ID' }, { headers, status: 409 })
-          }
           const response = defer<Response>()
-          const entry: InflightRequest = { type: 'request', headers, ...response }
+          const entry: InflightRequest = { message, type: 'request', headers, ...response }
           inflight.set(rid, entry)
 
           const timer = setTimeout(() => {
@@ -481,7 +502,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             entry.resolve(
               Response.json({ error: 'Request timeout' }, { headers: entry.headers, status: 504 }),
             )
-            inflight.delete(rid)
+            abandon(rid, entry)
             inflightTimers.delete(rid)
           }, requestTimeoutMs)
           if (typeof timer === 'object' && 'unref' in timer) {
@@ -500,7 +521,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
                 clearTimeout(pendingTimer)
                 inflightTimers.delete(rid)
               }
-              inflight.delete(rid)
+              abandon(rid, entry)
               entry.resolve(new Response(null, { status: 499 }))
               reportRequestAborted(rid, 'ClientDisconnected')
             },
@@ -513,7 +534,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
         }
         case 'channel':
         case 'stream': {
-          if (inflight.has(message.payload.rid)) {
+          if (inflight.has(message.payload.rid) || reserved.has(message.payload.rid)) {
             return Response.json({ error: 'Duplicate request ID' }, { headers, status: 409 })
           }
           const sid = request.headers.get('enkaku-session-id')
@@ -526,7 +547,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
               return Response.json({ error: 'Inactive session' }, { headers, status: 400 })
             }
             session.lastAccess = Date.now()
-            inflight.set(message.payload.rid, { type: 'stream', sessionID: sid })
+            inflight.set(message.payload.rid, { message, type: 'stream', sessionID: sid })
             contexts.set(message, context)
             controller.enqueue(message)
             return new Response(null, { headers, status: 204 })
@@ -574,7 +595,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
             clearSessionInflight(sessionID, 'ClientDisconnected')
           })
 
-          inflight.set(message.payload.rid, { type: 'stream', sessionID })
+          inflight.set(message.payload.rid, { message, type: 'stream', sessionID })
           contexts.set(message, { request, sessionID, session: handle })
           controller.enqueue(message)
 
@@ -648,7 +669,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
     }
   }
 
-  return { dispose, getMessageContext, handleRequest, stream: { readable, writable } }
+  return { dispose, holdMessage, getMessageContext, handleRequest, stream: { readable, writable } }
 }
 
 export type ServerTransportOptions = {
@@ -701,6 +722,10 @@ export class ServerTransport<Protocol extends ProtocolDefinition> extends Transp
 
   fetch = async (request: Request): Promise<Response> => {
     return await this.#bridge.handleRequest(request)
+  }
+
+  holdMessage(message: unknown) {
+    return this.#bridge.holdMessage?.(message)
   }
 
   getMessageContext(message: unknown): HTTPMessageContext | undefined {

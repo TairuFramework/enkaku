@@ -202,8 +202,9 @@ describe('Server crypto provider', () => {
   test('channel send and abort verify through the provider', async () => {
     const serverIdentity = randomIdentity()
     const client = randomIdentity()
+    let allowAbort = false
     const crypto = tracked(async (item) => {
-      return typOf(item) === 'channel' ? await nobleCrypto.verify(item) : false
+      return typOf(item) === 'channel' || allowAbort ? await nobleCrypto.verify(item) : false
     })
     const transports = createTransports()
     const handlers = handlersFor()
@@ -225,28 +226,36 @@ describe('Server crypto provider', () => {
     const send = await client.signToken({
       payload: { ...base, typ: 'send', prc: 'chat', rid: 'c1', val: 'x', jti: 'send' },
     })
+    const sendError = server.events.once('handlerError')
     await transports.client.write(send as unknown as AnyClientMessageOf<Protocol>)
-    let response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({
-      typ: 'error',
-      code: 'EK04',
-      data: { reason: 'ACCESS_DENIED' },
-      rid: 'c1',
+    expect(await sendError).toMatchObject({
+      messageType: 'send',
+      error: { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
+      payload: { rid: 'c1' },
     })
 
     const abort = await client.signToken({
       payload: { ...base, typ: 'abort', rid: 'c1', rsn: 'stop', jti: 'abort' },
     })
+    const abortError = server.events.once('handlerError')
     await transports.client.write(abort as unknown as AnyClientMessageOf<Protocol>)
-    response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({
-      typ: 'error',
-      code: 'EK04',
-      data: { reason: 'ACCESS_DENIED' },
-      rid: 'c1',
+    expect(await abortError).toMatchObject({
+      messageType: 'abort',
+      error: { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
+      payload: { rid: 'c1' },
     })
     expect(crypto.verified.map(typOf)).toEqual(['channel', 'send', 'abort'])
 
+    allowAbort = true
+    await transports.client.write(
+      (await client.signToken({
+        payload: { ...base, typ: 'abort', rid: 'c1', rsn: 'stop', jti: 'owner' },
+      })) as AnyClientMessageOf<Protocol>,
+    )
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'c1',
+      code: 'EK10',
+    })
     await server.dispose()
     await transports.dispose()
   })

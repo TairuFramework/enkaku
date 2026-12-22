@@ -395,6 +395,21 @@ describe('peer4 handshake integration', () => {
     )
     expect(receivedValues).toEqual([])
 
+    const close = await clientIdentity.signToken({
+      payload: {
+        typ: 'abort',
+        rid: 'ch-g-1',
+        rsn: 'Close',
+        iat: Math.floor(Date.now() / 1000),
+        jti: crypto.randomUUID(),
+      },
+    })
+    await transports.client.write(close as AnyClientMessageOf<Protocol>)
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch-g-1',
+      typ: 'result',
+      val: 'done',
+    })
     await server.dispose()
     await transports.dispose()
   })
@@ -538,6 +553,21 @@ describe('peer4 handshake integration', () => {
     ])
     expect(abortRace).toBe('not-aborted')
 
+    const close = await clientIdentity.signToken({
+      payload: {
+        typ: 'abort',
+        rid: 'ch-h-1',
+        rsn: 'Close',
+        iat: Math.floor(Date.now() / 1000),
+        jti: crypto.randomUUID(),
+      },
+    })
+    await transports.client.write(close as AnyClientMessageOf<Protocol>)
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch-h-1',
+      typ: 'result',
+      val: 'done',
+    })
     await server.dispose()
     await transports.dispose()
   })
@@ -617,6 +647,7 @@ describe('peer4 handshake integration', () => {
     })
     const clientBShortForm = getPeer4ShortForm(clientBIdentity.id)
 
+    const finish = Promise.withResolvers<void>()
     const handlerState = { signal: null as AbortSignal | null }
     let resolveHandlerStarted!: () => void
     const handlerStartedPromise = new Promise<void>((resolve) => {
@@ -629,13 +660,7 @@ describe('peer4 handshake integration', () => {
       if (handlerCallCount === 1) {
         handlerState.signal = ctx.signal
         resolveHandlerStarted()
-        await new Promise<void>((resolve) => {
-          const id = setTimeout(resolve, 2000)
-          ctx.signal.addEventListener('abort', () => {
-            clearTimeout(id)
-            resolve()
-          })
-        })
+        await finish.promise
       }
       return 'done'
     })
@@ -717,6 +742,17 @@ describe('peer4 handshake integration', () => {
     ])
     expect(abortRace).toBe('not-aborted')
 
+    finish.resolve()
+    const results = [
+      (await transports.client.read()).value?.payload,
+      (await transports.client.read()).value?.payload,
+    ]
+    expect(results).toContainEqual(
+      expect.objectContaining({ rid: 'r-k-1', typ: 'result', val: 'done' }),
+    )
+    expect(results).toContainEqual(
+      expect.objectContaining({ rid: 'r-k-b', typ: 'result', val: 'done' }),
+    )
     await server.dispose()
     await transports.dispose()
   })
@@ -812,6 +848,21 @@ describe('peer4 handshake integration', () => {
     ])
     expect(abortRace).toBe('not-aborted')
 
+    const close = await clientIdentity.signToken({
+      payload: {
+        typ: 'abort',
+        rid: 'ch-j-1',
+        rsn: 'Close',
+        iat: Math.floor(Date.now() / 1000),
+        jti: crypto.randomUUID(),
+      },
+    })
+    await transports.client.write(close as AnyClientMessageOf<Protocol>)
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'ch-j-1',
+      typ: 'result',
+      val: 'done',
+    })
     await server.dispose()
     await transports.dispose()
   })

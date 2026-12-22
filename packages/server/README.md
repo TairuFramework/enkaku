@@ -99,13 +99,22 @@ Values already in transport buffers sit outside this queue limit.
 Handlers must await writes or respect `writer.ready` to avoid accumulating pending writes themselves.
 The default now applies backpressure where previous versions allowed unbounded outgoing queues.
 
+## Request IDs
+
+One running request, stream or channel owns a request ID (`rid`) per transport.
+The first opening to pass verification and policy checks wins.
+A duplicate emits `handlerError` with `EK02` and reason `INVALID_MESSAGE` and receives no reply.
+The ID can be reused as soon as the call replies.
+
 ## Channel sends
 
 The server delivers a `send` message only when its `prc` matches the procedure of the channel open on its `rid`.
 Any other `send`, including one addressed to a request or stream, is an invalid message.
-The server emits `invalidMessage` and replies with `EK02` and reason `INVALID_MESSAGE` on that `rid`.
+The server emits `invalidMessage` and replies to the opener with error `EK02` and reason `INVALID_MESSAGE` on that `rid`.
 As with other invalid sends, the client then treats the channel as failed, while the server handler may keep running.
-`abort` messages carry no procedure and are routed by `rid` alone.
+`abort` messages carry no procedure.
+With authentication enabled, the server reports refused `send` and `abort` messages locally unless the message passes signature and replay checks for the live call's opener.
+With `requireAuth: false`, the server cannot distinguish callers.
 
 ## Payload redaction
 
@@ -162,12 +171,12 @@ Authenticated access, replay, invocation, handler and timeout failures can there
 
 Replay checks report `EK09 REPLAY_DETECTED` for duplicates. The first copy may have run.
 Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
-After verifying the signature, the server returns `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
-The server sends this reply unsigned even when `signReply` is enabled.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
 A client that uses `verifyReply` reports `REPLY_UNSIGNED` for this reply.
 An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 `EK02` means the server refused the message. Do not repeat it unchanged.
-A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 
 Schema and signature failures, oversized messages, and requests without `jti` receive unsigned replies.
 Errors answering an abort message do not inherit the original request's binding.

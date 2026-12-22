@@ -1,5 +1,11 @@
 # @enkaku/http-serve
 
+## 0.23.9
+
+### Patch Changes
+
+- Protect running calls from duplicate request IDs and unauthorized send or abort errors. Reserve IDs for abandoned HTTP calls until the server finishes writing.
+
 ## 0.23.8
 
 ### Patch Changes

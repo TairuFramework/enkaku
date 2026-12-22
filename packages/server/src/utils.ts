@@ -181,7 +181,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
         })
       }
     } finally {
-      delete context.controllers[payload.rid]
+      if (context.controllers[payload.rid] === controller) delete context.controllers[payload.rid]
     }
   }
 }

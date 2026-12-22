@@ -383,14 +383,17 @@ test.each(['send', 'abort'] as const)('hides verification details for a later %s
     .spyOn(calls, 'verifyCallMessage')
     .mockRejectedValueOnce(new Error('private verification detail'))
 
+  const failure = server.events.once('handlerError')
+  const writes = vi.spyOn(transports.server, 'write')
   try {
     await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
-    const reply = await transports.client.read()
+    const { error } = await failure
 
     expect(verify).toHaveBeenCalledOnce()
-    expect(reply.value?.payload).toMatchObject({
+    expect(writes).not.toHaveBeenCalled()
+    expect(error).toMatchObject({
       code: 'EK04',
-      msg: 'Access denied',
+      message: 'Access denied',
       data: { reason: 'ACCESS_DENIED' },
     })
   } finally {
