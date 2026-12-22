@@ -1,6 +1,11 @@
 import type { AnyClientPayloadOf, ProtocolDefinition } from '@enkaku/protocol'
-import { createCapability } from '@kokuin/capability'
-import { createIdentity, randomIdentity, stringifyToken } from '@kokuin/token'
+import {
+  CapabilityErrors,
+  createCapability,
+  DENY_SET_UNAVAILABLE,
+  type DelegationChainOptions,
+} from '@kokuin/capability'
+import { createIdentity, randomIdentity, stringifyToken, TokenErrors } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
 
 import { type AccessRule, checkClientToken } from '../src/access-control.js'
@@ -267,4 +272,114 @@ describe('access control', () => {
       ).rejects.toThrow('Token revoked')
     })
   })
+})
+
+describe('delegation decisions', () => {
+  async function checkDelegation(options: DelegationChainOptions) {
+    const subject = await createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+    const client = randomIdentity()
+    const serverID = randomIdentity().id
+    const cap = await createCapability({
+      signer: subject,
+      payload: { aud: client.id, sub: subject.id, act: 'ping', res: serverID },
+    })
+    const token = await client.signToken({
+      payload: { prc: 'ping', aud: serverID, sub: subject.id, cap: stringifyToken(cap) },
+    })
+    const decision = await checkClientToken(
+      serverID,
+      { ping: { allow: async ({ verifyDelegation }) => !(await verifyDelegation()) } },
+      token,
+      options,
+    )
+
+    return decision.verifyDelegation()
+  }
+
+  test.each([
+    [
+      CapabilityErrors.create('INVALID_CAPABILITY', {
+        message: 'Invalid capability: permission mismatch',
+      }),
+      false,
+    ],
+    [CapabilityErrors.create('CAPABILITY_EXPIRED', { message: 'Invalid token: expired' }), false],
+    [CapabilityErrors.create('DENY_SET_UNAVAILABLE', { message: DENY_SET_UNAVAILABLE }), false],
+    [TokenErrors.create('INVALID_PAYLOAD', { message: 'Invalid payload: no capability' }), false],
+    [TokenErrors.create('INVALID_TOKEN', { message: 'Invalid token data' }), false],
+    [CapabilityErrors.create('TOKEN_REVOKED', { message: 'Token revoked: parent' }), 'throw'],
+    [
+      CapabilityErrors.create('INVALID_PATTERN', { message: 'Invalid pattern: empty string' }),
+      'throw',
+    ],
+    [TokenErrors.create('TOKEN_EXPIRED', { message: 'Token expired' }), 'throw'],
+    [TokenErrors.create('TOKEN_NOT_YET_VALID', { message: 'Token not yet valid' }), 'throw'],
+    [TokenErrors.create('INVALID_SIGNATURE', { message: 'Invalid signature' }), 'throw'],
+    [
+      TokenErrors.create('MISSING_SIGNATURE', {
+        message: 'Missing signature for token with signed header',
+      }),
+      'throw',
+    ],
+    [TokenErrors.create('UNSUPPORTED_TOKEN', { message: 'Unsupported token' }), 'throw'],
+    [
+      TokenErrors.create('UNSUPPORTED_ALGORITHM', { message: 'Unsupported signature algorithm' }),
+      'throw',
+    ],
+    [TokenErrors.create('INVALID_DID', { message: 'Invalid DID format' }), 'throw'],
+    [TokenErrors.create('KEY_NOT_FOUND', { message: 'Key not found' }), 'throw'],
+    [
+      TokenErrors.create('KEY_RELATIONSHIP_MISMATCH', { message: 'Key relationship mismatch' }),
+      'throw',
+    ],
+    [TokenErrors.create('ISSUER_KEY_NOT_FOUND', { message: 'Issuer key not found' }), 'throw'],
+    [
+      TokenErrors.create('ISSUER_UNRESOLVABLE', { message: 'Unknown DID: did:test:issuer' }),
+      'throw',
+    ],
+    [TokenErrors.create('ISSUER_RESOLUTION_FAILED', { message: 'Lookup failed' }), 'throw'],
+    [
+      TokenErrors.create('DID_DOCUMENT_MISSING', {
+        message: 'DID document missing: did:test:issuer',
+      }),
+      'throw',
+    ],
+  ] as const)('%s gives %s', async (error, expected) => {
+    const result = checkDelegation({
+      verifyToken: async () => {
+        throw error
+      },
+    })
+
+    if (expected === false) {
+      await expect(result).resolves.toBe(false)
+    } else {
+      await expect(result).rejects.toBe(error)
+    }
+  })
+
+  test.each(['verifyToken', 'resolveDenySet', 'wrapped capability'])(
+    'raises a plain error from %s',
+    async (source) => {
+      const error =
+        source === 'wrapped capability'
+          ? new Error('Hook failed', { cause: CapabilityErrors.create('INVALID_CAPABILITY') })
+          : new Error('Invalid capability: refused')
+      const reject = async () => {
+        throw error
+      }
+      const options =
+        source === 'resolveDenySet'
+          ? { methods: [{ method: 'peer', resolve: vi.fn(), resolveDenySet: reject }] }
+          : { verifyToken: reject }
+
+      await expect(checkDelegation(options)).rejects.toBe(error)
+    },
+  )
 })

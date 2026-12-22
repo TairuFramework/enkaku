@@ -2,6 +2,7 @@ import { defineErrors } from '@sozai/error'
 
 export const EnkakuErrors = defineErrors('EK', {
   HANDLER_FAILED: { category: 'internal', public: true },
+  TOKEN_EXPIRED: { category: 'unauthenticated', public: true },
   ACCESS_DENIED: { category: 'denied', public: true },
   CONTROLLER_LIMIT: { category: 'limited', public: true },
   HANDLER_LIMIT: { category: 'limited', public: true },

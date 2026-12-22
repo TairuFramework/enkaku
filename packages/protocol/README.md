@@ -36,6 +36,7 @@ All other handler exceptions, including rethrown peer errors, reach the caller a
 | --- | --- |
 | `EK01` | `HANDLER_FAILED`, `INVALID_ERROR_REPLY` |
 | `EK02` | `INVALID_MESSAGE`, `MESSAGE_TOO_LARGE`, `ENCRYPTION_REQUIRED`, `INVALID_MESSAGE_TIME` |
+| `EK03` | `TOKEN_EXPIRED` |
 | `EK04` | `ACCESS_DENIED` |
 | `EK06` | `DOCUMENT_MISSING` |
 | `EK07` | `CONTROLLER_LIMIT`, `HANDLER_LIMIT` |
@@ -52,7 +53,8 @@ The table includes local client failures. The [HTTP transport](../http-fetch/REA
 A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 
 Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
-Before replay checks, token verification rejects a token past its `exp` with `EK04 ACCESS_DENIED`.
+After verifying the signature, the server returns `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
 A new client call generates a fresh `jti` and can run the handler again.
 When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.

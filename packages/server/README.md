@@ -162,7 +162,8 @@ Authenticated access, replay, invocation, handler and timeout failures can there
 
 Replay checks report `EK09 REPLAY_DETECTED` for duplicates. The first copy may have run.
 Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
-Before replay checks, token verification rejects a token past its `exp` with `EK04 ACCESS_DENIED`.
+After verifying the signature, the server returns `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
 `EK02` means the server refused the message. Do not repeat it unchanged.
 A refused `send` fails the channel for the client. The handler may already have processed earlier messages.
 

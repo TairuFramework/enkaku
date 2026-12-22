@@ -8,3 +8,7 @@
 ---
 
 Report errors with shared categories and exact reasons. Clients and servers must upgrade together.
+
+Report `EK03 TOKEN_EXPIRED` when the caller's signed message token has expired.
+Keep `EK04 ACCESS_DENIED` for expired capabilities and invalid signatures.
+Use Kokuin reasons to recognise failed delegations.

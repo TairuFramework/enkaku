@@ -1,6 +1,15 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
-import { randomIdentity } from '@kokuin/token'
+import { createCapability } from '@kokuin/capability'
+import { nobleCrypto } from '@kokuin/crypto'
+import {
+  createIdentity,
+  createUnsignedToken,
+  randomIdentity,
+  stringifyToken,
+  TokenErrors,
+  verifyToken,
+} from '@kokuin/token'
 import { expect, test, vi } from 'vitest'
 
 import {
@@ -69,39 +78,122 @@ test.each(['missing', 'stale', 'far ahead'])(
   },
 )
 
-test('rejects a signed request with an expired token with EK04', async () => {
-  const signer = randomIdentity()
+test.each([
+  'expired',
+  'altered signature',
+  'unsigned',
+  'future nbf',
+  'expired capability',
+  'hook expiry',
+  'resolver expiry',
+  'wrapped expiry',
+  'cache expiry',
+  'signature provider expiry',
+] as const)('rejects a request with %s credentials', async (scenario) => {
+  type RequestProtocol = {
+    ping: { type: 'request'; param: { type: 'string' }; result: { type: 'string' } }
+  }
+
+  function makeIdentity() {
+    return createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+  }
+
+  const identity = await makeIdentity()
+  const signer = await makeIdentity()
   const handler = vi.fn(() => 'pong')
-  const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
+  const expiry = TokenErrors.create('TOKEN_EXPIRED', { message: 'Other token expired' })
+  const reject = vi.fn(async () => {
+    if (scenario === 'wrapped expiry') throw new Error('Lookup failed', { cause: expiry })
+    throw expiry
+  })
+  const lookup = scenario === 'resolver expiry' || scenario === 'wrapped expiry'
+  const delegated = scenario === 'expired capability' || scenario === 'hook expiry'
   const transports = new DirectTransports<
-    AnyServerMessageOf<Protocol>,
-    AnyClientMessageOf<Protocol>
+    AnyServerMessageOf<RequestProtocol>,
+    AnyClientMessageOf<RequestProtocol>
   >()
-  const server = serve<Protocol>({
-    handlers,
-    identity: signer,
+  const server = serve<RequestProtocol>({
+    handlers: { ping: handler },
+    identity,
     accessRules: { ping: { allow: true } },
     transport: transports.server,
+    resolver: lookup ? reject : undefined,
+    verifyToken: scenario === 'hook expiry' ? reject : undefined,
+    crypto:
+      scenario === 'signature provider expiry'
+        ? { ...nobleCrypto, verify: reject, verifyBatch: reject }
+        : undefined,
+    cache: scenario === 'cache expiry' ? { get: () => undefined, set: reject } : undefined,
   })
-  const message = await signer.signToken({
-    payload: {
-      typ: 'request',
-      aud: signer.id,
-      prc: 'ping',
-      rid: 'expired-request',
-      jti: 'expired-ping',
-      iat: nowSeconds() - 120,
-      exp: nowSeconds() - 60,
-    } as const,
+  const now = nowSeconds()
+  const cap = delegated
+    ? await createCapability({
+        signer: identity,
+        payload: {
+          sub: identity.id,
+          aud: signer.id,
+          act: 'ping',
+          res: identity.id,
+          exp: scenario === 'expired capability' ? now - 60 : now + 120,
+        },
+      })
+    : undefined
+  const payload = {
+    typ: 'request',
+    aud: identity.id,
+    prc: 'ping',
+    prm: 'ping',
+    rid: 'request',
+    jti: 'ping',
+    exp:
+      scenario === 'expired' || scenario === 'altered signature' || scenario === 'unsigned'
+        ? now - 60
+        : now + 60,
+    ...(scenario === 'future nbf' ? { nbf: now + 30 } : {}),
+    ...(cap == null ? {} : { sub: identity.id, cap: stringifyToken(cap) }),
+  } as const
+  const signed = await signer.signToken({
+    payload: { ...payload, iss: signer.id },
+    embedLongForm: !lookup,
   })
+  const message = scenario === 'unsigned' ? createUnsignedToken({ payload }) : signed
+  if (scenario === 'altered signature') {
+    signed.signature = (signed.signature.startsWith('A') ? 'B' : 'A') + signed.signature.slice(1)
 
-  await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    await expect(verifyToken({ token: signed, keyPurpose: 'write' })).rejects.toMatchObject({
+      data: { reason: 'INVALID_SIGNATURE' },
+    })
+  }
+
+  const event = server.events.once('handlerError')
+  await transports.client.write(message)
   const response = await transports.client.read()
-  expect(response.value?.payload).toMatchObject({
-    code: 'EK04',
-    data: { reason: 'ACCESS_DENIED' },
+  const expired = scenario === 'expired'
+  const expected = expired
+    ? { code: 'EK03', msg: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
+    : { code: 'EK04', msg: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
+  expect(response.value?.payload).toMatchObject(expected)
+  expect(response.value?.payload).not.toHaveProperty('cause')
+  expect(response.value?.payload).toHaveProperty('data', expected.data)
+  expect(await event).toMatchObject({
+    category: 'auth',
+    error: { code: expected.code, data: expected.data },
   })
   expect(handler).not.toHaveBeenCalled()
+  if (
+    lookup ||
+    scenario === 'hook expiry' ||
+    scenario === 'cache expiry' ||
+    scenario === 'signature provider expiry'
+  ) {
+    expect(reject).toHaveBeenCalledOnce()
+  }
 
   await server.dispose()
   await transports.dispose()

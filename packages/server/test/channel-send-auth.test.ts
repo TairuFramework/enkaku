@@ -307,3 +307,36 @@ describe('Channel send authorization', () => {
     await transports.dispose()
   })
 })
+
+test.each(['send', 'abort'] as const)('rejects an expired signed %s with EK03', async (typ) => {
+  const signer = randomIdentity()
+  const handler = vi.fn()
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const server = serve<Protocol>({
+    identity: signer,
+    handlers: { chat: handler },
+    transport: transports.server,
+  })
+  const claims = { rid: 'expired', aud: signer.id, exp: Math.floor(Date.now() / 1000) - 60 }
+  const payload =
+    typ === 'send' ? ({ ...claims, typ, prc: 'chat', val: 'hello' } as const) : { ...claims, typ }
+  const message = await signer.signToken({ payload })
+  const event = server.events.once('handlerError')
+
+  await transports.client.write(message)
+  const response = await transports.client.read()
+  expect(response.value?.payload).toMatchObject({
+    code: 'EK03',
+    msg: 'Token expired',
+    data: { reason: 'TOKEN_EXPIRED' },
+  })
+  expect(response.value?.payload).not.toHaveProperty('cause')
+  expect(await event).toMatchObject({ category: 'auth', messageType: typ, error: { code: 'EK03' } })
+  expect(handler).not.toHaveBeenCalled()
+
+  await server.dispose()
+  await transports.dispose()
+})

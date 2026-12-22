@@ -1,10 +1,12 @@
 import {
   assertNonExpired,
+  CapabilityErrors,
   checkCapability,
   type DelegationChainOptions,
   hasPartsMatch,
 } from '@kokuin/capability'
-import { normalizeDID, type SignedToken } from '@kokuin/token'
+import { normalizeDID, type SignedToken, TokenErrors } from '@kokuin/token'
+import { findCodedErrors } from '@sozai/error'
 
 export type AccessDecision = { verifyDelegation: () => Promise<boolean> }
 
@@ -25,13 +27,19 @@ function createAccessDecision(
       })
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : ''
       if (
-        message.startsWith('Invalid capability') ||
-        message.startsWith('Invalid payload') ||
-        message.startsWith('Invalid token')
-      )
+        findCodedErrors(err).some((item) => item.error === err) &&
+        (CapabilityErrors.is(
+          err,
+          'INVALID_CAPABILITY',
+          'CAPABILITY_EXPIRED',
+          'DENY_SET_UNAVAILABLE',
+        ) ||
+          TokenErrors.is(err, 'INVALID_PAYLOAD', 'INVALID_TOKEN'))
+      ) {
         return false
+      }
+
       throw err
     }
   }

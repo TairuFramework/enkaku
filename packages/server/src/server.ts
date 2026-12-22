@@ -25,7 +25,6 @@ import {
   type SigningIdentity,
   type Token,
   type VerifiedToken,
-  verifyToken,
 } from '@kokuin/token'
 import { DisposeInterruption, Disposer, defer } from '@sozai/async'
 import { formatErrorCode, isErrorObject, toErrorObject } from '@sozai/error'
@@ -55,7 +54,12 @@ import {
   InvalidAudienceError,
   resolveEncryptionPolicy,
 } from './access-control.js'
-import { type CallOpener, verifyCallMessage } from './call-message.js'
+import {
+  type CallOpener,
+  ExpiredMessageTokenError,
+  verifyCallMessage,
+  verifyMessageToken,
+} from './call-message.js'
 import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
 import { type EventMessageOf, handleEvent } from './handlers/event.js'
@@ -222,6 +226,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   type LaterPayload = AbortCallPayload | SendCallPayload<string, unknown>
 
+  function expiredTokenError(error: ExpiredMessageTokenError): HandlerError {
+    return new HandlerError(
+      EnkakuErrors.params('TOKEN_EXPIRED', { message: error.message, cause: error.cause }),
+    )
+  }
+
   async function authenticateLater<P extends LaterPayload>(
     message: ClientMessage<P>,
   ): Promise<SignedToken | undefined> {
@@ -245,12 +255,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
     } catch (cause) {
       if (disposer.signal.aborted) return
-      const error = new HandlerError(
-        EnkakuErrors.params('ACCESS_DENIED', {
-          cause,
-          message: unsigned ? unsignedMessage : 'Access denied',
-        }),
-      )
+      const error =
+        cause instanceof ExpiredMessageTokenError
+          ? expiredTokenError(cause)
+          : new HandlerError(
+              EnkakuErrors.params('ACCESS_DENIED', {
+                cause,
+                message: unsigned ? unsignedMessage : 'Access denied',
+              }),
+            )
       context.send(error.toPayload(rid), { rid })
       emitHandlerError(events, 'auth', error, message.payload)
       return
@@ -852,6 +865,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         }
 
         const redacted = isRedacted(context, message.payload.prc)
+        let expiry: HandlerError | undefined
         let opener: CallOpener
         let decision: AccessDecision
         try {
@@ -864,8 +878,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           opener = { issuer: normalizeDID(token.payload.iss) }
           let verified: VerifiedToken
           try {
-            verified = await verifyToken({
-              keyPurpose: 'write',
+            verified = await verifyMessageToken({
               token,
               cache:
                 authenticated == null
@@ -886,6 +899,11 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               methods: params.methods,
             })
           } catch (cause) {
+            if (cause instanceof ExpiredMessageTokenError) {
+              expiry = expiredTokenError(cause)
+              throw cause
+            }
+
             if (
               message.payload.typ !== 'request' ||
               !isDIDDocumentMissingError(cause) ||
@@ -956,12 +974,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             span.setAttribute(EnkakuAttributeKeys.AUTH_REASON, cause.message)
           }
 
-          const error = new HandlerError(
-            EnkakuErrors.params('ACCESS_DENIED', {
-              cause,
-              message: cause instanceof InvalidAudienceError ? 'Invalid audience' : 'Access denied',
-            }),
-          )
+          const error =
+            expiry ??
+            new HandlerError(
+              EnkakuErrors.params('ACCESS_DENIED', {
+                cause,
+                message:
+                  cause instanceof InvalidAudienceError ? 'Invalid audience' : 'Access denied',
+              }),
+            )
           recordSpanError(span, error, redacted)
           span.end()
 

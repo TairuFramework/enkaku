@@ -1,24 +1,54 @@
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
+  assertTimeClaimsValid,
   type DIDCache,
   type DIDDoc,
   type DIDResolver,
   type MethodRegistry,
   normalizeDID,
   type SignedToken,
+  TokenErrors,
+  type VerifiedToken,
   verifyToken,
 } from '@kokuin/token'
+import { findCodedErrors } from '@sozai/error'
 
 export type CallOpener = { issuer: string; document?: DIDDoc }
 
-export type VerifyCallMessageParams = {
+type VerifyMessageTokenParams = {
   token: SignedToken
-  opener?: CallOpener
   cache: DIDCache
   crypto?: CryptoProvider
   resolver?: DIDResolver
   methods?: MethodRegistry
 }
+
+export class ExpiredMessageTokenError extends Error {}
+
+export async function verifyMessageToken(params: VerifyMessageTokenParams): Promise<VerifiedToken> {
+  const verified = await verifyToken({
+    ...params,
+    keyPurpose: 'write',
+    clockTolerance: Number.POSITIVE_INFINITY,
+  })
+
+  try {
+    assertTimeClaimsValid({ payload: verified.payload })
+  } catch (cause) {
+    if (
+      findCodedErrors(cause).some((item) => item.error === cause) &&
+      TokenErrors.is(cause, 'TOKEN_EXPIRED')
+    ) {
+      throw new ExpiredMessageTokenError('Token expired', { cause })
+    }
+
+    throw cause
+  }
+
+  return verified
+}
+
+export type VerifyCallMessageParams = VerifyMessageTokenParams & { opener?: CallOpener }
 
 export async function verifyCallMessage({
   token,
@@ -30,9 +60,8 @@ export async function verifyCallMessage({
     opener?.document != null && normalizeDID(token.payload.iss) === opener.issuer
       ? opener
       : undefined
-  const { header, payload, signature, data } = await verifyToken({
+  const { header, payload, signature, data } = await verifyMessageToken({
     ...options,
-    keyPurpose: 'write',
     token,
     cache:
       held == null

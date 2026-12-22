@@ -5,6 +5,7 @@ import { type EnkakuErrorReason, EnkakuErrors } from '../src/index.js'
 
 const PUBLIC = {
   HANDLER_FAILED: 'EK01',
+  TOKEN_EXPIRED: 'EK03',
   ACCESS_DENIED: 'EK04',
   CONTROLLER_LIMIT: 'EK07',
   HANDLER_LIMIT: 'EK07',
