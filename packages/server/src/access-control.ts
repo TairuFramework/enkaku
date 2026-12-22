@@ -6,7 +6,6 @@ import {
   hasPartsMatch,
 } from '@kokuin/capability'
 import { normalizeDID, type SignedToken, TokenErrors } from '@kokuin/token'
-import { findCodedErrors } from '@sozai/error'
 
 export type AccessDecision = { verifyDelegation: () => Promise<boolean> }
 
@@ -28,14 +27,13 @@ function createAccessDecision(
       return true
     } catch (err) {
       if (
-        findCodedErrors(err).some((item) => item.error === err) &&
-        (CapabilityErrors.is(
+        CapabilityErrors.isDirect(
           err,
           'INVALID_CAPABILITY',
           'CAPABILITY_EXPIRED',
           'DENY_SET_UNAVAILABLE',
         ) ||
-          TokenErrors.is(err, 'INVALID_PAYLOAD', 'INVALID_TOKEN'))
+        TokenErrors.isDirect(err, 'INVALID_PAYLOAD', 'INVALID_TOKEN')
       ) {
         return false
       }
