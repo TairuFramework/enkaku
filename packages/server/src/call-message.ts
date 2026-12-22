@@ -11,7 +11,6 @@ import {
   type VerifiedToken,
   verifyToken,
 } from '@kokuin/token'
-import { findCodedErrors } from '@sozai/error'
 
 export type CallOpener = { issuer: string; document?: DIDDoc }
 
@@ -35,10 +34,7 @@ export async function verifyMessageToken(params: VerifyMessageTokenParams): Prom
   try {
     assertTimeClaimsValid({ payload: verified.payload })
   } catch (cause) {
-    if (
-      findCodedErrors(cause).some((item) => item.error === cause) &&
-      TokenErrors.is(cause, 'TOKEN_EXPIRED')
-    ) {
+    if (TokenErrors.is(cause, 'TOKEN_EXPIRED')) {
       throw new ExpiredMessageTokenError('Token expired', { cause })
     }
 

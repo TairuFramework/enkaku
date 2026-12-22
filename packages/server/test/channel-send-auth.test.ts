@@ -308,7 +308,12 @@ describe('Channel send authorization', () => {
   })
 })
 
-test.each(['send', 'abort'] as const)('rejects an expired signed %s with EK03', async (typ) => {
+test.each<['send' | 'abort', string, string]>([
+  ['send', 'valid', 'EK03'],
+  ['abort', 'valid', 'EK03'],
+  ['send', 'altered', 'EK04'],
+  ['abort', 'altered', 'EK04'],
+])('expired %s with %s signature returns %s', async (typ, signature, code) => {
   const signer = randomIdentity()
   const handler = vi.fn()
   const transports = new DirectTransports<
@@ -324,17 +329,24 @@ test.each(['send', 'abort'] as const)('rejects an expired signed %s with EK03', 
   const payload =
     typ === 'send' ? ({ ...claims, typ, prc: 'chat', val: 'hello' } as const) : { ...claims, typ }
   const message = await signer.signToken({ payload })
+
+  if (signature === 'altered') {
+    message.signature = (message.signature.startsWith('A') ? 'B' : 'A') + message.signature.slice(1)
+  }
+
   const event = server.events.once('handlerError')
 
   await transports.client.write(message)
   const response = await transports.client.read()
-  expect(response.value?.payload).toMatchObject({
-    code: 'EK03',
-    msg: 'Token expired',
-    data: { reason: 'TOKEN_EXPIRED' },
-  })
+
+  const expected =
+    signature === 'altered'
+      ? { code, data: { reason: 'ACCESS_DENIED' } }
+      : { code, msg: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
+
+  expect(response.value?.payload).toMatchObject(expected)
   expect(response.value?.payload).not.toHaveProperty('cause')
-  expect(await event).toMatchObject({ category: 'auth', messageType: typ, error: { code: 'EK03' } })
+  expect(await event).toMatchObject({ category: 'auth', messageType: typ, error: { code } })
   expect(handler).not.toHaveBeenCalled()
 
   await server.dispose()
