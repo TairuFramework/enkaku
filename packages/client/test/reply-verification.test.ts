@@ -83,6 +83,31 @@ function peerIdentity() {
 }
 
 describe('reply authentication', () => {
+  test('a settlement exception rejects the verified call and releases its ID', async () => {
+    const fixture = setup()
+    const call = fixture.client.request('echo', { id: 'reusable' })
+    const error = new Error('settlement')
+    const spy = vi.spyOn(RequestError, 'fromPayload').mockImplementationOnce(() => {
+      throw error
+    })
+    onTestFinished(() => {
+      spy.mockRestore()
+    })
+    const rejected = expect(call).rejects.toBe(error)
+    await fixture.write(
+      await fixture.signed(await fixture.read(), {
+        typ: 'error',
+        code: 'EK04',
+        msg: 'Denied',
+        data: { reason: 'ACCESS_DENIED' },
+      }),
+    )
+    await rejected
+    const next = fixture.client.request('echo', { id: 'reusable' })
+    await fixture.write(await fixture.signed(await fixture.read()))
+    await expect(next).resolves.toBe('ok')
+  })
+
   test('rejects a malformed error without affecting another request', async () => {
     const fixture = setup()
     const failed = fixture.client.request('echo')

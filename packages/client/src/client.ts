@@ -42,7 +42,7 @@ import {
 import { createRuntime, type Runtime } from '@sozai/runtime'
 import { createPipe, writeTo } from '@sozai/stream'
 
-import { classifyFailure, connectionFailure, toConnectionError } from './connection-error.js'
+import { connectionFailure, toConnectionError } from './connection-error.js'
 import { ConnectionError, RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
 import { completeReplyVerification, peerDocument, verifyServerReply } from './reply-verification.js'
@@ -415,7 +415,7 @@ export class Client<
   #tracer: Tracer
   #transport: ClientTransportOf<Protocol>
   #events: ClientEmitter = new EventEmitter<ClientEvents>()
-  #pendingEvents = new Set<(reason: unknown) => void>()
+  #pendingEvents = new Set<(reason: unknown, openFailed?: boolean) => void>()
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
   #serverID?: string
@@ -487,14 +487,20 @@ export class Client<
   }
 
   #abortControllers(reason?: unknown, transportFailure = false): void {
-    for (const fail of this.#pendingEvents) fail(reason)
+    const openFailed = this.#transport.openFailed
+    if (transportFailure) {
+      for (const fail of this.#pendingEvents) fail(reason, openFailed)
+    }
     for (const [rid, controller] of Object.entries(this.#controllers)) {
       controller.abort(
         transportFailure
-          ? classifyFailure(
-              { cause: reason, rid, handedOff: controller.handedOff },
-              controller.resent ? 'followup' : 'shared',
-            )
+          ? toConnectionError({
+              cause: reason,
+              rid,
+              handedOff: controller.handedOff,
+              openFailed,
+              followup: controller.resent,
+            })
           : reason,
       )
       controller.aborted(controller.abortSignal ?? controller.signal)
@@ -832,7 +838,7 @@ export class Client<
     const onFailure = (cause: unknown) => {
       if (!controller.settled) {
         controller.abort(
-          classifyFailure({ cause, rid, handedOff: controller.handedOff }, 'followup'),
+          toConnectionError({ cause, rid, handedOff: controller.handedOff, followup: true }),
         )
       }
     }
@@ -961,11 +967,14 @@ export class Client<
         if (owner == null || rid == null) return
         owner.writeFailed = true
         if (!owner.settled) {
-          const failure = { cause: error, rid, handedOff: owner.handedOff }
           owner.abort(
-            payload.typ === 'send' || payload.typ === 'abort' || owner.resent
-              ? classifyFailure(failure, 'followup')
-              : toConnectionError(failure),
+            toConnectionError({
+              cause: error,
+              rid,
+              handedOff: owner.handedOff,
+              openFailed: transport.openFailed,
+              followup: payload.typ === 'send' || payload.typ === 'abort' || owner.resent,
+            }),
           )
         }
       },
@@ -1084,13 +1093,9 @@ export class Client<
         }
         const pending = defer<void>()
         let handedOff = false
-        const fail = (cause: unknown) => {
+        const fail = (cause: unknown, openFailed?: boolean) => {
           if (!handedOff && !this.signal.aborted) return
-          pending.reject(
-            this.signal.aborted && !(this.signal.reason instanceof ConnectionError)
-              ? this.signal.reason
-              : connectionFailure(cause, handedOff),
-          )
+          pending.reject(connectionFailure(cause, handedOff && !openFailed))
         }
         this.#pendingEvents.add(fail)
         try {

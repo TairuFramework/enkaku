@@ -1,9 +1,10 @@
 import { isBenignTeardownError } from '@sozai/async'
 
-import { classifyFailure } from './connection-error.js'
+import { connectionFailure, toConnectionError } from './connection-error.js'
+import { ConnectionError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
 
-export type WriteTarget = { write: (message: unknown) => Promise<void> }
+export type WriteTarget = { openFailed?: boolean; write: (message: unknown) => Promise<void> }
 
 export type SafeWriteParams = {
   transport: WriteTarget
@@ -32,12 +33,15 @@ export async function safeWrite(params: SafeWriteParams): Promise<void> {
         reason: 'disposing',
         error: error as Error,
       })
+      if (rid == null && signal.reason instanceof ConnectionError) {
+        throw connectionFailure(signal.reason.cause, !transport.openFailed)
+      }
       return
     }
     await events.emit('writeFailed', { error: error as Error, rid })
     onFailure?.(error as Error)
     if (rid == null) {
-      throw classifyFailure({ cause: error, handedOff: true }, 'initial')
+      throw toConnectionError({ cause: error, handedOff: true, openFailed: transport.openFailed })
     }
   }
 }

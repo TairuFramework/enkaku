@@ -85,6 +85,13 @@ WARNING -- check the outcome before retrying an `EK09` failure. A retry could re
 After a transport failure, `client.signal.reason` reports `CONNECTION_FAILED` if the client closes.
 Each pending call reports its own outcome. Caller abort reasons pass through unchanged.
 
+Pending `sendEvent` calls reject when the transport fails.
+An event reports `CONNECTION_FAILED` if the transport never opened or the client closed from transport loss before handoff.
+After handoff, a shared failure reports `CONNECTION_LOST` unless the transport failed to open.
+An event's own write can report a coded `RequestError` without a request ID.
+During signing, an event can use a replacement transport.
+Deliberate `client.dispose()` leaves pending writes to finish and allows benign teardown errors to resolve.
+
 ## Downstream Kumiai adoption
 
 Forwarding `signReply`, `verifyReply` and the `verifiedServerID` getter through Kumiai wrappers remains downstream work.

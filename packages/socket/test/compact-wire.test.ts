@@ -128,7 +128,10 @@ test('receive path rejects tampered signatures and reports malformed tokens with
     ]) {
       const rejected = server.events.once('handlerError')
       inject(wire)
-      expect(await rejected).toMatchObject({ category: 'auth', error: { code: 'EK02' } })
+      expect(await rejected).toMatchObject({
+        category: 'auth',
+        error: { code: 'EK04', reason: 'ACCESS_DENIED' },
+      })
     }
     expect(handler).not.toHaveBeenCalled()
     inject('a.b.c')

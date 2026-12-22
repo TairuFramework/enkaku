@@ -1,5 +1,5 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
-import { DirectTransports } from '@enkaku/transport'
+import { DirectTransports, Transport } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
 import { isPublicError } from '@sozai/error'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -37,7 +37,7 @@ function setup(signing = false) {
 }
 
 type FailureParams = {
-  failure: 'dispose' | 'readFailure' | 'writeFailure' | 'connectRefused'
+  failure: 'dispose' | 'readFailure' | 'writeFailure'
   sent: boolean
 }
 
@@ -47,8 +47,7 @@ async function failRequest({ failure, sent }: FailureParams) {
   if (sent) await started
   if (failure === 'dispose') await dispose()
   else if (failure === 'readFailure') reading.reject(new Error('read'))
-  else if (failure === 'writeFailure') writing.reject(new Error('write'))
-  else writing.reject(new Error('refused', { cause: { syscall: 'connect' } }))
+  else writing.reject(new Error('write'))
   return result
 }
 
@@ -74,7 +73,6 @@ test.each([
   ['transport disposed after sending', 'dispose', true, 'EK09', 'CONNECTION_LOST'],
   ['read failure after sending', 'readFailure', true, 'EK09', 'CONNECTION_LOST'],
   ['write rejected', 'writeFailure', true, 'EK09', 'CONNECTION_LOST'],
-  ['socket connect refused', 'connectRefused', true, 'EK08', 'CONNECTION_FAILED'],
   ['transport disposed while signing', 'dispose', false, 'EK08', 'CONNECTION_FAILED'],
 ] as const)('%s', async (_name, failure, sent, code, reason) => {
   const error = await failRequest({ failure, sent })
@@ -170,4 +168,74 @@ test('a shared connect failure cannot rule out a previous write', async () => {
   await started
   reading.reject({ syscall: 'connect' })
   await expect(call).rejects.toMatchObject({ reason: 'CONNECTION_LOST' })
+})
+
+test('a shared opening failure belongs to the replaced transport', async () => {
+  const opening = Promise.withResolvers<never>()
+  const transport = new Transport<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>({
+    stream: opening.promise,
+  })
+  const pair = new DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>()
+  const client = new Client<Protocol>({ transport, handleTransportError: () => pair.client })
+  onTestFinished(async () => {
+    await client.dispose()
+    await pair.dispose()
+    await transport.dispose()
+  })
+  const call = client.request('ping')
+  const event = client.sendEvent('notify')
+  opening.reject(new Error('open'))
+  await Promise.all(
+    [call, event].map((result) =>
+      expect(result).rejects.toMatchObject({ reason: 'CONNECTION_FAILED' }),
+    ),
+  )
+})
+
+test('an event keeps its own coded failure', async () => {
+  const { client, writing, started } = setup()
+  const event = client.sendEvent('notify')
+  await started
+  const cause = { code: 'EK04', data: { reason: 'ACCESS_DENIED', detail: 'private' } }
+  writing.reject(cause)
+  await expect(event).rejects.toMatchObject({ name: 'RequestError', ...cause, cause })
+})
+
+test.each(['read', 'write'])('events ignore unrelated codes on %s', async (source) => {
+  const { client, writing, reading, started } = setup()
+  const event = client.sendEvent('notify')
+  await started
+  const data = { reason: 'ACCESS_DENIED' }
+  if (source === 'read') reading.reject({ code: 'EK04', data })
+  else writing.reject({ code: 'EK04', data: { ...data, rid: 'other' } })
+  await expect(event).rejects.toMatchObject({ reason: 'CONNECTION_LOST' })
+})
+
+test('a dropped event rejects during transport loss even while disposal waits', async () => {
+  const { client, writing, reading, started } = setup()
+  const disposing = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  client.events.on('disposing', () => {
+    disposing.resolve()
+    return release.promise
+  })
+  const event = client.sendEvent('notify')
+  await started
+  reading.reject(new Error('read'))
+  await disposing.promise
+  writing.reject(new DOMException('closed', 'AbortError'))
+  try {
+    await expect(event).rejects.toMatchObject({ reason: 'CONNECTION_LOST' })
+  } finally {
+    release.resolve()
+  }
+})
+
+test('deliberate disposal leaves a pending event to finish its write', async () => {
+  const { client, writing, started } = setup()
+  const event = client.sendEvent('notify')
+  await started
+  await client.dispose('shutdown')
+  writing.reject(new DOMException('closed', 'AbortError'))
+  await expect(event).resolves.toBeUndefined()
 })
