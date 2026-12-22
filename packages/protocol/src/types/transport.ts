@@ -7,8 +7,7 @@ import type { ClientPayloadRecordsOf, ServerPayloadRecordsOf } from './payloads.
 import type { ValueOf } from './utils.js'
 
 export type Message<Payload extends Record<string, unknown>> =
-  | SignedToken<SignedPayload & Payload>
-  | UnsignedToken<Payload>
+  SignedToken<SignedPayload & Payload> | UnsignedToken<Payload>
 
 export type ClientMessage<Payload extends UnknownCallPayload = UnknownCallPayload> =
   Message<Payload>

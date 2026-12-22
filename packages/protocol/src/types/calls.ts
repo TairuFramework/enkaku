@@ -68,6 +68,4 @@ export type ResultReplyPayload<Value> = {
 }
 
 export type UnknownReplyPayload =
-  | ErrorReplyPayloadOf<unknown>
-  | ReceiveReplyPayload<unknown>
-  | ResultReplyPayload<unknown>
+  ErrorReplyPayloadOf<unknown> | ReceiveReplyPayload<unknown> | ResultReplyPayload<unknown>

@@ -11,14 +11,10 @@ export type AsyncState<V> = {
 }
 
 export type AsyncWorkflow<V> =
-  | { status: 'loading' }
-  | { status: 'success'; value: V }
-  | { status: 'error'; error: Error }
+  { status: 'loading' } | { status: 'success'; value: V } | { status: 'error'; error: Error }
 
 export type AsyncAction<V> =
-  | { type: 'start' }
-  | { type: 'resolve'; value: V }
-  | { type: 'reject'; error: Error }
+  { type: 'start' } | { type: 'resolve'; value: V } | { type: 'reject'; error: Error }
 
 function asyncReducer<V>(_state: AsyncWorkflow<V>, action: AsyncAction<V>): AsyncWorkflow<V> {
   switch (action.type) {
