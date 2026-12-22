@@ -20,15 +20,26 @@ const calls = {
   event: (client: Client<Protocol>) => client.sendEvent('notify'),
 }
 
-function httpClient(fetch: typeof globalThis.fetch, url = 'http://localhost/rpc') {
-  const client = new Client<Protocol>({ transport: new ClientTransport<Protocol>({ url, fetch }) })
+function httpClient(
+  fetch: typeof globalThis.fetch,
+  { url = 'http://localhost/rpc', redirect }: { url?: string; redirect?: RequestRedirect } = {},
+) {
+  const client = new Client<Protocol>({
+    transport: new ClientTransport<Protocol>({ url, fetch, redirect }),
+  })
   onTestFinished(async () => {
     await client.dispose()
   })
   return client
 }
 
-const refusedError = new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
+function socketError(code: string, syscall: string) {
+  return Object.assign(new Error(code), { code, syscall })
+}
+
+const refused = socketError('ECONNREFUSED', 'connect')
+const refusedError = new TypeError('fetch failed', { cause: refused })
+const resetError = new TypeError('fetch failed', { cause: socketError('ECONNRESET', 'read') })
 const pending = () => new Promise<Response>(() => {})
 
 test('only the refused request is reported as not run', async () => {
@@ -60,18 +71,21 @@ test.each([undefined, 'ETIMEDOUT', 'ECONNABORTED'])(
   },
 )
 
-test.each(['ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])(
-  'connection failure with %s',
-  async (code) => {
-    const client = httpClient(async () => {
-      throw new TypeError('fetch failed', { cause: { cause: { code } } })
-    })
-    await expect(client.request('ping')).rejects.toMatchObject({
-      code: 'EK08',
-      reason: 'CONNECTION_FAILED',
-    })
-  },
-)
+test.each([
+  socketError('ENOTFOUND', 'getaddrinfo'),
+  socketError('EAI_AGAIN', 'getaddrinfo'),
+  socketError('EHOSTUNREACH', 'connect'),
+  socketError('ENETUNREACH', 'connect'),
+  Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+])('connection failure with $code', async (cause) => {
+  const client = httpClient(async () => {
+    throw new TypeError('fetch failed', { cause: new Error('network failure', { cause }) })
+  })
+  await expect(client.request('ping')).rejects.toMatchObject({
+    code: 'EK08',
+    reason: 'CONNECTION_FAILED',
+  })
+})
 
 test('only the channel sees its session refusal', async () => {
   const fetch = vi
@@ -100,7 +114,7 @@ test('a closed port refuses the request', async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   )
-  const client = httpClient(fetch, `http://127.0.0.1:${port}`)
+  const client = httpClient(fetch, { url: `http://127.0.0.1:${port}` })
   await expect(client.request('ping')).rejects.toMatchObject({
     code: 'EK08',
     reason: 'CONNECTION_FAILED',
@@ -112,7 +126,7 @@ test.each(Object.entries(calls))(
   async (_, call) => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))
+      .mockRejectedValueOnce(resetError)
       .mockRejectedValueOnce(refusedError)
     await expect(call(httpClient(fetch))).rejects.toMatchObject({
       code: 'EK09',
@@ -157,4 +171,100 @@ test('socket connect timeout means the request did not run', async () => {
     connect.mockRestore()
     await client.dispose()
   }
+})
+
+for (const status of [409, 401]) {
+  test.each(Object.entries(calls))(
+    `reset then ${status} leaves %s outcome unknown`,
+    async (_, call) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockRejectedValueOnce(resetError)
+        .mockResolvedValueOnce(new Response(null, { status }))
+      await expect(call(httpClient(fetch))).rejects.toMatchObject({
+        code: 'EK09',
+        data: { reason: 'HTTP_OUTCOME_UNKNOWN', status },
+      })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    },
+  )
+}
+
+test.each([409, 499])('initial %i leaves the request outcome unknown', async (status) => {
+  const client = httpClient(async () => new Response(null, { status }))
+  await expect(client.request('ping')).rejects.toMatchObject({
+    code: 'EK09',
+    data: { reason: 'HTTP_OUTCOME_UNKNOWN', status },
+  })
+})
+
+function channelClient(send: typeof globalThis.fetch) {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      new Response(new ReadableStream<Uint8Array>(), {
+        headers: { 'enkaku-session-id': crypto.randomUUID() },
+      }),
+    )
+    .mockImplementationOnce(send)
+    .mockResolvedValue(new Response(null, { status: 204 }))
+  return httpClient(fetch)
+}
+
+test.each([413, 403])(
+  'send answered with %i ends the channel with unknown outcome',
+  async (status) => {
+    const client = channelClient(async () => new Response(null, { status }))
+    const channel = client.createChannel('chat')
+    await channel.send('hello')
+    await expect(channel).rejects.toMatchObject({
+      code: 'EK09',
+      data: { reason: 'HTTP_OUTCOME_UNKNOWN', status },
+    })
+  },
+)
+
+test.each([false, true])(
+  'refused send leaves channel outcome unknown with slow listener %s',
+  async (slow) => {
+    const client = channelClient(async () => {
+      throw refusedError
+    })
+    if (slow)
+      client.events.on('writeFailed', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    const channel = client.createChannel('chat')
+    await channel.send('hello')
+    await expect(channel).rejects.toMatchObject({ code: 'EK09', reason: 'CONNECTION_LOST' })
+  },
+)
+
+test.each(['EHOSTUNREACH', 'ENETUNREACH'])('%s on read leaves outcome unknown', async (code) => {
+  const client = httpClient(async () => {
+    throw new TypeError('fetch failed', { cause: socketError(code, 'read') })
+  })
+  await expect(client.request('ping')).rejects.toMatchObject({ code: 'EK09' })
+})
+
+test.each([
+  ['connect', 'EK08'],
+  ['read', 'EK09'],
+])('aggregate with %s yields %s', async (syscall, code) => {
+  const entry = socketError('ENETUNREACH', syscall)
+  const cause = Object.assign(new AggregateError([refused, entry]), { code: refused.code })
+  const client = httpClient(async () => {
+    throw new TypeError('fetch failed', { cause })
+  })
+  await expect(client.request('ping')).rejects.toMatchObject({ code })
+})
+
+test('following redirects makes a refusal uncertain', async () => {
+  const client = httpClient(
+    async () => {
+      throw refusedError
+    },
+    { redirect: 'follow' },
+  )
+  await expect(client.request('ping')).rejects.toMatchObject({ code: 'EK09' })
 })

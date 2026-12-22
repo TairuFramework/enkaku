@@ -55,7 +55,7 @@ describe('http-fetch event write failures', () => {
 
   test('a network failure still errors the readable', async () => {
     const fetchFn = vi.fn(async () => {
-      throw new Error('ECONNREFUSED')
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED', syscall: 'connect' } })
     })
     const transport = new ClientTransport<Protocol>({
       url: 'http://localhost/',

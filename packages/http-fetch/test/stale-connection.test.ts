@@ -18,7 +18,9 @@ const request = {
 const event = { payload: { typ: 'event', prc: 'test/event' } } as unknown as ClientMessage
 
 function socketFailure(code: string): TypeError {
-  return new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
+  const syscall = code === 'ECONNREFUSED' ? 'connect' : code === 'EPIPE' ? 'write' : 'read'
+  const details = code === 'UND_ERR_SOCKET' ? { code } : { code, syscall }
+  return new TypeError('fetch failed', { cause: Object.assign(new Error(code), details) })
 }
 
 function okResponse(): Response {

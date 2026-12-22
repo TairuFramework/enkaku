@@ -35,10 +35,16 @@ Applications must reconcile uncertain outcomes before repeating operations that 
 
 ## Connection failures
 
-The client reports `EK08` with reason `CONNECTION_FAILED` when the initial fetch fails before sending.
-The transport recognises `ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH` and `UND_ERR_CONNECT_TIMEOUT` in the cause chain.
-Only the affected call receives that classification. Other calls already in flight may have run.
-Fetch failures without those details, including typical browser and React Native failures, produce `EK09` with reason `CONNECTION_LOST`.
+Only the first fetch for a request, stream, channel or event can produce `EK08` with reason `CONNECTION_FAILED`.
+The transport requires proof that no connection opened and that redirect handling excludes `follow`.
+Only the affected call receives this code.
+
+- `ENOTFOUND`, `EAI_AGAIN` and `UND_ERR_CONNECT_TIMEOUT` in the cause chain prove connection failure.
+- `ECONNREFUSED`, `EHOSTUNREACH` and `ENETUNREACH` require `syscall: 'connect'`.
+- An `AggregateError` must contain at least one entry. Every entry must prove connection failure.
+
+Other fetch rejections produce `EK09` with reason `CONNECTION_LOST`.
+These include refused channel sends, refusals with `redirect: 'follow'` and typical browser and React Native failures.
 
 ## Request responses
 
@@ -46,13 +52,17 @@ The transport synthesises an error reply for failed HTTP responses and for a req
 An unverified request rejects with `RequestError`. Its `data` contains `reason` and `status`.
 The exported `HTTPTransportErrors` registry defines these reasons.
 
+A failed status after a peer reset retry or on a channel `send` always gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`.
+The error retains the actual HTTP status in `data.status`. A failed send ends the channel.
+The following table covers other responses.
+
 | HTTP status | Code | Reason |
 | --- | --- | --- |
 | 401 | `EK03` | `HTTP_UNAUTHENTICATED` |
 | 403 | `EK04` | `HTTP_DENIED` |
 | 404 | `EK05` | `HTTP_NOT_FOUND` |
 | 429 | `EK07` | `HTTP_LIMITED` |
-| 408, 204 for requests and failures outside 4xx | `EK09` | `HTTP_OUTCOME_UNKNOWN` |
+| 408, 409, 499, 204 for requests and failures outside 4xx | `EK09` | `HTTP_OUTCOME_UNKNOWN` |
 | Other 4xx | `EK02` | `HTTP_INVALID` |
 
 For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.

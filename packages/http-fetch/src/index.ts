@@ -1,10 +1,5 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
-import type {
-  AnyClientMessageOf,
-  AnyServerMessageOf,
-  ProtocolDefinition,
-  TransportMessage,
-} from '@enkaku/protocol'
+import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { EnkakuErrors } from '@enkaku/protocol'
 import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
 import {
@@ -113,11 +108,17 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     }
   }
 
-  async function sendMessage(
-    msg: AnyClientMessageOf<Protocol> | TransportMessage,
-    headers: Record<string, string>,
-    signal?: AbortSignal,
-  ): Promise<Response> {
+  type SendMessageParams = {
+    msg: AnyClientMessageOf<Protocol>
+    headers: Record<string, string>
+    signal: AbortSignal
+  }
+
+  async function sendMessage({
+    msg,
+    headers,
+    signal,
+  }: SendMessageParams): Promise<{ response: Response; outcomeUnknown: boolean }> {
     const sessionID = headers['enkaku-session-id']
     const span = tracer.startSpan(EnkakuSpanNames.TRANSPORT_HTTP_REQUEST, {
       attributes: {
@@ -147,12 +148,18 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         signal,
       }
       let res: Response
+      let retried = false
       try {
         res = await runtime.fetch(params.url, init)
       } catch (error) {
-        if (signal?.aborted) throw error
+        if (signal.aborted) throw error
         if (!isPeerReset(error)) {
-          if (isConnectionFailure(error)) {
+          const { typ } = msg.payload
+          if (
+            (typ === 'request' || typ === 'channel' || typ === 'stream' || typ === 'event') &&
+            init.redirect !== 'follow' &&
+            isConnectionFailure(error)
+          ) {
             const rid = (msg.payload as { rid?: string }).rid
             throw EnkakuErrors.create('CONNECTION_FAILED', {
               message: 'Transport write failed',
@@ -162,6 +169,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           }
           throw error
         }
+        retried = true
         span.addEvent('retry', { 'error.message': (error as Error).message })
         try {
           res = await runtime.fetch(params.url, init)
@@ -185,7 +193,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       } else {
         span.setStatus({ code: SpanStatusCode.OK })
       }
-      return res
+      return { response: res, outcomeUnknown: retried || msg.payload.typ === 'send' }
     } catch (error) {
       span.setStatus({
         code: SpanStatusCode.ERROR,
@@ -280,9 +288,16 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           accept: 'text/event-stream',
           'content-type': 'application/json',
         }
-        const res = await sendMessage(msg, headers, abortController.signal)
+        const { response: res, outcomeUnknown } = await sendMessage({
+          msg,
+          headers,
+          signal: abortController.signal,
+        })
         if (!res.ok) {
-          throw new ResponseError(res, (msg.payload as { rid?: string }).rid)
+          throw new ResponseError(res, {
+            rid: (msg.payload as { rid?: string }).rid,
+            outcomeUnknown,
+          })
         }
         const sessionID = res.headers.get('enkaku-session-id')
         if (sessionID == null) {
@@ -324,7 +339,11 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       if (sessionID != null) {
         headers['enkaku-session-id'] = sessionID
       }
-      const res = await sendMessage(msg, headers, signal ?? abortController.signal)
+      const { response: res, outcomeUnknown } = await sendMessage({
+        msg,
+        headers,
+        signal: signal ?? abortController.signal,
+      })
       if (cancel?.signal.aborted && !abortController.signal.aborted) {
         return
       }
@@ -333,7 +352,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
           return
         }
         const rid = (msg.payload as { rid?: string }).rid
-        const error = new ResponseError(res)
+        const error = new ResponseError(res, { outcomeUnknown })
         if (rid == null) {
           throw error
         }
