@@ -12,6 +12,13 @@ description: Use when choosing or configuring an Enkaku transport - HTTP, TCP/Un
 
 **Implementations**: `@enkaku/http-fetch`, `@enkaku/http-serve`, `@enkaku/socket`, `@enkaku/node-streams`, `@enkaku/message`, `@enkaku/electron`
 
+## Custom transports
+
+Set the optional `openFailed` property to `true` only if the transport never opened.
+If the transport opened or its state remains uncertain, omit the property or return `false`.
+The client treats `true` as proof that the call did not run (`EK08`).
+After handoff, a connection loss can mean `EK09`. Check the outcome before retrying.
+
 ## Key Patterns
 
 `Client` takes no `protocol` option -- the protocol is a type parameter. `serve()` takes a
@@ -55,6 +62,15 @@ Bun.serve({
 
 **Key points**:
 - HTTP client handles SSE for streams/channels automatically
+- `EK08` with reason `CONNECTION_FAILED` means the call did not run. Socket connection timeouts also produce this error.
+- Only the initial fetch for a request, stream, channel or event can produce `EK08`. Following redirects rules it out.
+- The cause chain must show `ENOTFOUND`, `EAI_AGAIN` or `UND_ERR_CONNECT_TIMEOUT`, or a connect failure.
+- `ECONNREFUSED`, `EHOSTUNREACH` and `ENETUNREACH` require `syscall: 'connect'`. An `AggregateError` requires one or more entries that all prove connection failure.
+- Other fetch rejections give `EK09` with reason `CONNECTION_LOST`, including refused channel sends.
+- HTTP 409 and 499 give `EK09` with reason `HTTP_OUTCOME_UNKNOWN`. Any failed HTTP status gives this error after a peer reset retry or on a channel `send`.
+- A failed status after a followed redirect gives `EK09` with reason `HTTP_OUTCOME_UNKNOWN`. The first server already received the call.
+- The error retains the HTTP status in `data.status`. A failed send ends the channel.
+- WARNING -- check the outcome before retrying an `EK09` failure. The handler may have run even if a retry failed to connect.
 - Server transport manages CORS (including OPTIONS preflight) and session state
 - Any host that speaks `Request` -> `Response` can serve it
 - Request-response uses immediate responses, streams use Server-Sent Events

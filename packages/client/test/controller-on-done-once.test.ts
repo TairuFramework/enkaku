@@ -98,7 +98,12 @@ describe('createController onDone fires at most once', () => {
       await transports.server.write(
         unsignedToken({ payload: { typ: 'error', rid, code: 'boom', msg: 'boom', data: {} } }),
       )
-      await expect(channel).rejects.toMatchObject({ code: 'boom', message: 'boom' })
+      await expect(channel).rejects.toMatchObject({
+        code: 'EK01',
+        reason: 'INVALID_ERROR_REPLY',
+        data: { code: 'boom' },
+        message: 'boom',
+      })
 
       channel.close()
       await new Promise((resolve) => setTimeout(resolve, 50))

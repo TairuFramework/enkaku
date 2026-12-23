@@ -1,7 +1,6 @@
 import {
-  type AnyServerPayloadOf,
   type ClientMessage,
-  ErrorCodes,
+  EnkakuErrors,
   type ProtocolDefinition,
   type RequestPayloadOf,
 } from '@enkaku/protocol'
@@ -34,7 +33,9 @@ export function handleRequest<
 }: HandleRequestParams<Protocol, Procedure>): Error | Promise<void> {
   const handler = ctx.handlers[msg.payload.prc] as unknown as RequestHandler<Protocol, Procedure>
   if (handler == null) {
-    return new Error(`No handler for procedure: ${msg.payload.prc}`)
+    return EnkakuErrors.create('NO_HANDLER', {
+      message: `No handler for procedure: ${msg.payload.prc}`,
+    })
   }
 
   const param = msg.payload.prm
@@ -57,8 +58,10 @@ export function handleRequest<
     issuer,
     procedure: msg.payload.prc,
     sendTimeout: () => {
-      const error = new HandlerError({ code: ErrorCodes.TIMEOUT, message: 'Request timeout' })
-      return ctx.send(error.toPayload(msg.payload.rid) as AnyServerPayloadOf<Protocol>, {
+      const error = new HandlerError(
+        EnkakuErrors.params('HANDLER_TIMEOUT', { message: 'Request timeout' }),
+      )
+      return ctx.send(error.toPayload(msg.payload.rid), {
         rid: msg.payload.rid,
         reply,
       })

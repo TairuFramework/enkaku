@@ -1,6 +1,7 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
+import type { CodedError } from '@sozai/error'
 import { describe, expect, test, vi } from 'vitest'
 
 import { type ProcedureHandlers, serve } from '../src/index.js'
@@ -73,7 +74,7 @@ describe('longLivedProcedures resource limits', () => {
   test('long-lived channels do not consume maxConcurrentHandlers slots', async () => {
     const holdSignals: Array<AbortSignal> = []
     const transports: TestTransports = new DirectTransports()
-    const errorCodes: Array<string> = []
+    const errors: Array<CodedError> = []
     const server = serve<Protocol>({
       requireAuth: false,
       handlers: createHoldHandlers(holdSignals),
@@ -81,7 +82,7 @@ describe('longLivedProcedures resource limits', () => {
       limits: { maxConcurrentHandlers: 1, longLivedProcedures: ['hold'] },
     })
     server.events.on('handlerError', (event) => {
-      errorCodes.push(event.error.code)
+      errors.push(event.error)
     })
 
     await transports.client.write(
@@ -128,7 +129,9 @@ describe('longLivedProcedures resource limits', () => {
       }
     }
     expect(result).toBe('pong')
-    expect(errorCodes).not.toContain('EK04')
+    expect(errors).not.toContainEqual(
+      expect.objectContaining({ code: 'EK07', data: { reason: 'HANDLER_LIMIT' } }),
+    )
 
     await server.dispose()
     await transports.dispose()

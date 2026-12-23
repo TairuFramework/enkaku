@@ -1,10 +1,11 @@
 import {
   assertNonExpired,
+  CapabilityErrors,
   checkCapability,
   type DelegationChainOptions,
   hasPartsMatch,
 } from '@kokuin/capability'
-import { normalizeDID, type SignedToken } from '@kokuin/token'
+import { normalizeDID, type SignedToken, TokenErrors } from '@kokuin/token'
 
 export type AccessDecision = { verifyDelegation: () => Promise<boolean> }
 
@@ -25,13 +26,18 @@ function createAccessDecision(
       })
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : ''
       if (
-        message.startsWith('Invalid capability') ||
-        message.startsWith('Invalid payload') ||
-        message.startsWith('Invalid token')
-      )
+        CapabilityErrors.isDirect(
+          err,
+          'INVALID_CAPABILITY',
+          'CAPABILITY_EXPIRED',
+          'DENY_SET_UNAVAILABLE',
+        ) ||
+        TokenErrors.isDirect(err, 'INVALID_PAYLOAD', 'INVALID_TOKEN')
+      ) {
         return false
+      }
+
       throw err
     }
   }
@@ -141,6 +147,12 @@ async function evaluateProcedureAccess(
   throw new Error('Access denied')
 }
 
+export class InvalidAudienceError extends Error {
+  constructor() {
+    super('Invalid audience')
+  }
+}
+
 export async function checkClientToken(
   serverID: string,
   rules: AccessRules,
@@ -158,7 +170,7 @@ export async function checkClientToken(
 
   if (normalizeDID(payload.iss) === normalizedServerID) {
     if (payload.aud != null && normalizeDID(payload.aud) !== normalizedServerID) {
-      throw new Error('Invalid audience')
+      throw new InvalidAudienceError()
     }
     if (payload.exp != null) {
       assertNonExpired({ payload, atTime: options?.atTime })
@@ -176,7 +188,7 @@ export async function checkClientToken(
   }
 
   if (payload.aud == null || normalizeDID(payload.aud) !== normalizedServerID) {
-    throw new Error('Invalid audience')
+    throw new InvalidAudienceError()
   }
   return evaluateProcedureAccess(
     serverID,

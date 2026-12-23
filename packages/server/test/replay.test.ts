@@ -1,4 +1,4 @@
-import { ErrorCodes } from '@enkaku/protocol'
+import { EnkakuErrors } from '@enkaku/protocol'
 import type { SignedToken } from '@kokuin/token'
 import { toB64U } from '@sozai/codec'
 import { describe, expect, test, vi } from 'vitest'
@@ -281,7 +281,10 @@ describe('checkReplay', () => {
   })
 
   test('REPLAY_DETECTED error code is EK09', () => {
-    expect(ErrorCodes.REPLAY_DETECTED).toBe('EK09')
+    expect(EnkakuErrors.create('REPLAY_DETECTED')).toMatchObject({
+      code: 'EK09',
+      data: { reason: 'REPLAY_DETECTED' },
+    })
   })
 })
 

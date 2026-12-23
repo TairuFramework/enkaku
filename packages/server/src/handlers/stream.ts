@@ -5,6 +5,7 @@ import type {
   ProtocolDefinition,
   StreamPayloadOf,
 } from '@enkaku/protocol'
+import { EnkakuErrors } from '@enkaku/protocol'
 import { getActiveSpan } from '@sozai/otel'
 import { createPipe, writeTo } from '@sozai/stream'
 
@@ -22,7 +23,9 @@ export function handleStream<
 >(ctx: HandlerContext<Protocol>, msg: StreamMessageOf<Protocol, Procedure>): Error | Promise<void> {
   const handler = ctx.handlers[msg.payload.prc] as unknown as StreamHandler<Protocol, Procedure>
   if (handler == null) {
-    return new Error(`No handler for procedure: ${msg.payload.prc}`)
+    return EnkakuErrors.create('NO_HANDLER', {
+      message: `No handler for procedure: ${msg.payload.prc}`,
+    })
   }
 
   const param = msg.payload.prm

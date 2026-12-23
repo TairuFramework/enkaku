@@ -1,5 +1,5 @@
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
-import { ErrorCodes } from '@enkaku/protocol'
+import { EnkakuErrors } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createCapability } from '@kokuin/capability'
 import {
@@ -25,6 +25,7 @@ import {
   type ServerBaseParams,
   serve,
 } from '../src/index.js'
+import { TestErrors } from './error-registry.js'
 
 const protocol = {
   echo: { type: 'request', param: { type: 'string' }, result: { type: 'string' } },
@@ -249,21 +250,22 @@ describe('signed request replies', () => {
   )
 
   test.each([
-    ['denied authorisation', ErrorCodes.ACCESS_DENIED, 'Access denied'],
-    ['wrong audience', ErrorCodes.ACCESS_DENIED, 'Invalid audience'],
-    ['replay', ErrorCodes.REPLAY_DETECTED, 'Replay detected'],
+    ['denied authorisation', 'EK04', 'ACCESS_DENIED', 'Access denied'],
+    ['wrong audience', 'EK04', 'ACCESS_DENIED', 'Invalid audience'],
+    ['replay', 'EK09', 'REPLAY_DETECTED', 'Replay detected'],
     [
       'encryption',
-      ErrorCodes.ENCRYPTION_REQUIRED,
+      'EK02',
+      'ENCRYPTION_REQUIRED',
       'Encryption required but message is not encrypted',
     ],
-    ['invocation rejection', 'CUSTOM_DENIED', 'Custom denial'],
-    ['unexpected invocation throw', ErrorCodes.HANDLER_ERROR, 'Invocation hook failed'],
-    ['controller limit', ErrorCodes.CONTROLLER_LIMIT, 'Server controller limit reached'],
-    ['handler limit', ErrorCodes.HANDLER_LIMIT, 'Server handler limit reached'],
-    ['missing handler', ErrorCodes.HANDLER_ERROR, 'No handler for procedure: echo'],
-    ['handler throw', ErrorCodes.HANDLER_ERROR, 'Original handler failure'],
-  ])('signs post-verification failures: %s', async (trigger, code, msg) => {
+    ['invocation rejection', 'KB04', 'SECRET', 'Custom denial'],
+    ['unexpected invocation throw', 'EK01', 'HANDLER_FAILED', 'Invocation hook failed'],
+    ['controller limit', 'EK07', 'CONTROLLER_LIMIT', 'Server controller limit reached'],
+    ['handler limit', 'EK07', 'HANDLER_LIMIT', 'Server handler limit reached'],
+    ['missing handler', 'EK11', 'NO_HANDLER', 'No handler for procedure: echo'],
+    ['handler throw', 'EK01', 'HANDLER_FAILED', 'Original handler failure'],
+  ])('signs post-verification failures: %s', async (trigger, code, reason, msg) => {
     const fixture = setup({
       ...(trigger === 'denied authorisation' ? { accessRules: {} } : {}),
       ...(trigger === 'encryption' ? { encryptionPolicy: 'required' } : {}),
@@ -274,11 +276,12 @@ describe('signed request replies', () => {
         ? {
             handlers: {
               echo: () => {
-                throw new HandlerError({
-                  code: ErrorCodes.HANDLER_ERROR,
-                  message: msg,
-                  data: { original: true },
-                })
+                throw new HandlerError(
+                  EnkakuErrors.params('HANDLER_FAILED', {
+                    message: msg,
+                    data: { original: true },
+                  }),
+                )
               },
             },
           }
@@ -287,7 +290,9 @@ describe('signed request replies', () => {
         ? {
             onInvocation: () => {
               throw trigger === 'invocation rejection'
-                ? new InvocationRejectedError({ code, message: msg })
+                ? new InvocationRejectedError({
+                    error: TestErrors.create('SECRET', { message: msg }),
+                  })
                 : new Error('Private details')
             },
           }
@@ -308,7 +313,7 @@ describe('signed request replies', () => {
         typ: 'error',
         code,
         msg,
-        data: trigger === 'handler throw' ? { original: true } : {},
+        data: trigger === 'handler throw' ? { reason, original: true } : { reason },
       },
     })
   })
@@ -333,7 +338,12 @@ describe('signed request replies', () => {
       await assertSigned({
         token: await fixture.read(),
         issuer: fixture.identity.id,
-        payload: { typ: 'error', code: ErrorCodes.TIMEOUT, msg: 'Request timeout', data: {} },
+        payload: {
+          typ: 'error',
+          code: 'EK09',
+          data: { reason: 'HANDLER_TIMEOUT' },
+          msg: 'Request timeout',
+        },
       })
     } finally {
       release.resolve('finished')
@@ -474,7 +484,10 @@ describe('signed request replies', () => {
           payload: { typ: 'request', prc: 'echo', rid: 'collision', prm: 42 },
         }),
       )
-      expect((await invalid).message).toMatchObject({ payload: { rid: 'collision' } })
+      expect(await invalid).toMatchObject({
+        message: { payload: { rid: 'collision' } },
+        error: { code: 'EK02', data: { reason: 'INVALID_MESSAGE' } },
+      })
       release.resolve()
       await assertSigned({
         token: await fixture.read(),
@@ -518,9 +531,9 @@ describe('signed request replies', () => {
         issuer: fixture.identity.id,
         payload: {
           typ: 'error',
-          code: ErrorCodes.REQUEST_ABORTED,
+          code: 'EK10',
+          data: { reason: 'REQUEST_ABORTED' },
           msg: 'Request aborted',
-          data: {},
         },
       })
     } finally {
@@ -621,12 +634,12 @@ describe('unsigned reply regression guards', () => {
       await fixture.write(token)
       const reply = await fixture.read()
       assertUnsigned(reply)
-      expect(reply.payload.code).toBe(
+      expect(reply.payload).toMatchObject(
         trigger === 'schema'
-          ? ErrorCodes.INVALID_MESSAGE
+          ? { code: 'EK02', data: { reason: 'INVALID_MESSAGE' } }
           : trigger === 'size'
-            ? ErrorCodes.MESSAGE_TOO_LARGE
-            : ErrorCodes.ACCESS_DENIED,
+            ? { code: 'EK02', data: { reason: 'MESSAGE_TOO_LARGE' } }
+            : { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
       )
     },
   )
@@ -686,8 +699,10 @@ describe('unsigned reply regression guards', () => {
         }
         const failure = fixture.server.events.once('handlerError')
         await fixture.write(abort)
-        expect((await failure).error.code).toBe(
-          trigger === 'replayed' ? ErrorCodes.REPLAY_DETECTED : ErrorCodes.ACCESS_DENIED,
+        expect((await failure).error).toMatchObject(
+          trigger === 'replayed'
+            ? { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }
+            : { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
         )
         release.resolve('finished')
         await assertSigned({
@@ -719,7 +734,9 @@ describe('unsigned reply regression guards', () => {
             ...(failure
               ? {
                   onInvocation: () => {
-                    throw new InvocationRejectedError({ code: 'DENIED', message: 'Denied' })
+                    throw new InvocationRejectedError({
+                      error: TestErrors.create('SECRET', { message: 'Denied' }),
+                    })
                   },
                 }
               : {}),

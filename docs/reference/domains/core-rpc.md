@@ -257,15 +257,6 @@ const myProtocol = {
       type: 'object',
       properties: { token: { type: 'string' } },
     },
-    error: {
-      type: 'object',
-      properties: {
-        code: { type: 'string', enum: ['INVALID_CREDENTIALS', 'ACCOUNT_LOCKED'] },
-        message: { type: 'string' },
-      },
-      required: ['code', 'message'],
-      additionalProperties: false,
-    },
   },
 } as const satisfies ProtocolDefinition
 
@@ -278,7 +269,6 @@ type MyProtocol = typeof myProtocol
 - `satisfies ProtocolDefinition` validates structure without widening types
 - JSON Schema `additionalProperties: false` prevents extra fields
 - `required` array specifies mandatory fields
-- Custom error schemas allow specific error codes per procedure
 - Omitting `param` makes it optional in client calls
 
 **Type extraction**:
@@ -318,12 +308,11 @@ try {
   })
 } catch (err) {
   if (err instanceof RequestError) {
-    // Server returned an error response
-    console.log('Error code:', err.code) // 'INVALID_CREDENTIALS'
+    console.log('Error code:', err.code)
+    console.log('Error reason:', err.reason)
     console.log('Error message:', err.message)
-    console.log('Error data:', err.data) // Custom error data if provided
+    console.log('Error data:', err.data)
   } else {
-    // Network error, timeout, or other failure
     console.error('Request failed:', err)
   }
 }
@@ -365,7 +354,23 @@ client.disposed.then(() => {
 ```
 
 **Key points**:
-- `RequestError` indicates server returned error response
+- For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
+- The caller receives its code, message and data. The cause stays on the server.
+- All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
+- `EK08` means the call did not run. `EK09` means check before retrying.
+- `EK02` means the server refused the message. Do not repeat it unchanged.
+  With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+  An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+- Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+  After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+  When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
+  An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
+- Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
+- A new client call generates a fresh `jti` and can run the handler again.
+- With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
+- `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
+- `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
+- Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.
 - Cancellation surfaces as the signal's abort _reason_, not as an `AbortSignal` instance
 - `handleTransportError` enables reconnection: return a replacement transport to adopt it,
   return nothing to abort the client. Its sibling `handleTransportDisposed` does the same when
@@ -534,9 +539,7 @@ server.events.on('handlerError', ({ error, payload, category, messageType }) => 
 - Providing `protocol` enables JSON Schema validation. Without it the server logs that
   validation is disabled and dispatches unvalidated
 - Invalid messages trigger `invalidMessage` event and are rejected before any handler runs
-- Handler errors trigger `handlerError` event. Its payload is `{ error, payload, category,
-  messageType }` -- there is no `rid` on this event; `rid` appears on `handlerStart`,
-  `handlerEnd`, `handlerAbort`, and `handlerTimeout`
+- The `handlerError` event carries a local `CodedError` in `error`, alongside `payload`, `category` and `messageType`.
 - Events allow custom logging/monitoring
 
 ### Pattern: Using Standalone for Testing
@@ -1356,7 +1359,7 @@ const protocol = {
 
 ### Issue: Handler Never Called
 
-**Symptoms**: Client request hangs, server handler doesn't execute
+**Symptoms**: The server does not run the handler
 
 **Causes**:
 - Handler not registered for procedure
@@ -1409,8 +1412,7 @@ const server = serve<MyProtocol>({
 })
 ```
 
-An unhandled procedure does not produce an error reply: the server emits `handlerError` and
-sends nothing, so the client call simply never settles. That is the hang.
+An authorised request without a handler rejects with `RequestError` code `EK11` and reason `NO_HANDLER`.
 
 ### Issue: Stream Not Receiving Data
 
@@ -1470,7 +1472,6 @@ for await (const data of stream.readable) {
 
 **Causes**:
 - Handler never settles -- the result reply is only sent once the handler's promise resolves
-- No handler registered for the procedure: the server emits `handlerError` and sends no reply
 
 **Solutions**:
 ```typescript
@@ -1522,8 +1523,9 @@ server.events.on('handlerError', ({ error, payload }) => {
 - Abandoned calls that are never closed or aborted
 - Not disposing client/server
 
-Note the server bounds its own exposure: live controllers and concurrent handlers are capped by
-`ResourceLimits` (`EK03`/`EK04`), and expired controllers are evicted on timeout (`EK05`).
+The server caps live controllers and concurrent handlers through `ResourceLimits`.
+It returns `EK07` with reason `CONTROLLER_LIMIT` or `HANDLER_LIMIT`.
+When a controller expires, the server removes it and returns `EK09` with reason `HANDLER_TIMEOUT`.
 
 **Solutions**:
 ```typescript
@@ -1582,10 +1584,8 @@ const server = new Server<MyProtocol>({
 **Symptoms**: Calls that used to work start failing after a protocol update
 
 **What actually happens**: there is no protocol negotiation or versioning in Enkaku. The
-`protocol` server param drives one thing -- message validation. A client sending a message the
-server's protocol rejects gets an `EK08` (`INVALID_MESSAGE`) error reply, and the server emits
-`invalidMessage`. A procedure the server has no handler for produces no reply at all, so the
-call hangs (see _Handler Never Called_).
+`protocol` server param drives one thing -- message validation. The server emits `invalidMessage` for invalid messages and answers invalid calls with `EK02` and reason `INVALID_MESSAGE`.
+If an authorised call passes validation but lacks a handler, the server returns `EK11` with reason `NO_HANDLER`.
 
 **Causes**:
 - Client and server built against different protocol definitions

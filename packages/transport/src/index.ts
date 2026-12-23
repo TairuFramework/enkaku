@@ -14,15 +14,16 @@ export type TransportEvents = {
   requestAborted: { rid: string; reason?: unknown }
 }
 
-export type TransportType<R, W> = Disposer & {
-  [Symbol.asyncIterator](): AsyncIterator<R, R | null>
-  get events(): EventEmitter<TransportEvents>
-  getWritable: () => WritableStream<W>
-  holdMessage?(message: unknown): (() => void) | undefined
-  getMessageContext?(message: unknown): unknown
-  read: () => Promise<ReadableStreamReadResult<R>>
-  write: (value: W) => Promise<void>
-}
+export type TransportType<R, W> = Disposer &
+  Partial<{ get openFailed(): boolean }> & {
+    [Symbol.asyncIterator](): AsyncIterator<R, R | null>
+    get events(): EventEmitter<TransportEvents>
+    getWritable: () => WritableStream<W>
+    holdMessage?(message: unknown): (() => void) | undefined
+    getMessageContext?(message: unknown): unknown
+    read: () => Promise<ReadableStreamReadResult<R>>
+    write: (value: W) => Promise<void>
+  }
 
 export type TransportParams<R, W> = {
   signal?: AbortSignal
@@ -31,6 +32,7 @@ export type TransportParams<R, W> = {
 
 export class Transport<R, W> extends Disposer implements TransportType<R, W> {
   #events: EventEmitter<TransportEvents>
+  #openFailed = false
   #params: TransportParams<R, W>
   /** @internal */
   _reader: Promise<ReadableStreamDefaultReader<R>> | undefined
@@ -57,16 +59,27 @@ export class Transport<R, W> extends Disposer implements TransportType<R, W> {
     this.#params = params
   }
 
+  get openFailed(): boolean {
+    return this.#openFailed
+  }
+
   get events(): EventEmitter<TransportEvents> {
     return this.#events
   }
 
+  async #openStream(): Promise<ReadableWritablePair<R, W>> {
+    const { stream } = this.#params
+    try {
+      return await (typeof stream === 'function' ? stream() : stream)
+    } catch (error) {
+      this.#openFailed = true
+      throw error
+    }
+  }
+
   /** @internal */
   _getStream(): Promise<ReadableWritablePair<R, W>> {
-    if (this._stream == null) {
-      const { stream } = this.#params
-      this._stream = Promise.resolve(typeof stream === 'function' ? stream() : stream)
-    }
+    this._stream ??= this.#openStream()
     return this._stream
   }
 

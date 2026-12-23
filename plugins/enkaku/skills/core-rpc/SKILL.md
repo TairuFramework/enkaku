@@ -18,6 +18,24 @@ description: Use when working on Enkaku protocol definitions, client/server setu
 
 ## Key Patterns
 
+For calls with a reply, the server forwards an explicit `HandlerError` or a public coded error from a local registry.
+The caller receives its code, message and data. The cause stays on the server.
+All other handler exceptions, including rethrown peer errors, reach the caller as `EK01 HANDLER_FAILED` with the message `Handler execution failed`.
+
+`EK08` means the call did not run. `EK09` means check before retrying.
+
+`EK02` means the server refused the message. Do not repeat it unchanged.
+With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+
+Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
+Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
+A new client call generates a fresh `jti` and can run the handler again.
+When `verifyReply` checks an unsigned failure reply, the client reports `EK09 REPLY_UNSIGNED`.
+
 ### Pattern 1: Defining a Protocol
 
 ```typescript
@@ -126,7 +144,9 @@ await client.dispose()
 - TypeScript infers param and result types from protocol
 - Request returns `Promise<Result>` with abort support
 - Streams return `StreamCall` with readable stream and result promise
-- Client handles message routing and error handling automatically
+- `RequestError` covers private peer errors, connection failures and timeouts.
+- `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
+- `ServerAuthenticationError` uses `EK09`. Its reason identifies the failed reply check.
 - `omitSignedData: true` omits duplicate signed text on all outgoing signed messages (default false).
   Receivers rebuild canonical JSON; custom signers and other-language peers must match that encoding
   or retain `data`. Nested capabilities and the original signed token are preserved.
@@ -391,5 +411,4 @@ const server = serve<Protocol>({
 
 For complete API documentation, advanced patterns, and troubleshooting: `docs/reference/domains/core-rpc.md`
 
-For replay protection — the server-side dedup layer, the `ReplayCache` interface, and the
-`EK09` (`REPLAY_DETECTED`) error: `docs/reference/domains/replay-protection.md`
+See `docs/reference/domains/replay-protection.md` for `ReplayCache`, `EK09 REPLAY_DETECTED` and `EK02 INVALID_MESSAGE_TIME`.

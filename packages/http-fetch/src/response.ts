@@ -1,4 +1,4 @@
-import { HTTPClientError, readResponseBytes } from '@sozai/http-client'
+import { HTTPClientErrors, readResponseBytes } from '@sozai/http-client'
 
 export type ResponseLimitErrorParams = {
   kind: 'response' | 'event'
@@ -63,7 +63,7 @@ export async function readResponseJSON(response: Response, maxBytes: number): Pr
   try {
     bytes = await readResponseBytes({ response, maxBytes })
   } catch (cause) {
-    if (cause instanceof HTTPClientError && cause.code === 'RESPONSE_TOO_LARGE') {
+    if (HTTPClientErrors.is(cause, 'RESPONSE_TOO_LARGE')) {
       // biome-ignore lint/style/useErrorCause: The named constructor params preserve cause.
       throw new ResponseLimitError({ kind: 'response', maxBytes, cause })
     }

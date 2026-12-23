@@ -1,9 +1,4 @@
-import {
-  type AnyClientMessageOf,
-  type AnyServerMessageOf,
-  ErrorCodes,
-  type ProtocolDefinition,
-} from '@enkaku/protocol'
+import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
@@ -78,7 +73,7 @@ describe('requestAborted releases the handler slot exactly once', () => {
     expect(started).toEqual(['K', 'A', 'B'])
     expect(limitErrors).toHaveBeenCalledTimes(1)
     const [limitEvent] = limitErrors.mock.calls[0] as [{ error: { code: string; message: string } }]
-    expect(limitEvent.error.code).toBe(ErrorCodes.HANDLER_LIMIT)
+    expect(limitEvent.error).toMatchObject({ code: 'EK07', data: { reason: 'HANDLER_LIMIT' } })
     expect(limitEvent.error.message).toBe('Server handler limit reached')
 
     resolvers.get('K')?.()

@@ -1,7 +1,7 @@
 import { Client } from '@enkaku/client'
 import { ClientTransport, type FetchFunction } from '@enkaku/http-fetch'
 import { ServerTransport } from '@enkaku/http-serve'
-import { type AnyClientMessageOf, type AnyServerMessageOf, ErrorCodes } from '@enkaku/protocol'
+import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { type ProcedureHandlers, Server } from '@enkaku/server'
 import { DirectTransports, type TransportType } from '@enkaku/transport'
 import { createCapability } from '@kokuin/capability'
@@ -160,7 +160,13 @@ function short(message: Token) {
 
 function refusal(rid: string): ServerMessage {
   return createUnsignedToken({
-    payload: { typ: 'error', rid, code: 'EK15', data: {}, msg: 'Missing document' },
+    payload: {
+      typ: 'error',
+      rid,
+      code: 'EK06',
+      data: { reason: 'DOCUMENT_MISSING' },
+      msg: 'Missing document',
+    },
   })
 }
 
@@ -197,7 +203,7 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     clear()
     await expect(echo('second')).resolves.toBe('second')
     expect(requests.map(short)).toEqual([false, true, false])
-    expect(replies[1].payload.code).toBe('EK15')
+    expect(replies[1].payload.code).toBe('EK06')
     expect(calls).toEqual(['first', 'second'])
     expect(error).not.toHaveBeenCalled()
   })
@@ -257,9 +263,12 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
         return next
       }
       await warm()
-      await expect(echo('target')).rejects.toMatchObject({ code: ErrorCodes.REPLAY_DETECTED })
+      await expect(echo('target')).rejects.toMatchObject({
+        code: 'EK09',
+        reason: 'REPLAY_DETECTED',
+      })
       expect(requests.slice(2).map(short)).toEqual([true, false])
-      if (mode === 'replayed request') expect(replies[3].payload.code).toBe('EK15')
+      if (mode === 'replayed request') expect(replies[3].payload.code).toBe('EK06')
       expect(calls).toEqual(['first', 'second', 'target'])
     },
   )
@@ -297,10 +306,14 @@ describe.each(['direct', 'HTTP'] as const)('identity documents over %s', (kind) 
     injected.resolve(refusal(call.id))
     try {
       if (kind === 'HTTP') {
-        await expect(call).rejects.toMatchObject({ code: ErrorCodes.REPLY_UNSIGNED })
+        await expect(call).rejects.toMatchObject({
+          name: 'RequestError',
+          code: 'EK09',
+          data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 409 },
+        })
       } else {
         expect(await failure).toMatchObject({
-          error: { code: ErrorCodes.REPLAY_DETECTED },
+          error: { code: 'EK09', data: { reason: 'REPLAY_DETECTED' } },
           payload: { rid: call.id },
         })
       }
@@ -403,9 +416,9 @@ test('a missing capability issuer is denied without resending', async () => {
     delegate: true,
   })
   const get = vi.spyOn(cache, 'get')
-  await expect(echo('delegated')).rejects.toMatchObject({ code: 'EK02' })
+  await expect(echo('delegated')).rejects.toMatchObject({ code: 'EK04', reason: 'ACCESS_DENIED' })
   expect(get).toHaveBeenCalledWith(subject)
-  expect(replies[0].payload.code).toBe('EK02')
+  expect(replies[0].payload.code).toBe('EK04')
   expect(requests).toHaveLength(1)
   expect(calls).toEqual([])
 })
@@ -426,7 +439,7 @@ test('a late abort of the refused HTTP request leaves its resend intact', async 
   original.abort()
   pending.release.resolve('completed')
   await expect(call).resolves.toBe('completed')
-  expect(replies[2].payload.code).toBe('EK15')
+  expect(replies[2].payload.code).toBe('EK06')
   expect(attempts).toBe(4)
 })
 
@@ -437,5 +450,5 @@ test('recovers 20 concurrent HTTP requests independently after eviction', async 
   const values = Array.from({ length: 20 }, (_, i) => String(i))
   expect(await Promise.all(values.map(echo))).toEqual(values)
   expect(calls.slice(2).sort()).toEqual([...values].sort())
-  expect(replies.filter(({ payload }) => payload.code === 'EK15')).toHaveLength(20)
+  expect(replies.filter(({ payload }) => payload.code === 'EK06')).toHaveLength(20)
 })

@@ -44,20 +44,36 @@ It verifies the reply signature, compares normalised server DIDs, and requires `
 An active request ID cannot be reused when either call requires verification.
 Unselected calls retain their ordinary behaviour.
 
-The exported `ServerAuthenticationError` extends `Error` and exposes these `code` values:
+`ServerAuthenticationError` extends `CodedError` and uses `EK09`.
+`ServerAuthenticationReason` from `@enkaku/client` covers four reasons.
 
-| Code | Constant | Meaning |
+| Code | Reason | Meaning |
 | --- | --- | --- |
-| `EK11` | `ErrorCodes.REPLY_UNSIGNED` | The reply has no signed envelope, including transport-synthesised HTTP failures |
-| `EK12` | `ErrorCodes.REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
-| `EK13` | `ErrorCodes.REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
-| `EK14` | `ErrorCodes.REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
+| `EK09` | `REPLY_UNSIGNED` | The server reply has no signed envelope |
+| `EK09` | `REPLY_INVALID_SIGNATURE` | Signature verification or identity resolution failed |
+| `EK09` | `REPLY_IDENTITY_MISMATCH` | The verified signer differs from the configured server identity |
+| `EK09` | `REPLY_UNBOUND` | The reply's `req` is missing or differs from the request challenge |
 
 The error exposes `expected` and `actual` DIDs where known, and `cause` for verification failures.
-`ServerAuthenticationErrorCode` from `@enkaku/protocol` is the code union.
 `ServerAuthenticationErrorParams` describes its constructor options.
 Authentication failures reject the selected request without closing the transport or failing other requests.
-A verified error reply retains its original `RequestError` code, message and data.
+A valid error reply becomes a private `RequestError` with the original code, message and data.
+An invalid code or missing reason produces `EK01` with reason `INVALID_ERROR_REPLY`.
+The original code remains in `data.code`.
+
+`EK08` means the call did not run. `EK09` means check before retrying.
+
+`EK02` means the server refused the message. Do not repeat it unchanged.
+With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+
+Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
+Replay checks report `EK09 REPLAY_DETECTED` for a duplicate. The first copy may have run.
+A new client call generates a fresh `jti` and can run the handler again.
+With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 
 `client.verifiedServerID` starts as `undefined` and becomes the normalised server DID after a verified result or error.
 It updates before the request settles and clears whenever the transport is replaced, including reconnection.
@@ -66,6 +82,31 @@ Stale verification outcomes cannot update it or settle a newer call.
 Verification proves possession of the expected signing key, with a reply bound to this request.
 It provides no confidentiality and cannot detect a live relay forwarding requests and authentic replies.
 Servers sharing one signing identity remain indistinguishable.
+
+## Request failures
+
+`RequestError` extends `CodedError`. Its `toJSON()` returns the code, message and data.
+Both `ConnectionError` and `RequestTimeoutError` extend `RequestError`.
+
+| Code | Reason | Meaning |
+| --- | --- | --- |
+| `EK08` | `CONNECTION_FAILED` | The call did not run. |
+| `EK09` | `CONNECTION_LOST` | The transport received the call and the handler may have run. |
+| `EK09` | `REQUEST_TIMEOUT` | The deadline expired. Data includes `procedure` and `timeoutMs`. |
+| `EK10` | `CLIENT_CLOSED` | The client had already closed before the write. |
+
+WARNING -- check the outcome before retrying an `EK09` failure. A retry could repeat a write.
+After a transport failure, `client.signal.reason` reports `CONNECTION_FAILED` if the client closes.
+Each pending call reports its own outcome. Caller abort reasons pass through unchanged.
+
+Pending `sendEvent` calls reject when the transport fails.
+An event reports `CONNECTION_FAILED` if the transport never opened or the client closed from transport loss before handoff.
+After handoff, a shared failure reports `CONNECTION_LOST` unless the transport failed to open.
+An event's own write can report a coded `RequestError` without a request ID.
+Both `handleTransportError` and `handleTransportDisposed` can return a replacement transport.
+After handoff, replacement can reject a pending event with `EK09` before its own write error arrives.
+During signing, an event can use a replacement transport.
+Deliberate `client.dispose()` leaves pending writes to finish and allows benign teardown errors to resolve.
 
 ## Downstream Kumiai adoption
 

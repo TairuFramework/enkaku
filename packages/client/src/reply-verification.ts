@@ -1,4 +1,4 @@
-import { ErrorCodes, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
+import { getTransportFailure, type ServerMessage, type UnknownReplyPayload } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
   type DIDDoc,
@@ -12,11 +12,11 @@ import {
   verifyToken,
 } from '@kokuin/token'
 
-import { ServerAuthenticationError } from './error.js'
+import { RequestError, ServerAuthenticationError } from './error.js'
 
 export type ReplyVerificationOutcome =
   | { verified: true; serverID: string; payload: UnknownReplyPayload; document?: DIDDoc }
-  | { verified: false; error: ServerAuthenticationError }
+  | { verified: false; error: ServerAuthenticationError | RequestError }
 
 export type VerifyServerReplyParams = {
   message: ServerMessage
@@ -37,10 +37,13 @@ export async function verifyServerReply({
   crypto,
   document,
 }: VerifyServerReplyParams): Promise<ReplyVerificationOutcome> {
+  const failure = getTransportFailure(message)
+  if (failure != null) return { verified: false, error: RequestError.fromPayload(failure) }
+
   if (!isSignedToken(message)) {
     return {
       verified: false,
-      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNSIGNED }),
+      error: new ServerAuthenticationError({ reason: 'REPLY_UNSIGNED' }),
     }
   }
 
@@ -64,7 +67,7 @@ export async function verifyServerReply({
       return {
         verified: false,
         error: new ServerAuthenticationError({
-          code: ErrorCodes.REPLY_IDENTITY_MISMATCH,
+          reason: 'REPLY_IDENTITY_MISMATCH',
           expected,
           actual,
         }),
@@ -79,7 +82,7 @@ export async function verifyServerReply({
     ) {
       return {
         verified: false,
-        error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_UNBOUND }),
+        error: new ServerAuthenticationError({ reason: 'REPLY_UNBOUND' }),
       }
     }
 
@@ -93,7 +96,7 @@ export async function verifyServerReply({
   } catch (cause) {
     return {
       verified: false,
-      error: new ServerAuthenticationError({ code: ErrorCodes.REPLY_INVALID_SIGNATURE, cause }),
+      error: new ServerAuthenticationError({ reason: 'REPLY_INVALID_SIGNATURE', cause }),
     }
   }
 }
@@ -102,7 +105,7 @@ export type CompleteReplyVerificationParams = {
   outcome: Promise<ReplyVerificationOutcome>
   isCurrent: (outcome: ReplyVerificationOutcome) => boolean
   onVerified: (outcome: Extract<ReplyVerificationOutcome, { verified: true }>) => void
-  onFailure: (error: ServerAuthenticationError) => void
+  onFailure: (error: ServerAuthenticationError | RequestError) => void
 }
 
 export async function completeReplyVerification({

@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Client } from '@enkaku/client'
 import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
-import { ErrorCodes } from '@enkaku/protocol'
 import { serve } from '@enkaku/server'
 import { Transport } from '@enkaku/transport'
 import {
@@ -171,7 +170,10 @@ test('receive path rejects tampered signatures and reports malformed tokens with
     ]) {
       const rejected = server.events.once('handlerError')
       inject(wire)
-      expect(await rejected).toMatchObject({ category: 'auth', error: { code: 'EK02' } })
+      expect(await rejected).toMatchObject({
+        category: 'auth',
+        error: { code: 'EK04', reason: 'ACCESS_DENIED' },
+      })
     }
     expect(handler).not.toHaveBeenCalled()
     inject('a.b.c')
@@ -244,7 +246,8 @@ test.each(['header', 'payload', 'signature', 'malformed', 'non-object'] as const
         })
       } else {
         await expect(client.request('echo')).rejects.toMatchObject({
-          code: ErrorCodes.REPLY_INVALID_SIGNATURE,
+          code: 'EK09',
+          reason: 'REPLY_INVALID_SIGNATURE',
         })
         expect(client.verifiedServerID).toBeUndefined()
       }

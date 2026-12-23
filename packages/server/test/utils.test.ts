@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { HandlerError } from '../src/error.js'
 import type { HandlerContext, ServerEvents } from '../src/types.js'
 import { executeHandler } from '../src/utils.js'
+import { TestErrors } from './error-registry.js'
 
 const protocol = {
   test: {
@@ -25,7 +26,7 @@ describe('executeHandler()', () => {
   const payload = { typ: 'request', rid: '1', prc: 'test', prm: { test: true } } as const
 
   test('sends an error response and emits in case of error', async () => {
-    const error = new HandlerError({ code: 'TEST123', message: 'Request failed' })
+    const error = new HandlerError(TestErrors.params('STALE', { message: 'Request failed' }))
     const controllers = { '1': new AbortController() }
     const events = new EventEmitter<ServerEvents>()
     const handler = vi.fn(() => {
@@ -54,7 +55,7 @@ describe('executeHandler()', () => {
         typ: 'error',
         rid: '1',
         code: error.code,
-        data: {},
+        data: { reason: 'STALE' },
         msg: 'Request failed',
       },
       { rid: '1' },
@@ -65,7 +66,7 @@ describe('executeHandler()', () => {
     expect(emittedError.payload).toEqual(payload)
     expect(emittedError).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'TEST123' }),
+        error: expect.objectContaining({ code: 'KB06', data: { reason: 'STALE' } }),
         category: 'handler',
         messageType: 'request',
       }),
@@ -83,7 +84,7 @@ describe('executeHandler()', () => {
   })
 
   test('sends an error response if the abort signal is triggered with the "Close" reason', async () => {
-    const error = new HandlerError({ code: 'TEST123', message: 'Request failed' })
+    const error = new HandlerError(TestErrors.params('STALE', { message: 'Request failed' }))
     const controllers = { '1': new AbortController() }
     const events = new EventEmitter<ServerEvents>()
     const handler = vi.fn(() => {
@@ -119,7 +120,7 @@ describe('executeHandler()', () => {
         typ: 'error',
         rid: '1',
         code: error.code,
-        data: {},
+        data: { reason: 'STALE' },
         msg: 'Request failed',
       },
       { rid: '1' },
@@ -130,7 +131,7 @@ describe('executeHandler()', () => {
     expect(emittedError.payload).toEqual(payload)
     expect(emittedError).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'TEST123' }),
+        error: expect.objectContaining({ code: 'KB06', data: { reason: 'STALE' } }),
         category: 'handler',
         messageType: 'request',
       }),
@@ -148,7 +149,7 @@ describe('executeHandler()', () => {
   })
 
   test('does not send an error response if the abort signal is triggered with a reason other than "Close"', async () => {
-    const error = new HandlerError({ code: 'TEST123', message: 'Request failed' })
+    const error = new HandlerError(TestErrors.params('STALE', { message: 'Request failed' }))
     const controllers = { '1': new AbortController() }
     const events = new EventEmitter<ServerEvents>()
     const handler = vi.fn(() => {
@@ -185,7 +186,7 @@ describe('executeHandler()', () => {
     expect(emittedError.payload).toEqual(payload)
     expect(emittedError).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'TEST123' }),
+        error: expect.objectContaining({ code: 'KB06', data: { reason: 'STALE' } }),
         category: 'handler',
         messageType: 'request',
       }),
@@ -356,7 +357,7 @@ describe('executeHandler()', () => {
   })
 
   test('preserves error message for HandlerError exceptions', async () => {
-    const error = new HandlerError({ code: 'CUSTOM', message: 'User not found' })
+    const error = new HandlerError(TestErrors.params('STALE', { message: 'User not found' }))
     const controllers = { '1': new AbortController() }
     const events = new EventEmitter<ServerEvents>()
     const handler = vi.fn(() => {

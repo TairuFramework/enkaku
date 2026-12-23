@@ -3,6 +3,7 @@ import type {
   AnyServerPayloadOf,
   ChannelProcedureDefinition,
   DataOf,
+  ErrorReplyPayload,
   EventCallPayload,
   EventProcedureDefinition,
   Message,
@@ -12,10 +13,9 @@ import type {
   ReturnOf,
   StreamProcedureDefinition,
 } from '@enkaku/protocol'
+import type { CodedError, ErrorData } from '@sozai/error'
 import type { EventEmitter } from '@sozai/event'
 import type { Logger } from '@sozai/log'
-
-import type { HandlerError } from './error.js'
 
 export type InvocationCaller = {
   iss: string
@@ -210,7 +210,7 @@ export type ServerEvents = {
   }
   handlerEnd: { rid: string; procedure: string }
   handlerError: {
-    error: HandlerError<string>
+    error: CodedError
     payload: Record<string, unknown>
     category: HandlerErrorCategory
     messageType: HandlerErrorMessageType
@@ -239,13 +239,16 @@ export type ReplyWriteOptions = {
   reply?: ReplyMetadata
 }
 
+export type ServerReply<Protocol extends ProtocolDefinition> =
+  AnyServerPayloadOf<Protocol> | ErrorReplyPayload<string, ErrorData>
+
 export type HandlerContext<Protocol extends ProtocolDefinition> = {
   controllers: Record<string, HandlerController>
   events: ServerEmitter
   handlers: ProcedureHandlers<Protocol>
   logger: Logger
   redact?: (procedure: string) => boolean
-  send: (payload: AnyServerPayloadOf<Protocol>, options?: ReplyWriteOptions) => Promise<void>
+  send: (payload: ServerReply<Protocol>, options?: ReplyWriteOptions) => Promise<void>
   signal: AbortSignal
   streamHighWaterMark?: number
 }

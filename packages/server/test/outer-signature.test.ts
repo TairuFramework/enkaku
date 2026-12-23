@@ -28,7 +28,7 @@ function toB64U(bytes: Uint8Array): string {
 }
 
 describe('outer-message signature verification', () => {
-  test('forged signature (valid structure, bad sig bytes) is rejected with EK02', async () => {
+  test('forged signature (valid structure, bad sig bytes) is rejected with EK04', async () => {
     const serverSigner = randomIdentity()
     const clientSigner = randomIdentity()
 
@@ -74,7 +74,7 @@ describe('outer-message signature verification', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )

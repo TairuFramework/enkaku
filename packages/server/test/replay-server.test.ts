@@ -1,6 +1,15 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
-import { randomIdentity } from '@kokuin/token'
+import { createCapability } from '@kokuin/capability'
+import { nobleCrypto } from '@kokuin/crypto'
+import {
+  createIdentity,
+  createUnsignedToken,
+  randomIdentity,
+  stringifyToken,
+  TokenErrors,
+  verifyToken,
+} from '@kokuin/token'
 import { expect, test, vi } from 'vitest'
 
 import {
@@ -27,67 +36,164 @@ function nowSeconds(): number {
   return Math.floor(Date.now() / 1000)
 }
 
-test('rejects a signed request without exp or iat on its first send', async () => {
-  const signer = randomIdentity()
+test.each(['missing', 'stale', 'far ahead'])(
+  'rejects a signed request when the time bound is %s',
+  async (bound) => {
+    const signer = randomIdentity()
+    const handler = vi.fn(() => 'pong')
+    const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
+    const transports = new DirectTransports<
+      AnyServerMessageOf<Protocol>,
+      AnyClientMessageOf<Protocol>
+    >()
+    const server = serve<Protocol>({
+      handlers,
+      identity: signer,
+      accessRules: { ping: { allow: true } },
+      transport: transports.server,
+    })
+    const message = await signer.signToken({
+      payload: {
+        typ: 'request',
+        aud: signer.id,
+        prc: 'ping',
+        rid: `request-${bound}`,
+        jti: `ping-${bound}`,
+        ...(bound === 'stale' ? { iat: nowSeconds() - 120 } : {}),
+        ...(bound === 'far ahead' ? { exp: nowSeconds() + 3_600 } : {}),
+      } as const,
+    })
+
+    await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    const response = await transports.client.read()
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      msg: 'Message time is not accepted',
+      data: { reason: 'INVALID_MESSAGE_TIME' },
+    })
+    expect(handler).not.toHaveBeenCalled()
+
+    await server.dispose()
+    await transports.dispose()
+  },
+)
+
+test.each([
+  'expired',
+  'altered signature',
+  'unsigned',
+  'future nbf',
+  'expired capability',
+  'hook expiry',
+  'resolver expiry',
+  'wrapped expiry',
+  'cache expiry',
+  'signature provider expiry',
+] as const)('rejects a request with %s credentials', async (scenario) => {
+  type RequestProtocol = {
+    ping: { type: 'request'; param: { type: 'string' }; result: { type: 'string' } }
+  }
+
+  function makeIdentity() {
+    return createIdentity({
+      keys: [
+        { purpose: 'write', alg: 'EdDSA' },
+        { purpose: 'kem', alg: 'X-Wing' },
+        { purpose: 'authority', alg: 'ML-DSA-65-Ed25519' },
+      ],
+    })
+  }
+
+  const identity = await makeIdentity()
+  const signer = await makeIdentity()
   const handler = vi.fn(() => 'pong')
-  const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
+  const expiry = TokenErrors.create('TOKEN_EXPIRED', { message: 'Other token expired' })
+  const reject = vi.fn(async () => {
+    if (scenario === 'wrapped expiry') throw new Error('Lookup failed', { cause: expiry })
+    throw expiry
+  })
+  const lookup = scenario === 'resolver expiry' || scenario === 'wrapped expiry'
+  const delegated = scenario === 'expired capability' || scenario === 'hook expiry'
   const transports = new DirectTransports<
-    AnyServerMessageOf<Protocol>,
-    AnyClientMessageOf<Protocol>
+    AnyServerMessageOf<RequestProtocol>,
+    AnyClientMessageOf<RequestProtocol>
   >()
-  const server = serve<Protocol>({
-    handlers,
-    identity: signer,
+  const server = serve<RequestProtocol>({
+    handlers: { ping: handler },
+    identity,
     accessRules: { ping: { allow: true } },
     transport: transports.server,
+    resolver: lookup ? reject : undefined,
+    verifyToken: scenario === 'hook expiry' ? reject : undefined,
+    crypto:
+      scenario === 'signature provider expiry'
+        ? { ...nobleCrypto, verify: reject, verifyBatch: reject }
+        : undefined,
+    cache: scenario === 'cache expiry' ? { get: () => undefined, set: reject } : undefined,
   })
-  const message = await signer.signToken({
-    payload: {
-      typ: 'request',
-      aud: signer.id,
-      prc: 'ping',
-      rid: 'unbounded-default',
-    } as const,
+  const now = nowSeconds()
+  const cap = delegated
+    ? await createCapability({
+        signer: identity,
+        payload: {
+          sub: identity.id,
+          aud: signer.id,
+          act: 'ping',
+          res: identity.id,
+          exp: scenario === 'expired capability' ? now - 60 : now + 120,
+        },
+      })
+    : undefined
+  const payload = {
+    typ: 'request',
+    aud: identity.id,
+    prc: 'ping',
+    prm: 'ping',
+    rid: 'request',
+    jti: 'ping',
+    exp:
+      scenario === 'expired' || scenario === 'altered signature' || scenario === 'unsigned'
+        ? now - 60
+        : now + 60,
+    ...(scenario === 'future nbf' ? { nbf: now + 30 } : {}),
+    ...(cap == null ? {} : { sub: identity.id, cap: stringifyToken(cap) }),
+  } as const
+  const signed = await signer.signToken({
+    payload: { ...payload, iss: signer.id },
+    embedLongForm: !lookup,
   })
+  const message = scenario === 'unsigned' ? createUnsignedToken({ payload }) : signed
+  if (scenario === 'altered signature') {
+    signed.signature = (signed.signature.startsWith('A') ? 'B' : 'A') + signed.signature.slice(1)
 
-  await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    await expect(verifyToken({ token: signed, keyPurpose: 'write' })).rejects.toMatchObject({
+      data: { reason: 'INVALID_SIGNATURE' },
+    })
+  }
+
+  const event = server.events.once('handlerError')
+  await transports.client.write(message)
   const response = await transports.client.read()
-  expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
-  expect(handler).not.toHaveBeenCalled()
-
-  await server.dispose()
-  await transports.dispose()
-})
-
-test('rejects a signed request with a far-future exp with EK09', async () => {
-  const signer = randomIdentity()
-  const handler = vi.fn(() => 'pong')
-  const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
-  const transports = new DirectTransports<
-    AnyServerMessageOf<Protocol>,
-    AnyClientMessageOf<Protocol>
-  >()
-  const server = serve<Protocol>({
-    handlers,
-    identity: signer,
-    accessRules: { ping: { allow: true } },
-    transport: transports.server,
+  const expired = scenario === 'expired'
+  const expected = expired
+    ? { code: 'EK03', msg: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
+    : { code: 'EK04', msg: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
+  expect(response.value?.payload).toMatchObject(expected)
+  expect(response.value?.payload).not.toHaveProperty('cause')
+  expect(response.value?.payload).toHaveProperty('data', expected.data)
+  expect(await event).toMatchObject({
+    category: 'auth',
+    error: { code: expected.code, data: expected.data },
   })
-  const message = await signer.signToken({
-    payload: {
-      typ: 'request',
-      aud: signer.id,
-      prc: 'ping',
-      rid: 'far-exp',
-      iat: nowSeconds(),
-      exp: nowSeconds() + 3_600,
-    } as const,
-  })
-
-  await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
-  const response = await transports.client.read()
-  expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
   expect(handler).not.toHaveBeenCalled()
+  if (
+    lookup ||
+    scenario === 'hook expiry' ||
+    scenario === 'cache expiry' ||
+    scenario === 'signature provider expiry'
+  ) {
+    expect(reject).toHaveBeenCalledOnce()
+  }
 
   await server.dispose()
   await transports.dispose()
@@ -122,7 +228,7 @@ test('accepts a request without exp or iat once when rejectStale is false', asyn
   expect(first.value?.payload).toEqual(expect.objectContaining({ typ: 'result', val: 'pong' }))
   await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
   const second = await transports.client.read()
-  expect((second.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK09')
+  expect(second.value?.payload).toMatchObject({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } })
   expect(handler).toHaveBeenCalledTimes(1)
 
   await server.dispose()
@@ -163,7 +269,7 @@ test('rejects a replayed signed event with EK09', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -203,7 +309,9 @@ test('rejects a replay across two connections to the same server', async () => {
 
   const emitted = await errorEvent
   expect(emitted).toEqual(
-    expect.objectContaining({ error: expect.objectContaining({ code: 'EK09' }) }),
+    expect.objectContaining({
+      error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
+    }),
   )
 
   await server.dispose()
@@ -211,46 +319,52 @@ test('rejects a replay across two connections to the same server', async () => {
   await t2.dispose()
 })
 
-test('rejects a stale message (no exp, old iat) when rejectStale is on', async () => {
-  const signer = randomIdentity()
-  const handler = vi.fn()
-  const handlers = { notify: handler } as unknown as ProcedureHandlers<Protocol>
-  const transports = new DirectTransports<
-    AnyServerMessageOf<Protocol>,
-    AnyClientMessageOf<Protocol>
-  >()
+test.each(['missing', 'expired', 'stale'])(
+  'rejects a signed event when the time bound is %s',
+  async (bound) => {
+    const signer = randomIdentity()
+    const handler = vi.fn()
+    const handlers = { notify: handler } as unknown as ProcedureHandlers<Protocol>
+    const transports = new DirectTransports<
+      AnyServerMessageOf<Protocol>,
+      AnyClientMessageOf<Protocol>
+    >()
 
-  const server = serve<Protocol>({
-    handlers,
-    identity: signer,
-    accessRules: { notify: { allow: true } },
-    transport: transports.server,
-    replay: { maxAge: 1_000 },
-  })
+    const server = serve<Protocol>({
+      handlers,
+      identity: signer,
+      accessRules: { notify: { allow: true } },
+      transport: transports.server,
+      replay: { maxAge: 1_000, now: () => Date.now() + 120_000 },
+    })
 
-  const message = await signer.signToken({
-    payload: {
-      typ: 'event',
-      aud: signer.id,
-      prc: 'notify',
-      data: 'hello',
-      jti: 'evt-stale',
-      iat: nowSeconds() - 300,
-    } as const,
-  })
+    const message = await signer.signToken({
+      payload: {
+        typ: 'event',
+        aud: signer.id,
+        prc: 'notify',
+        data: 'hello',
+        jti: `evt-${bound}`,
+        ...(bound === 'stale' ? { iat: nowSeconds() - 300 } : {}),
+        ...(bound === 'expired' ? { exp: nowSeconds() + 60 } : {}),
+      } as const,
+    })
 
-  const errorEvent = server.events.once('handlerError')
-  await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    const errorEvent = server.events.once('handlerError')
+    await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
 
-  const emitted = await errorEvent
-  expect(emitted).toEqual(
-    expect.objectContaining({ error: expect.objectContaining({ code: 'EK09' }) }),
-  )
-  expect(handler).not.toHaveBeenCalled()
+    const emitted = await errorEvent
+    expect(emitted).toEqual(
+      expect.objectContaining({
+        error: expect.objectContaining({ code: 'EK02', data: { reason: 'INVALID_MESSAGE_TIME' } }),
+      }),
+    )
+    expect(handler).not.toHaveBeenCalled()
 
-  await server.dispose()
-  await transports.dispose()
-})
+    await server.dispose()
+    await transports.dispose()
+  },
+)
 
 test('replay: { enabled: false } disables protection', async () => {
   const signer = randomIdentity()
@@ -328,13 +442,21 @@ test('uses a custom cache when provided', async () => {
   expect(spy).toHaveBeenCalled()
 })
 
-test('rejects a replayed signed channel send with EK09', async () => {
+test.each([
+  ['replayed', 'EK09', 'REPLAY_DETECTED'],
+  ['stale', 'EK02', 'INVALID_MESSAGE_TIME'],
+])('rejects a %s signed channel send with %s', async (kind, code, reason) => {
+  const rid = `channel-${kind}`
+  const ready = Promise.withResolvers<void>()
+  const delivered = Promise.withResolvers<void>()
   const expiresAt = nowSeconds() + 300
   const signer = randomIdentity()
   const receivedValues: Array<unknown> = []
   const handler = vi.fn(async (ctx) => {
+    ready.resolve()
     for await (const value of ctx.readable) {
       receivedValues.push(value)
+      delivered.resolve()
     }
     return 'done'
   })
@@ -356,39 +478,40 @@ test('rejects a replayed signed channel send with EK09', async () => {
       typ: 'channel',
       aud: signer.id,
       prc: 'chat',
-      rid: 'send-replay',
-      prm: undefined,
+      rid,
+      jti: `open-${kind}`,
       exp: expiresAt,
     } as const,
   })
   await transports.client.write(channelMsg as unknown as AnyClientMessageOf<Protocol>)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await ready.promise
 
   const sendMsg = await signer.signToken({
     payload: {
       typ: 'send',
       prc: 'chat',
-      rid: 'send-replay',
+      rid,
       val: 'hello',
-      jti: 'send-replay-1',
-      exp: expiresAt,
+      jti: `send-${kind}`,
+      ...(kind === 'stale' ? { iat: nowSeconds() - 120 } : { exp: expiresAt }),
     } as const,
   })
 
-  await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(receivedValues).toContain('hello')
+  if (kind === 'replayed') {
+    await transports.client.write(sendMsg as AnyClientMessageOf<Protocol>)
+    await delivered.promise
+  }
 
+  const writes = vi.spyOn(transports.server, 'write')
   const errorEvent = server.events.once('handlerError')
-  await transports.client.write(sendMsg as unknown as AnyClientMessageOf<Protocol>)
-
-  const emitted = await errorEvent
-  expect(emitted).toEqual(
-    expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
-      category: 'auth',
-    }),
-  )
+  await transports.client.write(sendMsg as AnyClientMessageOf<Protocol>)
+  expect(await errorEvent).toMatchObject({
+    category: 'auth',
+    payload: { rid },
+    error: { code, data: { reason } },
+  })
+  expect(writes).not.toHaveBeenCalled()
+  expect(receivedValues).toEqual(kind === 'replayed' ? ['hello'] : [])
 
   await server.dispose()
   await transports.dispose()
@@ -452,7 +575,7 @@ test('rejects a replayed signed channel abort with EK09', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -520,7 +643,7 @@ test('rejects a replayed abort even after its target controller is gone', async 
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -621,7 +744,7 @@ test('delegates the dedup decision to a custom cache', async () => {
   const emitted = await errorEvent
   expect(emitted).toEqual(
     expect.objectContaining({
-      error: expect.objectContaining({ code: 'EK09' }),
+      error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
       category: 'auth',
     }),
   )
@@ -663,11 +786,17 @@ test('does not consume the replay key when a message fails the encryption check'
 
   await transports.client.write(message)
   const first = await transports.client.read()
-  expect((first.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+  expect(first.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'ENCRYPTION_REQUIRED' },
+  })
 
   await transports.client.write(message)
   const second = await transports.client.read()
-  expect((second.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK07')
+  expect(second.value?.payload).toMatchObject({
+    code: 'EK02',
+    data: { reason: 'ENCRYPTION_REQUIRED' },
+  })
 
   expect(handler).not.toHaveBeenCalled()
 
@@ -949,7 +1078,8 @@ test.each(
       expect(errors).toHaveBeenCalledWith(
         expect.objectContaining({
           category: 'auth',
-          error: expect.objectContaining({ code: 'EK09' }),
+          payload: expect.objectContaining({ rid: 'first' }),
+          error: expect.objectContaining({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } }),
         }),
       )
       expect(replies.every((reply) => reply?.typ === 'result')).toBe(true)

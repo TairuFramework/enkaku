@@ -32,8 +32,8 @@ describe('request timeout', () => {
     await rejected
     await call.catch((error) => {
       expect(error).toBeInstanceOf(RequestError)
-      expect(error.code).toBe('RequestTimeout')
-      expect(error.data).toEqual({ procedure: 'ping', timeoutMs: 1000 })
+      expect(error.code).toBe('EK09')
+      expect(error.data).toEqual({ reason: 'REQUEST_TIMEOUT', procedure: 'ping', timeoutMs: 1000 })
     })
   })
 

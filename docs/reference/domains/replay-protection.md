@@ -6,9 +6,7 @@ Replay protection stops an attacker (or a buggy client) from re-sending a
 previously-accepted, signed message and having the server act on it a second
 time. Signature verification alone does not prevent this: a captured message is
 byte-for-byte valid, so it verifies every time it is replayed. Enkaku's server
-adds a deduplication layer that records each message it has already processed and
-rejects any later message that reuses the same identity — returning the `EK09`
-(`REPLAY_DETECTED`) error.
+records each message it processes. It rejects duplicates with `EK09` and reason `REPLAY_DETECTED`.
 
 The feature lives entirely in the server (`@enkaku/server`). It is:
 - **On by default** whenever the server authenticates messages (an `identity` is
@@ -48,10 +46,8 @@ const server = serve({ handlers, identity, accessRules, transport })
 const open = serve({ handlers, requireAuth: false, transport })
 ```
 
-Which message types are checked: signed `event`, channel `send`, and channel
-`abort`. For `send`/`abort` the replay check runs **before** the target
-controller is looked up, so a replayed message still surfaces `EK09` even if the
-channel it targeted has already been torn down.
+The server checks signed `request`, `stream`, `channel`, `event`, `send` and `abort` messages.
+The server checks replays before looking up the controller. Even after the channel closes, the server reports a replayed `send` or `abort` locally as `EK09 REPLAY_DETECTED` without replying.
 
 ## How it works
 
@@ -59,15 +55,12 @@ For each verified message the server computes a **dedup key** and asks the cache
 whether it has been seen:
 
 ```
-key = normalizeDID(payload.iss) + ":" + (payload.jti ?? message.signature)
+key = normalizeDID(payload.iss) + ":" + (payload.jti ?? encodeMultibase(multihashSHA256(new TextEncoder().encode(message.data))))
 ```
 
 - The key is **namespaced by issuer** (`iss`), so two different issuers can reuse
   the same `jti` value without colliding.
-- If the message carries a `jti` (JWT ID) claim, that is used as the per-issuer
-  discriminator; otherwise the message **signature** is used. Because the check
-  only runs on signature-verified messages, both forms are tamper-safe — an
-  attacker cannot forge a `jti`/signature that maps onto another issuer's key.
+- Without a `jti`, the server uses a hash of `message.data`.
 
 Each recorded entry has an **expiry** after which it may be dropped:
 
@@ -76,17 +69,19 @@ expiresAt = exp + leeway                      // if the token has an `exp` claim
           = (iat ?? now) + maxAge + leeway    // otherwise
 ```
 
-Before recording, when `rejectStale` is enabled (the default), the message is
-checked for a signed time bound and rejected if it is outside its window:
+Token verification rejects tokens past `exp` without any clock tolerance.
+Replay `leeway` applies only after verification.
+With `rejectStale` enabled by default, the server checks the signed time before recording the message.
+
 - If neither `exp` nor `iat` is present, it is rejected as `replay_unbounded`.
-- If `exp` is present and `now > exp + leeway`, it is rejected as `replay_stale`.
-- Else if `iat` is present and `now > iat + maxAge + leeway`, it is rejected as `replay_stale`.
+- A custom replay clock can report `now > exp + leeway` after verification. The server then reports `replay_stale`.
+- Without `exp`, the server reports `replay_stale` when `now > iat + maxAge + leeway`.
 - If the validity end (`exp`, or `iat + maxAge` without `exp`) is more than
   `maxLifetime + leeway` ahead of **now**, it is rejected as `replay_unbounded`.
-  This catches future-dated `iat` claims even when `exp - iat` is short.
+  Without `exp`, this check catches an `iat` too far ahead.
 
 `replay_unbounded` means there is no signed time bound, or the bound lies further
-ahead than `maxLifetime`. Both cases return `EK09` before the cache is written.
+ahead than `maxLifetime + leeway`. The server rejects both cases before writing to the cache.
 With `rejectStale: false`, neither staleness nor `maxLifetime` is checked. Messages
 without either claim are accepted on first sight and deduplicated until
 `now + maxAge + leeway`.
@@ -161,7 +156,7 @@ type ReplayCache = {
 ```
 
 The contract is a single atomic check-and-record. Returning `false` causes the
-server to reject the message with `EK09`. The method may be synchronous or return
+server to reject the duplicate with `EK09 REPLAY_DETECTED`. The method may be synchronous or return
 a `Promise` — the server always `await`s it.
 
 **Atomicity matters.** Two identical messages can arrive close together; if the
@@ -206,23 +201,42 @@ unacceptable for your threat model.
 
 ## Error handling & observability
 
-A rejected message produces:
-- A `HandlerError` with code `EK09` (`ErrorCodes.REPLAY_DETECTED`), sent back to
-  the client for request-bearing messages (fire-and-forget `event`s get no reply).
-- A `handlerError` server event in the `auth` category:
+The server emits `handlerError` in the `auth` category for each replay check failure.
+Calls with a request ID also receive an error reply. Events receive no reply.
+
+| Replay check | Code and reason | Meaning |
+| --- | --- | --- |
+| `replay_detected` | `EK09 REPLAY_DETECTED` | The cache recognised a duplicate. The first copy may have run. |
+| `replay_stale` | `EK02 INVALID_MESSAGE_TIME` | With the default clock, the message has an old `iat` and no `exp`. |
+| `replay_unbounded` | `EK02 INVALID_MESSAGE_TIME` | The signed time bound is missing or too far ahead. |
+
+`EK02` means the server refused the message. Do not repeat it unchanged.
+With authentication enabled, the server reports a refused `send` or `abort` locally and sends no reply if the message fails the signature, expiry, replay or owner check.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+
+Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
+After an HTTP peer reset, the transport can resend the same signed request.
+If the replay cache recognises the duplicate, the server refuses it with `EK09 REPLAY_DETECTED`.
+With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
+For `EK09`, check the outcome before retrying.
 
 ```ts
-server.events.on('handlerError', ({ error, category }) => {
-  if (error.code === 'EK09') {
-    // category === 'auth' — a replay (or stale message) was rejected
+import { EnkakuErrors } from '@enkaku/protocol'
+
+server.events.on('handlerError', ({ error }) => {
+  if (EnkakuErrors.is(error, 'REPLAY_DETECTED')) {
+    recordReplay()
   }
 })
 ```
 
 On the request processing path, the rejection sets the span's auth attributes
 (`AUTH_REASON` = `replay_detected` | `replay_stale` | `replay_unbounded`, `AUTH_ALLOWED` = `false`)
-and records the error. Channel `send` and `abort` rejections use the same `EK09`
-reply and `handlerError` event, without a request processing span.
+and records the error. Channel `send` and `abort` rejections use the same codes
+and emit `handlerError`, without a request processing span.
 
 ## Security considerations
 
@@ -232,7 +246,7 @@ reply and `handlerError` event, without a request processing span.
   to an unknown channel now returns the same `ACCESS_DENIED` whether or not the
   channel exists — i.e. it does **not** leak channel existence.
 - **Messages without `exp` or `iat`.** With `rejectStale` on, the server refuses
-  these messages as `replay_unbounded` (`EK09`) before writing to the cache.
+  these messages as `replay_unbounded` (`EK02 INVALID_MESSAGE_TIME`) before writing to the cache.
   Set `rejectStale: false` to allow them with deduplication only. Their cache
   lifetime is `now + maxAge + leeway`, so they can be accepted again after expiry
   or eviction.
@@ -256,11 +270,6 @@ reply and `handlerError` event, without a request processing span.
 - **Cross-instance replays.** The default cache is per-process. Behind a load
   balancer, a message replayed against a _different_ instance is not caught unless
   you supply a shared/persistent `cache`.
-- **Known follow-up.** The dedup key is recorded before the message's encryption
-  policy is checked, so a message that will fail the encryption check still
-  consumes its key; a corrected retry that reuses the same `jti` would be rejected
-  as a replay. Real clients use a fresh `jti`/signature per attempt, so impact is
-  marginal.
 
 ## API quick reference
 

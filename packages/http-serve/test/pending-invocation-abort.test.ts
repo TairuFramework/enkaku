@@ -228,7 +228,7 @@ test.each(['request', 'stream'] as const)('foreign messages leave %s intact', as
     for (const kind of ['abort', 'send']) {
       const failure = server.events.once('handlerError')
       await send(kind)
-      expect((await failure).error.code).toBe('EK02')
+      expect((await failure).error.code).toBe('EK04')
     }
     gate.resolve('done')
     if (typ === 'request')

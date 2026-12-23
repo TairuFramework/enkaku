@@ -225,10 +225,18 @@ describe('RPC signing identities via the methods registry', () => {
     await transports.client.write(message as AnyClientMessageOf<Protocol>)
     const response = await transports.client.read()
     if (withProtocol) {
-      expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK08' })
+      expect(response.value?.payload).toMatchObject({
+        typ: 'error',
+        code: 'EK02',
+        data: { reason: 'INVALID_MESSAGE' },
+      })
       expect(handler).not.toHaveBeenCalled()
     } else {
-      expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK02' })
+      expect(response.value?.payload).toMatchObject({
+        typ: 'error',
+        code: 'EK04',
+        data: { reason: 'ACCESS_DENIED' },
+      })
       expect(handler).not.toHaveBeenCalled()
     }
     await server.dispose()

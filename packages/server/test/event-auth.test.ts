@@ -46,7 +46,7 @@ describe('Event auth error', () => {
     expect(handler).not.toHaveBeenCalled()
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
         messageType: 'event',
       }),

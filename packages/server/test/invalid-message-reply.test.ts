@@ -53,7 +53,7 @@ function setup() {
 }
 
 describe('Schema-invalid message error replies', () => {
-  test('replies with EK08 for invalid request carrying a rid', async () => {
+  test('replies with EK02 for invalid request carrying a rid', async () => {
     const { handler, server, transports } = setup()
 
     await transports.client.write(
@@ -70,14 +70,17 @@ describe('Schema-invalid message error replies', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('r1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
     await transports.dispose()
   })
 
-  test('replies with EK08 for invalid stream carrying a rid', async () => {
+  test('replies with EK02 for invalid stream carrying a rid', async () => {
     const { server, transports } = setup()
 
     await transports.client.write(
@@ -94,13 +97,16 @@ describe('Schema-invalid message error replies', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('s1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
 
     await server.dispose()
     await transports.dispose()
   })
 
-  test('replies with EK08 for invalid channel carrying a rid', async () => {
+  test('replies with EK02 for invalid channel carrying a rid', async () => {
     const { server, transports } = setup()
 
     await transports.client.write(
@@ -117,7 +123,10 @@ describe('Schema-invalid message error replies', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('c1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
 
     await server.dispose()
     await transports.dispose()
@@ -153,7 +162,7 @@ describe('Schema-invalid message error replies', () => {
     await transports.dispose()
   })
 
-  test('invalidMessage event is still emitted alongside the EK08 reply', async () => {
+  test('invalidMessage event is still emitted alongside the EK02 reply', async () => {
     const { server, transports } = setup()
 
     const invalidEvents: Array<unknown> = []
@@ -173,7 +182,10 @@ describe('Schema-invalid message error replies', () => {
     )
 
     const response = await transports.client.read()
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
     expect(invalidEvents.length).toBe(1)
 
     await server.dispose()

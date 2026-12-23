@@ -102,6 +102,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
     rid?: string
     val?: unknown
     full?: boolean
+    exp?: number
     other?: boolean
   }
   async function write({
@@ -109,6 +110,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
     rid = 'call',
     val,
     full = typ !== 'send' && typ !== 'abort',
+    exp,
     other,
   }: Input) {
     const signer = other ? randomIdentity() : sender
@@ -119,6 +121,7 @@ async function setup(onInvocation?: InvocationHook, capacity = 1) {
         rid,
         prc: typ === 'send' ? 'channel' : typ,
         aud: identity.id,
+        ...(exp == null ? {} : { exp }),
         iat: Math.floor(Date.now() / 1000),
         jti: crypto.randomUUID(),
         val,
@@ -217,7 +220,10 @@ test('a refused duplicate does not let a send overtake the invocation hook', asy
   try {
     const refused = server.events.once('handlerError')
     await client.write(channel)
-    expect((await refused).error.code).toBe('EK09')
+    expect((await refused).error).toMatchObject({
+      code: 'EK09',
+      data: { reason: 'REPLAY_DETECTED' },
+    })
     clear()
     await write({ typ: 'send', val: 'early' })
     await vi.waitFor(() => expect(checked).toHaveBeenCalledTimes(3))
@@ -254,7 +260,7 @@ test('a refused duplicate ID leaves the running call abortable', async () => {
   await started
   const refused = server.events.once('handlerError')
   await client.write(request)
-  expect((await refused).error.code).toBe('EK09')
+  expect((await refused).error).toMatchObject({ code: 'EK09', data: { reason: 'REPLAY_DETECTED' } })
   clear()
   await abort()
   expect(await response()).toMatchObject({ code: 'EK10' })
@@ -276,7 +282,8 @@ test.each(['request', 'stream', 'channel'] as const)(
     ])
     await write({ typ })
     expect((await refused).error).toMatchObject({
-      code: 'EK08',
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
       message: 'Request ID already in use',
     })
     expect(starts).toHaveBeenCalledTimes(1)
@@ -341,7 +348,11 @@ test('nothing is kept for finished calls', async () => {
     await write({ typ: 'request', rid: abort })
     await running
     await write({ typ: 'request', rid: limit })
-    expect(await response()).toMatchObject({ code: 'EK04', rid: limit })
+    expect(await response()).toMatchObject({
+      code: 'EK07',
+      data: { reason: 'HANDLER_LIMIT' },
+      rid: limit,
+    })
     await write({ typ: 'request', rid: reject })
     expect(await response()).toMatchObject({ typ: 'error', rid: reject })
     const stopped = server.events.once('handlerEnd')
@@ -353,7 +364,10 @@ test('nothing is kept for finished calls', async () => {
   for (const rid of ids) {
     const failure = server.events.once('handlerError')
     await write({ typ: 'abort', rid })
-    expect(await failure).toMatchObject({ error: { code: 'EK02' }, payload: { rid } })
+    expect(await failure).toMatchObject({
+      error: { code: 'EK04', data: { reason: 'ACCESS_DENIED' } },
+      payload: { rid },
+    })
   }
 })
 
@@ -364,7 +378,8 @@ test('only the opener can send', async () => {
   const failure = server.events.once('handlerError')
   await write({ typ: 'send', other: true, val: 'intruder' })
   expect((await failure).error).toMatchObject({
-    code: 'EK02',
+    code: 'EK04',
+    data: { reason: 'ACCESS_DENIED' },
     message: 'Send issuer does not match channel owner',
   })
   await abort()
@@ -463,7 +478,7 @@ test('duplicate during invocation preserves the hook signal', async () => {
     await write({ typ: 'request' })
     await vi.waitFor(() => expect(hook.mock.calls.length + refused.mock.calls.length).toBe(2))
     expect(hook).toHaveBeenCalledTimes(1)
-    expect(refused.mock.calls[0]?.[0].error.code).toBe('EK08')
+    expect(refused.mock.calls[0]?.[0].error.code).toBe('EK02')
     await write({ typ: 'abort' })
     await vi.waitFor(() => expect(signal.aborted).toBe(true))
   } finally {
@@ -486,7 +501,33 @@ test('a bad signature cannot answer a live request', async () => {
   })
   const refused = server.events.once('handlerError')
   await client.write({ ...bad, signature: 'A'.repeat(86) } as AnyClientMessageOf<Protocol>)
-  expect((await refused).error.code).toBe('EK02')
+  expect((await refused).error.code).toBe('EK04')
   await abort()
   expect(await response()).toMatchObject({ code: 'EK10' })
+})
+
+test('an expired opening cannot answer a live request', async () => {
+  const entered = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const { write, server, transport, response } = await setup(() => {
+    entered.resolve()
+    return gate.promise
+  })
+  const writes = vi.spyOn(transport, 'write')
+  try {
+    await write({ typ: 'request', rid: 'result' })
+    await entered.promise
+    const refused = server.events.once('handlerError')
+    await write({ typ: 'request', rid: 'result', exp: Math.floor(Date.now() / 1000) - 60 })
+    expect(await refused).toMatchObject({
+      category: 'auth',
+      messageType: 'request',
+      error: { code: 'EK03', data: { reason: 'TOKEN_EXPIRED' } },
+    })
+    expect(writes).not.toHaveBeenCalled()
+  } finally {
+    gate.resolve()
+  }
+  expect(await response()).toMatchObject({ typ: 'result', rid: 'result', val: 'ok' })
+  expect(writes).toHaveBeenCalledTimes(1)
 })

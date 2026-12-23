@@ -9,6 +9,7 @@
     "build:js": "turbo run build:js",
     "build:types": "turbo run build:types",
     "check:comments": "kigu-check-comments check",
+    "check:error-codes": "kigu-check-error-codes check",
     "format": "biome format --write .",
     "lint": "biome check --write ./packages ./tests ./website",
     "prepare": "git config core.hooksPath .githooks",

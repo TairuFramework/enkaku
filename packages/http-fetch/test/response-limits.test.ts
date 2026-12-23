@@ -82,7 +82,10 @@ describe('JSON response limits', () => {
       expect(error).toBeInstanceOf(ResponseLimitError)
       expect(error).toMatchObject({ kind: 'response', maxBytes: 16 })
       expect((error as ResponseLimitError).cause).toBeInstanceOf(HTTPClientError)
-      expect((error as ResponseLimitError).cause).toMatchObject({ code: 'RESPONSE_TOO_LARGE' })
+      expect((error as ResponseLimitError).cause).toMatchObject({
+        code: 'SZ02',
+        reason: 'RESPONSE_TOO_LARGE',
+      })
       expect(cancel).toHaveBeenCalledOnce()
       expect(parse).not.toHaveBeenCalledWith(json)
     } finally {
@@ -472,4 +475,20 @@ describe('response policy', () => {
       await context.close()
     }
   })
+})
+
+test('transport read reports an oversized response', async () => {
+  const transport = new ClientTransport<Protocol>({
+    url: 'https://rpc.example/',
+    maxResponseBytes: 1,
+    fetch: async () => new Response(json),
+  })
+  try {
+    await transport.write(message('request'))
+    const error = await transport.read().catch((error) => error)
+    expect(error).toBeInstanceOf(ResponseLimitError)
+    expect(error).toMatchObject({ kind: 'response' })
+  } finally {
+    await transport.dispose()
+  }
 })

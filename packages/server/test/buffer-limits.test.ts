@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { type ProcedureHandlers, serve } from '../src/index.js'
 
 describe('Per-message size limits', () => {
-  test('rejects oversized request with EK06 error', async () => {
+  test('rejects oversized request with EK02 error', async () => {
     const protocol = {
       echo: {
         type: 'request',
@@ -39,14 +39,17 @@ describe('Per-message size limits', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('r1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK06')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'MESSAGE_TOO_LARGE' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
     await transports.dispose()
   })
 
-  test('rejects oversized stream message with EK06 error', async () => {
+  test('rejects oversized stream message with EK02 error', async () => {
     const protocol = {
       data: {
         type: 'stream',
@@ -82,14 +85,17 @@ describe('Per-message size limits', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('s1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK06')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'MESSAGE_TOO_LARGE' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
     await transports.dispose()
   })
 
-  test('rejects oversized channel message with EK06 error', async () => {
+  test('rejects oversized channel message with EK02 error', async () => {
     const protocol = {
       chat: {
         type: 'channel',
@@ -126,7 +132,10 @@ describe('Per-message size limits', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('c1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK06')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'MESSAGE_TOO_LARGE' },
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
@@ -177,7 +186,7 @@ describe('Per-message size limits', () => {
     expect(errorEvents.length).toBe(1)
     expect(errorEvents[0]).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK06' }),
+        error: expect.objectContaining({ code: 'EK02', data: { reason: 'MESSAGE_TOO_LARGE' } }),
         category: 'limit',
         messageType: 'event',
       }),

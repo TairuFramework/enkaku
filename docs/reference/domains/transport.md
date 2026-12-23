@@ -34,9 +34,10 @@ The Transport layer in Enkaku provides the communication foundation for RPC syst
 **Key exports**:
 - `ClientTransport<Protocol>` - HTTP transport for RPC clients
 - `createTransportStream<Protocol>(params)` - Stream creation from a URL
-- `ResponseError` - HTTP error handling
+- `ResponseError` extends `CodedError` and retains the original response.
+- `HTTPTransportErrors` defines the [HTTP failure reasons](../../../packages/http-fetch/README.md#request-responses).
 
-**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@enkaku/transport`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`, `eventsource-parser`
+**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@enkaku/transport`, `@sozai/error`, `@sozai/http-client`, `@sozai/http-util`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`, `eventsource-parser`
 
 **How it works**:
 - Simple requests: POST request with immediate JSON response
@@ -170,6 +171,13 @@ a dev dependency -- the package imports from it and expects your app to provide 
 - The default bridge name is `'app'`
 
 **Platform**: Electron only
+
+## Custom transports
+
+Set the optional `openFailed` property to `true` only if the transport never opened.
+If the transport opened or its state remains uncertain, omit the property or return `false`.
+The client treats `true` as proof that the call did not run (`EK08`).
+After handoff, a connection loss can mean `EK09`. Check the outcome before retrying.
 
 ## Common Patterns
 

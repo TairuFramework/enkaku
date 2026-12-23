@@ -37,6 +37,8 @@ The access-check functions return an `AccessDecision` exposing the same `verifyD
 ```ts
 import { InvocationRejectedError, Server } from '@enkaku/server'
 
+import { AppErrors } from './error-registry.js'
+
 const server = new Server({
   protocol,
   handlers,
@@ -45,17 +47,35 @@ const server = new Server({
   async onInvocation(ctx) {
     if (ctx.caller?.sub != null && !(await ctx.verifyDelegation())) {
       throw new InvocationRejectedError({
-        code: 'DELEGATION_REQUIRED',
-        message: 'A valid delegation is required',
+        error: AppErrors.create('DELEGATION_REQUIRED', {
+          message: 'A valid delegation is required',
+        }),
       })
     }
   },
 })
 ```
 
-Throwing `InvocationRejectedError({ code, message, cause? })` skips the handler and preserves the supplied code and message in the error reply.
-Other exceptions produce code `EK01` and message `Invocation hook failed`, without exposing the exception message.
+Throwing `new InvocationRejectedError({ error })` skips the handler and sends the chosen coded error.
+The invocation hook chooses what the caller sees, even when it rejects with an error received from a peer.
+WARNING -- supply only details the caller may see. The server sends the code, message and data even for an internal reason.
+Other hook exceptions produce `EK01` with reason `HANDLER_FAILED` and message `Invocation hook failed`.
 Events receive no reply. All hook failures emit `handlerError` with category `'invocation'` and mark the invocation span as failed.
+
+## Handler errors
+
+The reply carries a category code in `code`, an exact reason in `data.reason` and a message in `msg`.
+`HandlerError.from(cause)` preserves an explicit `HandlerError` or the details of a public coded error from any namespace.
+Handlers can throw `new HandlerError(AppErrors.params(reason, options))` to expose those details explicitly.
+The server never sends the cause.
+Other failures, including errors received from peers, produce `EK01` with reason `HANDLER_FAILED` and message `Handler execution failed`.
+
+Access checks run before handler lookup.
+Denied callers receive `EK04` with reason `ACCESS_DENIED`.
+An authorised call without a handler receives `EK11` with reason `NO_HANDLER`.
+Events receive no reply.
+The local `handlerError` event carries a `CodedError`.
+For event handlers, it can retain a private message for local diagnostics.
 
 ## Outgoing stream backpressure
 
@@ -83,14 +103,14 @@ The default now applies backpressure where previous versions allowed unbounded o
 
 One running request, stream or channel owns a request ID (`rid`) per transport.
 The first opening to pass verification and policy checks wins.
-A duplicate emits `handlerError` with code `EK08` and receives no reply.
+A duplicate emits `handlerError` with `EK02` and reason `INVALID_MESSAGE` and receives no reply.
 The ID can be reused as soon as the call replies.
 
 ## Channel sends
 
 The server delivers a `send` message only when its `prc` matches the procedure of the channel open on its `rid`.
 Any other `send`, including one addressed to a request or stream, is an invalid message.
-The server emits `invalidMessage` and replies to the opener with error code `EK08` on that `rid`.
+The server emits `invalidMessage` and replies to the opener with error `EK02` and reason `INVALID_MESSAGE` on that `rid`.
 As with other invalid sends, the client then treats the channel as failed, while the server handler may keep running.
 `abort` messages carry no procedure.
 With authentication enabled, the server reports refused `send` and `abort` messages locally unless the message passes signature and replay checks for the live call's opener.
@@ -106,9 +126,10 @@ Invalid messages that name a redacted procedure are logged without their validat
 Channel `send` messages and invalid messages use the procedure of the live request for their `rid`, not the client-supplied `prc`.
 With the option set, an invalid message naming no known procedure is also logged without its validation error.
 So is an invalid `send` or `abort` that arrives while authentication of its request is still pending.
-Log records keep the procedure name, request ID, message type and error code.
+Log records keep the procedure name, request ID, message type, error code and reason.
 Error records also keep the error name, never its message or cause.
-Spans of a redacted procedure record the error code and name only.
+Spans use the error’s own code and reason and ignore its causes.
+Redacted logs and spans omit reasons outside the registry pattern.
 Their error message and status message read `Error details redacted`, as does the validation error of an invalid message.
 Messages on the wire are unchanged.
 In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` events can too.
@@ -147,6 +168,16 @@ The server signs selected request results and errors only after verifying the in
 Each signed reply carries the server's `iss`, an `iat`, and `req` matching the outer RPC token's `jti`.
 A capability or delegation token's challenge never supplies this binding.
 Authenticated access, replay, invocation, handler and timeout failures can therefore receive signed error replies.
+
+Replay checks report `EK09 REPLAY_DETECTED` for duplicates. The first copy may have run.
+Replay checks report `EK02 INVALID_MESSAGE_TIME` when the signed time is missing, too old or too far ahead.
+After verifying the signature, the server reports `EK03 TOKEN_EXPIRED` if the message token is past its `exp`.
+When a reply is allowed, the server sends it unsigned even when `signReply` is enabled.
+A client that uses `verifyReply` reports `REPLY_UNSIGNED` for this reply.
+An invalid signature or an expired capability still gives `EK04 ACCESS_DENIED`.
+`EK02` means the server refused the message. Do not repeat it unchanged.
+An error reply to a refused `send` fails the channel for the client. The handler may already have processed earlier messages.
+
 Schema and signature failures, oversized messages, and requests without `jti` receive unsigned replies.
 Errors answering an abort message do not inherit the original request's binding.
 A signing failure emits `writeFailed` without an unsigned fallback.

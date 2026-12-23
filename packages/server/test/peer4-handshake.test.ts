@@ -162,7 +162,7 @@ describe('peer4 handshake integration', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )
@@ -216,7 +216,7 @@ describe('peer4 handshake integration', () => {
     await transports.dispose()
   })
 
-  it('Scenario D: short-form without cache or resolver receives EK15', async () => {
+  it('Scenario D: short-form without cache or resolver receives EK06', async () => {
     const handler = vi.fn(async () => 'pong')
     const handlers = { ping: handler } as unknown as ProcedureHandlers<Protocol>
 
@@ -246,7 +246,12 @@ describe('peer4 handshake integration', () => {
 
     await transports.client.write(msg as AnyClientMessageOf<Protocol>)
     const response = await transports.client.read()
-    expect(response.value?.payload).toMatchObject({ typ: 'error', code: 'EK15', rid: 'r-d-1' })
+    expect(response.value?.payload).toMatchObject({
+      typ: 'error',
+      code: 'EK06',
+      data: { reason: 'DOCUMENT_MISSING' },
+      rid: 'r-d-1',
+    })
     expect(handler).not.toHaveBeenCalled()
 
     await server.dispose()
@@ -384,7 +389,7 @@ describe('peer4 handshake integration', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )
@@ -536,7 +541,7 @@ describe('peer4 handshake integration', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )
@@ -724,7 +729,7 @@ describe('peer4 handshake integration', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )
@@ -832,7 +837,7 @@ describe('peer4 handshake integration', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
       }),
     )

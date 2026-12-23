@@ -122,13 +122,13 @@ describe('abort before sent', () => {
     })
   })
 
-  test('pre-aborted signal rejects with the signal object', async () => {
+  test('pre-aborted signal rejects with the signal reason', async () => {
     const { client } = setup()
     const signal = AbortSignal.abort('Already')
 
-    await expect(client.request('request', { signal })).rejects.toBe(signal)
-    await expect(client.createStream('stream', { signal })).rejects.toBe(signal)
-    await expect(client.createChannel('channel', { signal })).rejects.toBe(signal)
+    await expect(client.request('request', { signal })).rejects.toBe(signal.reason)
+    await expect(client.createStream('stream', { signal })).rejects.toBe(signal.reason)
+    await expect(client.createChannel('channel', { signal })).rejects.toBe(signal.reason)
   })
 
   test.each(['request', 'stream', 'channel'] as const)(

@@ -1,75 +1,49 @@
-import type { ErrorReplyPayload } from '@enkaku/protocol'
+import { EnkakuErrors, type ErrorReplyPayload } from '@enkaku/protocol'
+import {
+  CodedError,
+  type CodedErrorParams,
+  type ErrorData,
+  isPublicError,
+  toErrorObject,
+} from '@sozai/error'
 
-export type HandlerErrorParams<
-  Code extends string = string,
-  Data extends Record<string, unknown> = Record<string, unknown>,
-> = {
-  cause?: unknown
-  code: Code
-  data?: Data
-  message?: string
-}
+export type HandlerErrorParams = CodedErrorParams
 
-export class HandlerError<
-  Code extends string,
-  Data extends Record<string, unknown> = Record<string, unknown>,
-> extends Error {
-  static from<Code extends string, Data extends Record<string, unknown> = Record<string, unknown>>(
-    cause: unknown,
-    params: HandlerErrorParams<Code, Data>,
-  ): HandlerError<Code, Data> {
-    return cause instanceof HandlerError
-      ? cause
-      : cause instanceof Error
-        ? new HandlerError({ message: cause.message, ...params, cause })
-        : new HandlerError({ message: 'Unknown error', ...params, cause })
+export class HandlerError extends CodedError {
+  static from(cause: unknown): HandlerError {
+    if (cause instanceof HandlerError) return cause
+    if (isPublicError(cause)) return new HandlerError({ ...toErrorObject(cause), cause })
+
+    return new HandlerError(
+      EnkakuErrors.params('HANDLER_FAILED', {
+        cause,
+        message: 'Handler execution failed',
+      }),
+    )
   }
 
-  #code: Code
-  #data: Data
-
-  constructor(params: HandlerErrorParams<Code, Data>) {
-    const { cause, code, data, message } = params
-    super(message ?? `Handler error code: ${code}`, { cause })
-    this.#code = code
-    this.#data = data ?? ({} as Data)
+  constructor(params: HandlerErrorParams) {
+    super(params)
+    this.name = 'Error'
   }
 
-  get code(): Code {
-    return this.#code
-  }
-
-  get data(): Data {
-    return this.#data
-  }
-
-  toPayload(rid: string): ErrorReplyPayload<Code, Data> {
-    return {
-      typ: 'error',
-      rid,
-      code: this.#code,
-      data: this.#data,
-      msg: this.message,
-    } as ErrorReplyPayload<Code, Data>
+  toPayload(rid: string): ErrorReplyPayload<string, ErrorData> {
+    return { typ: 'error', rid, code: this.code, data: this.data, msg: this.message }
   }
 }
 
-export type InvocationRejectedErrorParams = {
-  code: string
-  message: string
-  cause?: unknown
-}
+export type InvocationRejectedErrorParams = { error: CodedError }
 
 export class InvocationRejectedError extends Error {
-  #code: string
+  #error: CodedError
 
-  constructor(params: InvocationRejectedErrorParams) {
-    super(params.message, { cause: params.cause })
-    this.#code = params.code
+  constructor({ error }: InvocationRejectedErrorParams) {
+    super(error.message, { cause: error })
+    this.#error = error
   }
 
-  get code(): string {
-    return this.#code
+  get error(): CodedError {
+    return this.#error
   }
 }
 

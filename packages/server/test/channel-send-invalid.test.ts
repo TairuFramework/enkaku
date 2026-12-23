@@ -1,5 +1,4 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { ErrorCodes } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { describe, expect, test, vi } from 'vitest'
@@ -17,7 +16,7 @@ const protocol = {
 type Protocol = typeof protocol
 
 describe('Invalid channel send', () => {
-  test('replies EK08 and emits invalidMessage for a send with an invalid value', async () => {
+  test('replies EK02 and emits invalidMessage for a send with an invalid value', async () => {
     const handler = vi.fn(async (ctx: { readable: ReadableStream<string> }) => {
       for await (const _value of ctx.readable) {
       }
@@ -66,7 +65,10 @@ describe('Invalid channel send', () => {
     const response = await transports.client.read()
     expect(response.value?.payload.typ).toBe('error')
     expect(response.value?.payload.rid).toBe('c1')
-    expect((response.value?.payload as Record<string, unknown> | undefined)?.code).toBe('EK08')
+    expect(response.value?.payload).toMatchObject({
+      code: 'EK02',
+      data: { reason: 'INVALID_MESSAGE' },
+    })
     expect(invalidEvents.length).toBe(1)
 
     await server.dispose()
@@ -116,7 +118,8 @@ test.each(['invalid', 'oversized'] as const)('%s messages only answer the opener
     await send('send', randomIdentity())
     await send('send')
     expect((await transports.client.read()).value?.payload).toMatchObject({
-      code: kind === 'invalid' ? ErrorCodes.INVALID_MESSAGE : ErrorCodes.MESSAGE_TOO_LARGE,
+      code: 'EK02',
+      data: { reason: kind === 'invalid' ? 'INVALID_MESSAGE' : 'MESSAGE_TOO_LARGE' },
     })
     gate.resolve('done')
     expect((await transports.client.read()).value?.payload).toMatchObject({ val: 'done' })

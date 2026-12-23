@@ -1,14 +1,10 @@
-import {
-  type AnyClientMessageOf,
-  type AnyServerMessageOf,
-  ErrorCodes,
-  type ProtocolDefinition,
-} from '@enkaku/protocol'
+import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
 import { describe, expect, test, vi } from 'vitest'
 
+import * as calls from '../src/call-message.js'
 import { type AllowContext, type ProcedureHandlers, serve } from '../src/index.js'
 
 const protocol = {
@@ -301,7 +297,8 @@ describe('auth-mode message ordering', () => {
     expect(reply.value?.payload).toMatchObject({
       typ: 'error',
       rid: 'c1',
-      code: ErrorCodes.ACCESS_DENIED,
+      code: 'EK04',
+      data: { reason: 'ACCESS_DENIED' },
       msg: 'Access denied',
     })
 
@@ -364,4 +361,44 @@ describe('auth-mode message ordering', () => {
     await server.dispose()
     await transports.dispose()
   })
+})
+
+test.each(['send', 'abort'] as const)('hides verification details for a later %s', async (typ) => {
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const identity = randomIdentity()
+  const server = serve<Protocol>({
+    identity,
+    handlers: { chat: async () => 'done' },
+    transport: transports.server,
+  })
+  const payload =
+    typ === 'send'
+      ? { typ, rid: 'c1', prc: 'chat', val: 'hello' }
+      : { typ, rid: 'c1', rsn: 'Close' }
+  const message = await identity.signToken({ payload })
+  const verify = vi
+    .spyOn(calls, 'verifyCallMessage')
+    .mockRejectedValueOnce(new Error('private verification detail'))
+
+  const failure = server.events.once('handlerError')
+  const writes = vi.spyOn(transports.server, 'write')
+  try {
+    await transports.client.write(message as unknown as AnyClientMessageOf<Protocol>)
+    const { error } = await failure
+
+    expect(verify).toHaveBeenCalledOnce()
+    expect(writes).not.toHaveBeenCalled()
+    expect(error).toMatchObject({
+      code: 'EK04',
+      message: 'Access denied',
+      data: { reason: 'ACCESS_DENIED' },
+    })
+  } finally {
+    verify.mockRestore()
+    await server.dispose()
+    await transports.dispose()
+  }
 })

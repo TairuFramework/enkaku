@@ -195,9 +195,12 @@ test.each(['event', 'request', 'abort'])(
     const pending =
       kind === 'event'
         ? client.sendEvent('notify')
-        : expect(client.request('echo', { signal: controller.signal })).rejects.toBe(
-            kind === 'abort' ? 'Cancelled' : 'TransportDisposed',
-          )
+        : kind === 'abort'
+          ? expect(client.request('echo', { signal: controller.signal })).rejects.toBe('Cancelled')
+          : expect(client.request('echo', { signal: controller.signal })).rejects.toMatchObject({
+              code: 'EK08',
+              reason: 'CONNECTION_FAILED',
+            })
     await signing.promise
     if (kind === 'abort') {
       controller.abort('Cancelled')

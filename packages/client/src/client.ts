@@ -16,7 +16,7 @@ import type {
   ServerMessage,
   StreamProcedureDefinition,
 } from '@enkaku/protocol'
-import { ErrorCodes } from '@enkaku/protocol'
+import { EnkakuErrors } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
   createUnsignedToken,
@@ -27,6 +27,7 @@ import {
 } from '@kokuin/token'
 import { Disposer, defer } from '@sozai/async'
 import { b64uToUTF, toB64U } from '@sozai/codec'
+import { formatErrorCode } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
 import { getLogger, type Logger } from '@sozai/log'
 import {
@@ -42,7 +43,8 @@ import {
 import { createRuntime, type Runtime } from '@sozai/runtime'
 import { createPipe, writeTo } from '@sozai/stream'
 
-import { RequestError, RequestTimeoutError } from './error.js'
+import { connectionFailure, toConnectionError } from './connection-error.js'
+import { ConnectionError, RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
 import { completeReplyVerification, peerDocument, verifyServerReply } from './reply-verification.js'
 import { safeWrite, type WriteTarget } from './safe-write.js'
@@ -179,6 +181,7 @@ type RequestController<Result> = AbortController &
     error: (error: Error) => void
     aborted: (signal: AbortSignal) => void
     header?: AnyHeader
+    handedOff: boolean
     written: boolean
     verifyReply: boolean
     requestJTI?: string
@@ -218,6 +221,7 @@ function createController<T>(
   }
   const controller = Object.assign(new AbortController(), params, {
     result: deferred.promise,
+    handedOff: false,
     written: false,
     ok: (value: T) => {
       if (done) return
@@ -363,6 +367,8 @@ type WriteParams<Protocol extends ProtocolDefinition> = {
   header?: AnyHeader
   rid?: string
   owner?: AnyClientController
+  onHandoff?: () => void
+  onEventFailure?: (error: Error) => void
 }
 
 export type ClientParams<Protocol extends ProtocolDefinition> = {
@@ -411,6 +417,7 @@ export class Client<
   #tracer: Tracer
   #transport: ClientTransportOf<Protocol>
   #events: ClientEmitter = new EventEmitter<ClientEvents>()
+  #pendingEvents = new Set<(reason: unknown, openFailed?: boolean) => void>()
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
   #serverID?: string
@@ -424,7 +431,8 @@ export class Client<
     super({
       dispose: async (reason?: unknown) => {
         await this.#events.emit('disposing', { reason })
-        this.#abortControllers(reason)
+        if (reason instanceof ConnectionError) this.#abortControllers(reason.cause, true)
+        else this.#abortControllers(reason)
         await this.#transport.dispose(reason)
         await this.#events.emit('disposed', { reason })
         this.#logger.debug('disposed')
@@ -480,9 +488,23 @@ export class Client<
     this.#setupTransport()
   }
 
-  #abortControllers(reason?: unknown): void {
-    for (const controller of Object.values(this.#controllers)) {
-      controller.abort(reason)
+  #abortControllers(reason?: unknown, transportFailure = false): void {
+    const openFailed = this.#transport.openFailed
+    if (transportFailure) {
+      for (const fail of this.#pendingEvents) fail(reason, openFailed)
+    }
+    for (const [rid, controller] of Object.entries(this.#controllers)) {
+      controller.abort(
+        transportFailure
+          ? toConnectionError({
+              cause: reason,
+              rid,
+              handedOff: controller.handedOff,
+              openFailed,
+              followup: controller.resent,
+            })
+          : reason,
+      )
       controller.aborted(controller.abortSignal ?? controller.signal)
     }
     this.#controllers = Object.create(null)
@@ -497,10 +519,10 @@ export class Client<
       const newTransport = this.#handleTransportDisposed?.(transport.signal)
       if (newTransport == null) {
         this.#logger.debug('transport disposed')
-        this.abort('TransportDisposed')
+        this.abort(connectionFailure(transport.signal.reason, false))
       } else {
         this.#logger.debug('using new transport provided by transport disposed handler')
-        this.#abortControllers('TransportDisposed')
+        this.#abortControllers(transport.signal.reason, true)
         this.#transport = newTransport
         this.#verifiedServerID = undefined
         this.#serverConfirmed = false
@@ -553,7 +575,7 @@ export class Client<
               : 'completed',
         )
         if (error instanceof RequestError) {
-          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, error.code)
+          span.setAttribute(EnkakuAttributeKeys.ERROR_CODE, formatErrorCode(error))
           span.setAttribute(EnkakuAttributeKeys.ERROR_MESSAGE, error.message)
         }
         span.setStatus({
@@ -600,10 +622,10 @@ export class Client<
         const newTransport = this.#handleTransportError?.(error)
         if (newTransport == null) {
           this.#logger.debug('aborting following unhandled transport error', { cause })
-          this.abort(error)
+          this.abort(connectionFailure(error, false))
         } else {
           this.#logger.debug('using new transport provided by transport error handler')
-          this.#abortControllers(error)
+          this.#abortControllers(error, true)
           this.#transport = newTransport
           this.#verifiedServerID = undefined
           this.#serverConfirmed = false
@@ -636,7 +658,7 @@ export class Client<
         const resend = controller.resend
         if (
           msg.payload.typ === 'error' &&
-          msg.payload.code === ErrorCodes.DOCUMENT_MISSING &&
+          EnkakuErrors.is(msg.payload, 'DOCUMENT_MISSING') &&
           controller.type === 'request' &&
           !controller.settled &&
           controller.abortSignal == null &&
@@ -674,7 +696,7 @@ export class Client<
                 ((controller.abortSignal == null && !controller.signal.aborted) ||
                   (outcome.verified &&
                     outcome.payload.typ === 'error' &&
-                    outcome.payload.code === ErrorCodes.REQUEST_ABORTED &&
+                    EnkakuErrors.is(outcome.payload, 'REQUEST_ABORTED') &&
                     controller.abortSignal != null))
               )
             },
@@ -690,7 +712,7 @@ export class Client<
                   rid,
                   error,
                 })
-                if (payload.code === ErrorCodes.REQUEST_ABORTED && controller.abortSignal != null) {
+                if (EnkakuErrors.is(payload, 'REQUEST_ABORTED') && controller.abortSignal != null) {
                   controller.aborted(controller.abortSignal)
                 } else {
                   controller.error(error)
@@ -738,7 +760,7 @@ export class Client<
               rid: msg.payload.rid,
               error,
             })
-            if (msg.payload.code === ErrorCodes.REQUEST_ABORTED && controller.abortSignal != null) {
+            if (EnkakuErrors.is(msg.payload, 'REQUEST_ABORTED') && controller.abortSignal != null) {
               controller.aborted(controller.abortSignal)
             } else {
               controller.error(error)
@@ -815,8 +837,12 @@ export class Client<
     transport: ClientTransportOf<Protocol>
     signed: Promise<unknown>
   }): Promise<void> {
-    const onFailure = (error: Error) => {
-      if (!controller.settled) controller.abort(error)
+    const onFailure = (cause: unknown) => {
+      if (!controller.settled) {
+        controller.abort(
+          toConnectionError({ cause, rid, handedOff: controller.handedOff, followup: true }),
+        )
+      }
     }
     try {
       const message = await signed
@@ -838,7 +864,7 @@ export class Client<
         onFailure,
       })
     } catch (cause) {
-      onFailure(cause instanceof Error ? cause : new Error('Request resend failed', { cause }))
+      onFailure(cause)
     }
   }
 
@@ -863,10 +889,24 @@ export class Client<
     }
   }
 
-  async #startWrite({ payload, header, rid, owner }: WriteParams<Protocol>) {
-    if (this.signal.aborted) {
-      throw new Error('Client aborted', { cause: this.signal.reason })
-    }
+  #assertOpen(): void {
+    if (!this.signal.aborted) return
+    const cause = this.signal.reason
+    const options = { message: 'Client aborted', cause }
+    throw cause instanceof ConnectionError
+      ? new ConnectionError(EnkakuErrors.params('CONNECTION_FAILED', options))
+      : new RequestError(EnkakuErrors.params('CLIENT_CLOSED', options))
+  }
+
+  async #startWrite({
+    payload,
+    header,
+    rid,
+    owner,
+    onHandoff,
+    onEventFailure,
+  }: WriteParams<Protocol>) {
+    this.#assertOpen()
     const baseHeader = header ?? {}
     const enrichedHeader = otelInjectTraceContext(baseHeader)
     const finalHeader = Object.keys(enrichedHeader).length > 0 ? enrichedHeader : undefined
@@ -888,7 +928,7 @@ export class Client<
       const beforeAbort = payload.typ === 'send' && owner?.abortSignal != null
       if (owner?.settled && payload.typ !== 'abort' && !beforeAbort) return
       if (owner?.abortSignal != null && transport !== this.#transport) return
-      if (this.signal.aborted) throw new Error('Client aborted', { cause: this.signal.reason })
+      this.#assertOpen()
     } while (transport !== this.#transport)
     if (selectedRequest) {
       if (!('jti' in message.payload) || message.payload.jti !== challenge) {
@@ -919,6 +959,11 @@ export class Client<
         (payload.typ === 'request' || payload.typ === 'stream' || payload.typ === 'channel')
           ? { rid: payload.rid, procedure: owner.procedure, type: owner.type }
           : undefined,
+      onHandoff: () => {
+        onHandoff?.()
+        if (owner != null && payload.typ !== 'abort' && payload.typ !== 'send')
+          owner.handedOff = true
+      },
       onWritten: () => {
         if (
           owner != null &&
@@ -927,11 +972,20 @@ export class Client<
           owner.written = true
         }
       },
+      onEventFailure,
       onFailure: (error) => {
-        if (owner == null) return
+        if (owner == null || rid == null) return
         owner.writeFailed = true
         if (!owner.settled) {
-          owner.abort(error)
+          owner.abort(
+            toConnectionError({
+              cause: error,
+              rid,
+              handedOff: owner.handedOff,
+              openFailed: transport.openFailed,
+              followup: payload.typ === 'send' || payload.typ === 'abort' || owner.resent,
+            }),
+          )
         }
       },
     })
@@ -1047,10 +1101,26 @@ export class Client<
         } else {
           this.#logger.trace('send event {procedure} with data: {data}', { procedure, data })
         }
-        await this.#write({
-          payload: payload as unknown as AnyClientPayloadOf<Protocol>,
-          header: config.header,
-        })
+        const pending = defer<void>()
+        let handedOff = false
+        const fail = (cause: unknown, openFailed?: boolean) => {
+          if (!handedOff && !this.signal.aborted) return
+          pending.reject(connectionFailure(cause, handedOff && !openFailed))
+        }
+        this.#pendingEvents.add(fail)
+        try {
+          const sent = this.#write({
+            payload: payload as unknown as AnyClientPayloadOf<Protocol>,
+            header: config.header,
+            onEventFailure: pending.reject,
+            onHandoff: () => {
+              handedOff = true
+            },
+          })
+          await Promise.race([sent, pending.promise])
+        } finally {
+          this.#pendingEvents.delete(fail)
+        }
       },
     )
   }
@@ -1094,7 +1164,7 @@ export class Client<
         id: rid,
         controller,
         signal: providedSignal,
-        sent: Promise.reject(providedSignal),
+        sent: Promise.reject(providedSignal.reason),
       })
     }
 
@@ -1226,7 +1296,7 @@ export class Client<
         id: rid,
         controller,
         signal: providedSignal,
-        sent: Promise.reject(providedSignal),
+        sent: Promise.reject(providedSignal.reason),
         readable: receive.readable,
       })
       void call.catch(() => {})
@@ -1355,7 +1425,7 @@ export class Client<
           id: rid,
           controller,
           signal: providedSignal,
-          sent: Promise.reject(providedSignal),
+          sent: Promise.reject(providedSignal.reason),
           readable: receive.readable,
         }),
         { send, writable: writeTo(send) },

@@ -94,7 +94,10 @@ test('late completion cannot remove the next controller', async () => {
     )
   try {
     await write()
-    expect((await transports.client.read()).value?.payload).toMatchObject({ code: 'EK05' })
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      code: 'EK09',
+      data: { reason: 'HANDLER_TIMEOUT' },
+    })
     const start = server.events.once('handlerStart')
     await write()
     await start
@@ -141,7 +144,10 @@ test('holds the raw opening through the timeout write and releases once', async 
   }) as AnyClientMessageOf<P>
   try {
     await transports.client.write(raw)
-    expect((await transports.client.read()).value?.payload).toMatchObject({ code: 'EK05' })
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      code: 'EK09',
+      data: { reason: 'HANDLER_TIMEOUT' },
+    })
     expect(holdMessage).toHaveBeenCalledExactlyOnceWith(raw)
     expect(release).not.toHaveBeenCalled()
     flushed.resolve()

@@ -108,7 +108,7 @@ describe('Channel send authorization', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
         messageType: 'send',
       }),
@@ -249,7 +249,7 @@ describe('Channel send authorization', () => {
     const emitted = await handlerErrorEvent
     expect(emitted).toEqual(
       expect.objectContaining({
-        error: expect.objectContaining({ code: 'EK02' }),
+        error: expect.objectContaining({ code: 'EK04', data: { reason: 'ACCESS_DENIED' } }),
         category: 'auth',
         messageType: 'send',
       }),
@@ -327,4 +327,46 @@ describe('Channel send authorization', () => {
     await server.dispose()
     await transports.dispose()
   })
+})
+
+test.each<['send' | 'abort', string, string]>([
+  ['send', 'valid', 'EK03'],
+  ['abort', 'valid', 'EK03'],
+  ['send', 'altered', 'EK04'],
+  ['abort', 'altered', 'EK04'],
+])('expired %s with %s signature returns %s', async (typ, signature, code) => {
+  const signer = randomIdentity()
+  const handler = vi.fn()
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const server = serve<Protocol>({
+    identity: signer,
+    handlers: { chat: handler },
+    transport: transports.server,
+  })
+  const claims = { rid: 'expired', aud: signer.id, exp: Math.floor(Date.now() / 1000) - 60 }
+  const payload =
+    typ === 'send' ? ({ ...claims, typ, prc: 'chat', val: 'hello' } as const) : { ...claims, typ }
+  const message = await signer.signToken({ payload })
+
+  if (signature === 'altered') {
+    message.signature = (message.signature.startsWith('A') ? 'B' : 'A') + message.signature.slice(1)
+  }
+
+  const event = server.events.once('handlerError')
+  const writes = vi.spyOn(transports.server, 'write')
+  await transports.client.write(message)
+  const failure = await event
+  const expected =
+    signature === 'altered'
+      ? { code, message: 'Access denied', data: { reason: 'ACCESS_DENIED' } }
+      : { code, message: 'Token expired', data: { reason: 'TOKEN_EXPIRED' } }
+  expect(failure).toMatchObject({ category: 'auth', messageType: typ, error: expected })
+  expect(writes).not.toHaveBeenCalled()
+  expect(handler).not.toHaveBeenCalled()
+
+  await server.dispose()
+  await transports.dispose()
 })

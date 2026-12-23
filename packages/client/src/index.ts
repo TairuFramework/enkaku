@@ -15,11 +15,12 @@ export type {
 } from './client.js'
 export { Client } from './client.js'
 export {
-  type ErrorObjectType,
+  ConnectionError,
   RequestError,
   type RequestErrorParams,
   RequestTimeoutError,
   ServerAuthenticationError,
   type ServerAuthenticationErrorParams,
+  type ServerAuthenticationReason,
 } from './error.js'
 export type { ClientEmitter, ClientEvents, ClientRequestStatus } from './events.js'
