@@ -1,10 +1,16 @@
 ---
-"@enkaku/protocol": patch
-"@enkaku/client": patch
-"@enkaku/server": patch
-"@enkaku/http-fetch": patch
-"@enkaku/socket": patch
-"@enkaku/transport": patch
+"@enkaku/protocol": minor
+"@enkaku/client": minor
+"@enkaku/server": minor
+"@enkaku/http-fetch": minor
+"@enkaku/socket": minor
+"@enkaku/transport": minor
+"@enkaku/electron": minor
+"@enkaku/http-serve": minor
+"@enkaku/message": minor
+"@enkaku/node-streams": minor
+"@enkaku/react": minor
+"@enkaku/standalone": minor
 ---
 
 Report errors with shared categories and exact reasons. Clients and servers must upgrade together.
