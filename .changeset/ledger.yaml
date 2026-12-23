@@ -82,6 +82,10 @@
   dir: packages/client
   intents:
     - abort-cleanup-terminal
+"@enkaku/client@0.24.0":
+  dir: packages/client
+  intents:
+    - coded-errors
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -98,6 +102,10 @@
   dir: packages/electron
   intents:
     - compact-signed-wire
+"@enkaku/electron@0.24.0":
+  dir: packages/electron
+  intents:
+    - coded-errors
 "@enkaku/http-fetch@0.21.0":
   dir: packages/http-fetch
   intents:
@@ -127,6 +135,10 @@
   intents:
     - client-reply-failures
     - compact-signed-wire
+"@enkaku/http-fetch@0.24.0":
+  dir: packages/http-fetch
+  intents:
+    - coded-errors
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -179,6 +191,10 @@
   dir: packages/http-serve
   intents:
     - request-id-ownership
+"@enkaku/http-serve@0.24.0":
+  dir: packages/http-serve
+  intents:
+    - coded-errors
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -187,6 +203,10 @@
   dir: packages/message
   intents:
     - compact-signed-wire
+"@enkaku/message@0.24.0":
+  dir: packages/message
+  intents:
+    - coded-errors
 "@enkaku/node-streams@0.22.0":
   dir: packages/node-streams
   intents:
@@ -195,6 +215,10 @@
   dir: packages/node-streams
   intents:
     - compact-signed-wire
+"@enkaku/node-streams@0.24.0":
+  dir: packages/node-streams
+  intents:
+    - coded-errors
 "@enkaku/otel@0.22.0":
   dir: packages/otel
   intents:
@@ -246,6 +270,10 @@
   dir: packages/protocol
   intents:
     - short-identity-documents
+"@enkaku/protocol@0.24.0":
+  dir: packages/protocol
+  intents:
+    - coded-errors
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -273,6 +301,7 @@
 "@enkaku/react@0.24.0":
   dir: packages/react
   intents:
+    - coded-errors
     - react-receive-latest-errors
 "@enkaku/server@0.21.0":
   dir: packages/server
@@ -361,6 +390,10 @@
   dir: packages/server
   intents:
     - omit-signed-data
+"@enkaku/server@0.24.0":
+  dir: packages/server
+  intents:
+    - coded-errors
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:
@@ -377,6 +410,10 @@
   dir: packages/socket
   intents:
     - compact-signed-wire
+"@enkaku/socket@0.24.0":
+  dir: packages/socket
+  intents:
+    - coded-errors
 "@enkaku/standalone@0.21.0":
   dir: packages/standalone
   intents:
@@ -402,6 +439,10 @@
   dir: packages/standalone
   intents:
     - kokuin-0-9
+"@enkaku/standalone@0.24.0":
+  dir: packages/standalone
+  intents:
+    - coded-errors
 "@enkaku/transport@0.21.0":
   dir: packages/transport
   intents:
@@ -423,3 +464,7 @@
   dir: packages/transport
   intents:
     - request-id-ownership
+"@enkaku/transport@0.24.0":
+  dir: packages/transport
+  intents:
+    - coded-errors
