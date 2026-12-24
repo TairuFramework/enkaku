@@ -44,7 +44,6 @@
     "@sozai/codec": "catalog:",
     "@sozai/error": "catalog:",
     "@sozai/event": "catalog:",
-    "@sozai/execution": "catalog:",
     "@sozai/log": "catalog:",
     "@sozai/otel": "catalog:",
     "@sozai/runtime": "catalog:",

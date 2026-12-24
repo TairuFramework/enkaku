@@ -44,7 +44,6 @@ catalog:
   '@sozai/codec': ^0.5.1
   '@sozai/error': ^0.1.0
   '@sozai/event': ^0.1.7
-  '@sozai/execution': ^0.2.3
   '@sozai/http-client': ^0.2.0
   '@sozai/http-util': ^0.1.1
   '@sozai/json': ^0.4.1
