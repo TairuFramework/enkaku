@@ -41,7 +41,7 @@ A refused reply after an abort keeps the abort reason.
 
 With `verifyReply`, the client checks the value after the signature.
 With a `protocol`, the message of `REPLY_UNKNOWN_TYPE` names the JavaScript type of an unknown reply type instead of quoting it.
-Validators are built on first use and shared by clients of the same protocol object, so define the protocol once.
+Validators are built on first use and shared by clients of the same protocol object, so define the protocol once and do not change it after its first use. The client keeps using the validators it has built.
 
 ## Reply verification
 

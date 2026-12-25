@@ -284,6 +284,27 @@ describe('results', () => {
   })
 })
 
+test('an error thrown while checking a value fails only its call, without its text', async () => {
+  const { logger, calls } = spyLogger()
+  const { client, read, reply, openOther } = setup({ logger })
+  const settleOther = await openOther()
+  const call = client.request('profile')
+  await read()
+  await reply({
+    typ: 'result',
+    rid: call.id,
+    val: {
+      get name() {
+        throw new TypeError(SECRET)
+      },
+    },
+  })
+  const error = await call.catch((cause: unknown) => cause)
+  expect(error).toMatchObject({ ...INVALID_REPLY, cause: { message: 'Reply check failed' } })
+  expect(readableText([error, calls()])).not.toContain(SECRET)
+  await settleOther()
+})
+
 describe('streams and channels', () => {
   test('a stream value for a plain request is refused', async () => {
     const { client, read, reply, openOther } = setup()
@@ -396,6 +417,49 @@ describe('streams and channels', () => {
     expect(values).toEqual(['one', 'two'])
   })
 
+  test.each(STREAM_KINDS)(
+    'a wrong value before the open message is sent ends the call and never opens it: %s',
+    async (kind) => {
+      const identity = defer<SigningIdentity>()
+      const { transports, read, reply, open } = setup({ identity: identity.promise })
+      const writes = vi.spyOn(transports.client, 'write')
+      const call = open(kind)
+      await reply({ typ: 'receive', rid: call.id, val: 42 })
+      await expect(call).rejects.toMatchObject(INVALID_REPLY)
+      await expect(call.readable.getReader().read()).rejects.toMatchObject(INVALID_REPLY)
+      expect(writes).not.toHaveBeenCalled()
+
+      identity.resolve(randomIdentity())
+      expect((await read()).payload).toMatchObject({ typ: 'abort', rid: call.id })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(writes).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  test('replies after a refused one are late while a read is pending', async () => {
+    const { client, read, reply, open, openOther } = setup()
+    const settleOther = await openOther()
+    const call = open('stream')
+    await read()
+    const late: Array<string> = []
+    client.events.on('lateReply', ({ rid }) => {
+      late.push(rid)
+    })
+    const reader = call.readable.getReader()
+    const pending = expect(reader.read()).rejects.toMatchObject(INVALID_REPLY)
+    await Promise.all([
+      reply({ typ: 'receive', rid: call.id, val: 1 }),
+      reply({ typ: 'receive', rid: call.id, val: 'good' }),
+      reply({ typ: 'receive', rid: call.id, val: 2 }),
+      reply({ typ: 'result', rid: call.id, val: 'done' }),
+    ])
+    await pending
+    await expect(call).rejects.toMatchObject(INVALID_REPLY)
+    await settleOther()
+    expect(late).toEqual([call.id, call.id, call.id])
+    await expect(reader.read()).rejects.toMatchObject(INVALID_REPLY)
+  })
+
   test('a wrong value after the reader cancelled still rejects only its call', async () => {
     const { read, reply, open, openOther } = setup()
     const settleOther = await openOther()
@@ -410,9 +474,9 @@ describe('streams and channels', () => {
 })
 
 describe('signed replies', () => {
-  test('a verified reply is checked after its signature', async () => {
+  function setupSigned() {
     const signer = randomIdentity()
-    const { client, read, write } = setup({
+    const fixture = setup({
       serverID: signer.id,
       identity: randomIdentity(),
       verifyReply: true,
@@ -423,11 +487,33 @@ describe('signed replies', () => {
         throw new Error('Expected signed request')
       }
       const { rid, jti: req } = payload
-      await write(
+      await fixture.write(
         await by.signToken({ payload: { typ: 'result' as const, rid, req, iss: by.id, val } }),
       )
     }
+    return { ...fixture, signer, answer }
+  }
 
+  test.each([
+    ['wrong then good', 42, 'ok'],
+    ['good then wrong', 'ok', 42],
+  ])('a second verified reply for the same call changes nothing: %s', async (_name, ...values) => {
+    const { client, read, answer } = setupSigned()
+    const other = client.request('echo')
+    const otherRequest = await read()
+    const call = client.request('echo')
+    const outcome = call.catch((error: unknown) => error)
+    const request = await read()
+    await Promise.all(values.map((val) => answer({ request, val })))
+    const expected =
+      values[0] === 'ok' ? 'ok' : expect.objectContaining({ reason: 'INVALID_REPLY' })
+    expect(await outcome).toEqual(expected)
+    await answer({ request: otherRequest, val: 'ok' })
+    await expect(other).resolves.toBe('ok')
+  })
+
+  test('a verified reply is checked after its signature', async () => {
+    const { client, read, answer, signer } = setupSigned()
     const other = client.request('echo')
     const otherRequest = await read()
 
@@ -531,6 +617,11 @@ describe('error replies', () => {
       },
     ],
     [
+      'with the code of another category',
+      'DOCUMENT_MISSING',
+      { code: 'EK01', data: { reason: 'DOCUMENT_MISSING' } },
+    ],
+    [
       'without a message',
       'INVALID_REPLY',
       { code: 'EK06', msg: undefined, data: { reason: 'DOCUMENT_MISSING' } },
@@ -549,6 +640,21 @@ describe('error replies', () => {
       await settleOther()
     },
   )
+
+  test('a second DOCUMENT_MISSING fails the call', async () => {
+    const { client, transports, read, reply, openOther } = setup({ identity: randomIdentity() })
+    const writes = vi.spyOn(transports.client, 'write')
+    const settleOther = await openOther()
+    const call = client.request('echo')
+    const data = { reason: 'DOCUMENT_MISSING' }
+    for (let i = 0; i < 2; i++) {
+      await read()
+      await reply({ typ: 'error', rid: call.id, code: 'EK06', msg: 'Missing document', data })
+    }
+    await expect(call).rejects.toMatchObject({ code: 'EK06', reason: 'DOCUMENT_MISSING' })
+    expect(writes).toHaveBeenCalledTimes(3)
+    await settleOther()
+  })
 
   test('DOCUMENT_MISSING in a well-formed error sends the request again', async () => {
     const { client, read, reply } = setup({ identity: randomIdentity() })

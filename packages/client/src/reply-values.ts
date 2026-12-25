@@ -20,11 +20,15 @@ type ReplyValueParams = {
   value: unknown
 }
 
-type ReplyRefusal = { schemaPath?: string }
+type ReplyRefusal = { schemaPath?: string; cause?: unknown }
 
 export type ReplyChecks = {
   refuse: (params: ReplyValueParams) => ReplyRefusal | undefined
 }
+
+type CompiledSchema = { validator: Validator<unknown> } | { cause: unknown }
+
+const DOCUMENT_MISSING_CODE = EnkakuErrors.params('DOCUMENT_MISSING').code
 
 const checksByProtocol = new WeakMap<ProtocolDefinition, ReplyChecks>()
 
@@ -32,15 +36,19 @@ export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
   const existing = checksByProtocol.get(protocol)
   if (existing != null) return existing
 
-  const validators = new Map<string, Validator<unknown>>()
+  const compiledSchemas = new Map<string, CompiledSchema>()
 
-  function getValidator(key: string, schema: Schema): Validator<unknown> {
-    let validator = validators.get(key)
-    if (validator == null) {
-      validator = createValidator<Schema, unknown>(schema)
-      validators.set(key, validator)
+  function compile(key: string, schema: Schema): CompiledSchema {
+    let compiled = compiledSchemas.get(key)
+    if (compiled == null) {
+      try {
+        compiled = { validator: createValidator<Schema, unknown>(schema, { allErrors: false }) }
+      } catch (cause) {
+        compiled = { cause }
+      }
+      compiledSchemas.set(key, compiled)
     }
-    return validator
+    return compiled
   }
 
   const checks: ReplyChecks = {
@@ -56,14 +64,15 @@ export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
       if (schema == null) return kind === 'result' ? undefined : {}
       if (value === undefined) return {}
 
-      const validator = getValidator(`${kind}:${procedure}`, schema)
+      const compiled = compile(`${kind}:${procedure}`, schema)
+      if (!('validator' in compiled)) return compiled
       try {
-        const checked = checkInput(value, validator)
+        const checked = checkInput(value, compiled.validator)
         if (checked.ok) return
         const { schemaPath } = checked.error.data
         return typeof schemaPath === 'string' ? { schemaPath } : {}
-      } catch {
-        return {}
+      } catch (error) {
+        return error instanceof RangeError ? {} : { cause: new Error('Reply check failed') }
       }
     },
   }
@@ -71,11 +80,15 @@ export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
   return checks
 }
 
-type InvalidReplyData = ReplyRefusal & { procedure: string }
+type InvalidReplyParams = ReplyRefusal & { procedure: string }
 
-function invalidReply(data: InvalidReplyData, options?: { cause: unknown }): RequestError {
+function invalidReply({ cause, ...data }: InvalidReplyParams): RequestError {
   return new RequestError(
-    EnkakuErrors.params('INVALID_REPLY', { message: 'Invalid reply', data, ...options }),
+    EnkakuErrors.params('INVALID_REPLY', {
+      message: 'Invalid reply',
+      data,
+      ...(cause === undefined ? {} : { cause }),
+    }),
   )
 }
 
@@ -96,12 +109,8 @@ export function checkReply({ checks, call, payload }: CheckReplyParams): Request
   if (payload.typ !== 'result' && payload.typ !== 'receive') return
   if (payload.typ === 'receive' && call.type === 'request') return invalidReply({ procedure })
 
-  try {
-    const refusal = checks.refuse({ procedure, kind: payload.typ, value: payload.val })
-    return refusal && invalidReply({ procedure, ...refusal })
-  } catch (cause) {
-    return invalidReply({ procedure }, { cause })
-  }
+  const refusal = checks.refuse({ procedure, kind: payload.typ, value: payload.val })
+  return refusal && invalidReply({ procedure, ...refusal })
 }
 
 export type DocumentRequestParams = {
@@ -112,7 +121,12 @@ export type DocumentRequestParams = {
 export function isDocumentRequest({ checks, payload }: DocumentRequestParams): boolean {
   if (payload.typ !== 'error') return false
   if (checks == null) return EnkakuErrors.is(payload, 'DOCUMENT_MISSING')
-  return EnkakuErrors.matchAny(RequestError.fromPayload(payload), 'DOCUMENT_MISSING') != null
+  const { code, msg: message, data } = payload
+  return (
+    code === DOCUMENT_MISSING_CODE &&
+    isErrorObject({ code, message, data }) &&
+    EnkakuErrors.isDirect(payload, 'DOCUMENT_MISSING')
+  )
 }
 
 export type ReplyPipe<T> = ReadableWritablePair<T, T> & {
