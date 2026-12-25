@@ -38,6 +38,21 @@ export function getErrorName(cause: unknown): string | undefined {
   return cause instanceof Error ? cause.name : undefined
 }
 
+type LogFailureParams = {
+  logger: Logger
+  redacted: boolean
+  message: string
+  cause: unknown
+}
+
+export function logFailure({ logger, redacted, message, cause }: LogFailureParams): void {
+  if (redacted) {
+    logger.warn(`${message}: {name}`, { name: getErrorName(cause) })
+  } else {
+    logger.warn(message, { cause })
+  }
+}
+
 type LogListenerErrorParams = {
   logger: Logger
   redacted: boolean

@@ -63,26 +63,28 @@ export function handleProcessPort(
     getLogger(['enkaku', 'electron', 'main']).error('Failed to create process port', { cause })
   }
 
-  async function createPort(event: IpcMainEvent): Promise<void> {
+  async function createPort(event: IpcMainEvent, id: unknown): Promise<void> {
     if (allowedSenderURLs != null) {
       const senderURL = event.senderFrame?.url
       if (senderURL == null || !isAllowedSenderURL(senderURL, allowedSenderURLs)) {
         return
       }
     }
+    const channel = `enkaku:process/${name}/port`
+    const answer = typeof id === 'string' ? { id } : null
     const { port1, port2 } = new MessageChannelMain()
     try {
       await handler(port1, event)
     } catch (cause) {
       logFailure(cause)
-      event.sender.postMessage(`enkaku:process/${name}/port`, null)
+      event.sender.postMessage(channel, answer)
       return
     }
-    event.sender.postMessage(`enkaku:process/${name}/port`, null, [port2])
+    event.sender.postMessage(channel, answer, [port2])
   }
 
-  ipcMain.on(`enkaku:process/${name}/create`, (event) => {
-    createPort(event).catch(logFailure)
+  ipcMain.on(`enkaku:process/${name}/create`, (event, id) => {
+    createPort(event, id).catch(logFailure)
   })
 }
 

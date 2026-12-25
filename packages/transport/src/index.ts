@@ -1,19 +1,15 @@
 import { Disposer } from '@sozai/async'
-import { EventEmitter } from '@sozai/event'
-import { getLogger, type Logger } from '@sozai/log'
+import type { EventEmitter } from '@sozai/event'
+import { getLogger } from '@sozai/log'
 import { createConnection, writeTo } from '@sozai/stream'
+
+import { TransportEventEmitter, type TransportEvents } from './events.js'
+
+export type { TransportEvents } from './events.js'
 
 export type TransportStream<R, W> = ReadableWritablePair<R, W> | Promise<ReadableWritablePair<R, W>>
 
 export type TransportInput<R, W> = TransportStream<R, W> | (() => TransportStream<R, W>)
-
-export type TransportEvents = {
-  writeFailed: { error: Error; rid?: string }
-  readFailed: { error: Error }
-  disposing: { reason?: unknown }
-  disposed: { reason?: unknown }
-  requestAborted: { rid: string; reason?: unknown }
-}
 
 export type TransportType<R, W> = Disposer &
   Partial<{ get openFailed(): boolean }> & {
@@ -32,8 +28,7 @@ export type TransportParams<R, W> = {
 }
 
 export class Transport<R, W> extends Disposer implements TransportType<R, W> {
-  #events: EventEmitter<TransportEvents>
-  #logger: Logger
+  #events: TransportEventEmitter
   #openFailed = false
   #params: TransportParams<R, W>
   /** @internal */
@@ -49,7 +44,7 @@ export class Transport<R, W> extends Disposer implements TransportType<R, W> {
         try {
           await this.#events.emit('disposing', { reason })
         } catch (cause) {
-          this.#logger.warn('disposing listener failed', { cause })
+          this.#events.logFailure('disposing', cause)
         }
         if (this._stream != null) {
           try {
@@ -57,12 +52,15 @@ export class Transport<R, W> extends Disposer implements TransportType<R, W> {
             await writer.close()
           } catch {}
         }
-        await this.#events.emit('disposed', { reason })
+        try {
+          await this.#events.emit('disposed', { reason })
+        } catch (cause) {
+          this.#events.logFailure('disposed', cause)
+        }
       },
       signal: params.signal,
     })
-    this.#logger = getLogger(['enkaku', 'transport'])
-    this.#events = new EventEmitter<TransportEvents>({ logger: this.#logger })
+    this.#events = new TransportEventEmitter(getLogger(['enkaku', 'transport']))
     this.#params = params
   }
 
@@ -119,7 +117,11 @@ export class Transport<R, W> extends Disposer implements TransportType<R, W> {
     try {
       return await reader.read()
     } catch (error) {
-      await this.#events.emit('readFailed', { error: error as Error })
+      try {
+        await this.#events.emit('readFailed', { error: error as Error })
+      } catch (cause) {
+        this.#events.logFailure('readFailed', cause)
+      }
       throw error
     }
   }

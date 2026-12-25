@@ -1,6 +1,11 @@
-import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
+import type {
+  AnyClientMessageOf,
+  AnyServerMessageOf,
+  ProtocolDefinition,
+  ServerTransportOf,
+} from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
-import { createUnsignedToken, randomIdentity } from '@kokuin/token'
+import { createUnsignedToken, isSignedToken, randomIdentity, type Token } from '@kokuin/token'
 import { getLogger } from '@sozai/log'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
@@ -15,6 +20,8 @@ const protocol = {
   echo: { type: 'request', param: { type: 'string' }, result: { type: 'string' } },
 } as const satisfies ProtocolDefinition
 type Protocol = typeof protocol
+
+const readFailure = new Error('read')
 
 const rejections: Array<unknown> = []
 const onRejection = (reason: unknown) => {
@@ -32,18 +39,25 @@ afterEach(() => {
 
 type SetupParams = Pick<
   ServerParams<Protocol>,
-  'handlers' | 'limits' | 'onInvocation' | 'redactProcedures'
+  'handlers' | 'limits' | 'onInvocation' | 'redactProcedures' | 'replay' | 'signReply'
 > & {
   access: ServerAccessOptions
   hold: (message: unknown) => (() => void) | undefined
+  prepare: (transport: ServerTransportOf<Protocol>) => void
 }
 
-function setup({ access = { requireAuth: false }, hold, ...params }: Partial<SetupParams> = {}) {
+function setup({
+  access = { requireAuth: false },
+  hold,
+  prepare,
+  ...params
+}: Partial<SetupParams> = {}) {
   const transports = new DirectTransports<
     AnyServerMessageOf<Protocol>,
     AnyClientMessageOf<Protocol>
   >()
   if (hold != null) transports.server.holdMessage = hold
+  prepare?.(transports.server)
   const logger = getLogger(['test', 'server'])
   const debug = vi.spyOn(logger, 'debug')
   const warn = vi.spyOn(logger, 'warn')
@@ -252,15 +266,25 @@ test('releases the handler slot once when a handler cannot be started', async ()
   gate.resolve('done')
 })
 
+test('forgets the controller of a handler that cannot be started', async () => {
+  const { request, transports, write } = setup({ limits: { maxControllers: 1 } })
+  const payload = { typ: 'request', rid: 'bad', prc: { toString: 0 }, prm: 'x' }
+  await write(createUnsignedToken({ payload }))
+  expect((await transports.client.read()).value?.payload).toMatchObject({ rid: 'bad' })
+  await expect(request('next')).resolves.toMatchObject({ typ: 'result', val: 'next' })
+})
+
 test.each(['authentication', 'invocation hook'])(
   'answers and reports a request that fails while it is opened: %s',
   async (kind) => {
     const identity = randomIdentity()
-    const { request, server, transports, warn, write } = setup(
-      kind === 'authentication'
+    const release = vi.fn()
+    const { request, server, transports, warn, write } = setup({
+      hold: () => release,
+      ...(kind === 'authentication'
         ? { access: { identity, accessRules: { '*': { allow: true } } } }
-        : { onInvocation: async () => {} },
-    )
+        : { onInvocation: async () => {} }),
+    })
     const invalid = vi.fn()
     server.events.on('invalidMessage', invalid)
     const payload = { typ: 'request', rid: 'one', prc: { toString: 0 }, prm: 'x' }
@@ -277,6 +301,8 @@ test.each(['authentication', 'invocation hook'])(
       rid: 'one',
       code: 'EK02',
     })
+    await settleRejections()
+    expect(release).toHaveBeenCalledTimes(1)
     await expect(request('two')).resolves.toMatchObject({ rid: 'two' })
   },
 )
@@ -339,3 +365,321 @@ test('logs a failing release callback and reads the next message', async () => {
   expect(failed).not.toHaveBeenCalled()
   expect(warn).toHaveBeenCalledWith('failed to release message', { cause })
 })
+
+test('reports an event that fails while it is opened', async () => {
+  const { request, server, warn, write } = setup({ onInvocation: async () => {} })
+  const invalid = vi.fn()
+  server.events.on('invalidMessage', invalid)
+  await write(createUnsignedToken({ payload: { typ: 'event', prc: { toString: 0 } } }))
+  await settleRejections()
+
+  expect(rejections).toEqual([])
+  expect(invalid).toHaveBeenCalledTimes(1)
+  expect(warn).toHaveBeenCalledWith('failed to handle client message', {
+    cause: expect.any(TypeError),
+  })
+  await expect(request('next')).resolves.toMatchObject({ typ: 'result', val: 'next' })
+})
+
+test('keeps serving after a message whose payload cannot be read', async () => {
+  const { request, server, write } = setup()
+  const invalid = vi.fn()
+  server.events.on('invalidMessage', invalid)
+  const cause = new Error('payload')
+  const message = {
+    get payload() {
+      throw cause
+    },
+  }
+  await write(message)
+  await settleRejections()
+
+  expect(rejections).toEqual([])
+  expect(invalid).toHaveBeenCalledTimes(1)
+  expect(invalid.mock.calls[0]?.[0].error.cause).toBe(cause)
+  expect(invalid.mock.calls[0]?.[0].message).toBe(message)
+  await expect(request('next')).resolves.toMatchObject({ typ: 'result', val: 'next' })
+})
+
+test.each([
+  ['a request', { typ: 'request', rid: 'a', prc: 'echo', prm: 'x' }, 1],
+  ['an event', { typ: 'event', prc: 'echo' }, 1],
+  ['a send', { typ: 'send', rid: 'a', prc: 'echo', val: 'x' }, 2],
+  ['an abort', { typ: 'abort', rid: 'a' }, 2],
+  ['an oversized event', { typ: 'event', prc: 'echo', data: 'x'.repeat(500) }, 2],
+  ['an oversized request', { typ: 'request', rid: 'a', prc: 'echo', prm: 'x'.repeat(500) }, 2],
+  ['an oversized abort', { typ: 'abort', rid: 'a', rsn: 'x'.repeat(500) }, 2],
+])('reads on without an added step after %s', async (_name, payload, expected) => {
+  const transports = new DirectTransports<
+    AnyServerMessageOf<Protocol>,
+    AnyClientMessageOf<Protocol>
+  >()
+  const server = new Server<Protocol>({
+    handlers: { echo: ({ param }) => param },
+    limits: { maxMessageSize: 200 },
+    requireAuth: false,
+  })
+  onTestFinished(async () => {
+    await server.dispose()
+    await transports.dispose()
+  })
+  const received = Promise.withResolvers<Awaited<ReturnType<typeof transports.server.read>>>()
+  const read = vi
+    .spyOn(transports.server, 'read')
+    .mockReturnValueOnce(received.promise)
+    .mockReturnValue(new Promise(() => {}))
+  void server.handle(transports.server)
+  received.resolve({
+    done: false,
+    value: createUnsignedToken({ payload }) as unknown as AnyClientMessageOf<Protocol>,
+  })
+  let steps = 0
+  while (read.mock.calls.length < 2 && steps < 50) {
+    await Promise.resolve()
+    steps++
+  }
+  expect(steps).toBe(expected)
+})
+
+type FailingEvent = 'disposing' | 'disposed'
+
+test.each([
+  ['disposing', false],
+  ['disposing', true],
+  ['disposed', false],
+  ['disposed', true],
+] satisfies Array<[FailingEvent, boolean]>)(
+  'logs a failing %s listener and finishes disposal, redacted: %s',
+  async (event, redacted) => {
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    const { server, warn } = setup(redacted ? { redactProcedures: ['echo'] } : {})
+    const cause = new Error('listener')
+    server.events.on(event, async () => {
+      throw cause
+    })
+    await server.dispose()
+
+    expect(log).not.toHaveBeenCalled()
+    if (redacted) {
+      expect(warn).toHaveBeenCalledWith('listener for {event} failed: {name}', {
+        event,
+        name: 'Error',
+      })
+    } else {
+      expect(warn).toHaveBeenCalledWith('listener for {event} failed', { event, cause })
+    }
+  },
+)
+
+test.each([false, true])('logs a failed read, redacted: %s', async (redacted) => {
+  const { handled, server, transports, warn } = setup({
+    redactProcedures: redacted ? ['echo'] : undefined,
+    prepare: (transport) => {
+      vi.spyOn(transport, 'read').mockRejectedValue(readFailure)
+    },
+  })
+  await handled
+
+  expect(server.activeTransportsCount).toBe(0)
+  expect(transports.server.signal.aborted).toBe(true)
+  if (redacted) {
+    expect(warn).toHaveBeenCalledWith('failed to read from transport: {name}', { name: 'Error' })
+  } else {
+    expect(warn).toHaveBeenCalledWith('failed to read from transport', { cause: readFailure })
+  }
+})
+
+test.each([false, true])('logs a failing release callback, redacted: %s', async (redacted) => {
+  const cause = new Error('release')
+  const { request, warn } = setup({
+    hold: () => () => {
+      throw cause
+    },
+    redactProcedures: redacted ? ['echo'] : undefined,
+  })
+  await request('one')
+  await settleRejections()
+
+  if (redacted) {
+    expect(warn).toHaveBeenCalledWith('failed to release message: {name}', { name: 'Error' })
+  } else {
+    expect(warn).toHaveBeenCalledWith('failed to release message', { cause })
+  }
+})
+
+test.each([
+  ['request', false],
+  ['request', true],
+  ['abort', false],
+  ['abort', true],
+])('logs a failing replay cache for a %s, redacted: %s', async (typ, redacted) => {
+  const identity = randomIdentity()
+  const caller = randomIdentity()
+  const cause = new Error('cache')
+  let failing = typ === 'request'
+  const { handled, warn, write } = setup({
+    access: { identity, accessRules: { '*': { allow: true } } },
+    handlers: {
+      echo: async ({ signal }) => {
+        await new Promise((resolve) => signal.addEventListener('abort', resolve))
+        return 'stopped'
+      },
+    },
+    redactProcedures: redacted ? ['echo'] : undefined,
+    replay: {
+      cache: {
+        checkAndRecord: () => {
+          if (failing) throw cause
+          failing = true
+          return true
+        },
+      },
+    },
+  })
+  const claims = { rid: 'one', aud: identity.id, exp: Math.floor(Date.now() / 1000) + 60 }
+  await write(
+    await caller.signToken({ payload: { ...claims, typ: 'request', prc: 'echo', prm: 'x' } }),
+  )
+  if (typ === 'abort') await write(await caller.signToken({ payload: { ...claims, typ } }))
+  await handled
+
+  if (redacted) {
+    expect(warn).toHaveBeenCalledWith('replay cache check failed: {name}', { name: 'Error' })
+  } else {
+    expect(warn).toHaveBeenCalledWith('replay cache check failed', { cause })
+  }
+})
+
+test.each([
+  ['a redacted procedure', { live: 'plain', procedure: 'secret', redacted: true }],
+  ['an unknown procedure', { live: 'plain', procedure: 'other', redacted: true }],
+  ['another procedure', { live: 'secret', procedure: 'plain', redacted: false }],
+])(
+  'logs a message that cannot be held by its own procedure: %s',
+  async (_name, { live, procedure, redacted }) => {
+    const gate = Promise.withResolvers<string>()
+    const cause = new Error('hold')
+    const hold = vi.fn((): (() => void) | undefined => () => {})
+    const { warn, write } = setup({
+      handlers: { plain: () => gate.promise, secret: () => gate.promise } as never,
+      hold,
+      redactProcedures: ['secret'],
+    })
+    const payload = { typ: 'request', rid: 'same', prm: 'x' }
+    await write(createUnsignedToken({ payload: { ...payload, prc: live } }))
+    await settleRejections()
+    hold.mockImplementationOnce(() => {
+      throw cause
+    })
+    await write(createUnsignedToken({ payload: { ...payload, prc: procedure } }))
+    await settleRejections()
+
+    if (redacted) {
+      expect(warn).toHaveBeenCalledWith('failed to handle client message: {name}', {
+        name: 'Error',
+      })
+    } else {
+      expect(warn).toHaveBeenCalledWith('failed to handle client message', { cause })
+    }
+    gate.resolve('done')
+  },
+)
+
+test('signs the reply to a request that fails after authentication', async () => {
+  const identity = randomIdentity()
+  const caller = randomIdentity()
+  let failing = false
+  const { transports, write } = setup({
+    access: { identity, accessRules: { '*': { allow: true } } },
+    handlers: {
+      get echo() {
+        if (failing) {
+          failing = false
+          throw new Error('lookup')
+        }
+        return ({ param }: { param: string }) => param
+      },
+    },
+    onInvocation: async ({ rid }) => {
+      failing = rid === 'bad'
+    },
+    signReply: true,
+  })
+  async function call(rid: string) {
+    const payload = {
+      typ: 'request',
+      rid,
+      prc: 'echo',
+      prm: 'x',
+      aud: identity.id,
+      jti: rid,
+      exp: Math.floor(Date.now() / 1000) + 60,
+    }
+    await write(await caller.signToken({ payload }))
+    return (await transports.client.read()).value
+  }
+  const failed = await call('bad')
+  expect(failed?.payload).toMatchObject({ typ: 'error', code: 'EK02', req: 'bad' })
+  expect(isSignedToken(failed as unknown as Token)).toBe(true)
+  const next = await call('next')
+  expect(next?.payload).toMatchObject({ typ: 'result', req: 'next' })
+  expect(isSignedToken(next as unknown as Token)).toBe(true)
+})
+
+test.each([false, true])(
+  'logs a failed disposal of a transport, redacted: %s',
+  async (redacted) => {
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    const cause = new Error('dispose')
+    const { server, warn } = setup({
+      redactProcedures: redacted ? ['echo'] : undefined,
+      prepare: (transport) => {
+        vi.spyOn(transport, 'dispose').mockImplementation(() => {
+          throw cause
+        })
+      },
+    })
+    await server.dispose()
+
+    expect(log).not.toHaveBeenCalled()
+    for (const message of ['failed to stop handling transport', 'failed to dispose server']) {
+      if (redacted) {
+        expect(warn).toHaveBeenCalledWith(`${message}: {name}`, { name: 'Error' })
+      } else {
+        expect(warn).toHaveBeenCalledWith(message, { cause })
+      }
+    }
+  },
+)
+
+test.each([false, true])(
+  'logs a transport that cannot be handled, redacted: %s',
+  async (redacted) => {
+    const logger = getLogger(['test', 'server'])
+    const error = vi.spyOn(logger, 'error')
+    onTestFinished(() => error.mockRestore())
+    const cause = new Error('events')
+    const transport = {
+      get events() {
+        throw cause
+      },
+    }
+    const server = new Server<Protocol>({
+      handlers: { echo: ({ param }) => param },
+      logger,
+      redactProcedures: redacted ? ['echo'] : undefined,
+      requireAuth: false,
+      transports: [transport as unknown as ServerTransportOf<Protocol>],
+    })
+    onTestFinished(() => server.dispose())
+    await settleRejections()
+
+    if (redacted) {
+      expect(error).toHaveBeenCalledWith('failed to handle transport: {name}', { name: 'Error' })
+    } else {
+      expect(error).toHaveBeenCalledWith('failed to handle transport', { cause })
+    }
+  },
+)

@@ -123,7 +123,9 @@ A predicate that throws counts as a match.
 The server never logs payloads of a redacted procedure, at any level.
 This covers params, event data, sent and received channel or stream values, results, and handler or invocation hook errors.
 Invalid messages that name a redacted procedure are logged without their validation error.
-Channel `send` messages and invalid messages use the procedure of the live request for their `rid`, not the client-supplied `prc`.
+Channel `send` messages use the procedure of the live request for their `rid`, not the client-supplied `prc`.
+An invalid message is redacted when the live request for its `rid` or the message itself names a redacted procedure.
+A message that fails while it is opened, for example because its transport cannot hold it, uses its own `prc` only.
 With the option set, an invalid message naming no known procedure is also logged without its validation error.
 So is an invalid `send` or `abort` that arrives while authentication of its request is still pending.
 Log records keep the procedure name, request ID, message type, error code and reason.
@@ -132,9 +134,10 @@ Spans use the error’s own code and reason and ignore its causes.
 Redacted logs and spans omit reasons outside the registry pattern.
 Their error message and status message read `Error details redacted`, as does the validation error of an invalid message.
 Messages on the wire are unchanged.
-In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` events can too.
+In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` and `transportError` events can too.
 Consumers must not log those payloads.
-With the option set, the server logs the error of a failing event listener by its name only, for every procedure.
+With the option set, the server logs errors that belong to no procedure by their name only.
+These are errors of event listeners, transport reads, message release callbacks, the replay cache, and transport or server disposal.
 
 ```ts
 const server = serve({

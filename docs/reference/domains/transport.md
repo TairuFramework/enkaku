@@ -26,6 +26,10 @@ The Transport layer in Enkaku provides the communication foundation for RPC syst
   `write()` does **not** catch or emit -- `writeFailed` is declared in the event map but
   emitted only by the transports that wrap their own writer (`@enkaku/http-serve`,
   `@enkaku/node-streams`)
+- Logs the event name and the error name of a failing event listener under `enkaku.transport`, never
+  its message or cause: a transport does not know which procedures the server redacts. A failing
+  `readFailed` listener does not replace the read error, and a failing `disposing` or `disposed`
+  listener does not stop disposal
 
 ### HTTP Client Transport: @enkaku/http-fetch
 

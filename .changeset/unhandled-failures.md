@@ -15,11 +15,15 @@ Keep serving a connection after a message that cannot be handled, held or releas
 
 Close the client when `handleTransportDisposed` or `handleTransportError` throws, so that pending calls fail.
 
-Log errors from event listeners and Electron port handlers instead of leaving them as unhandled rejections. Logged listener errors follow the redaction settings of the server.
+Log errors from event listeners and Electron port handlers instead of leaving them as unhandled rejections. Logged listener errors, failed reads and failed disposals follow the redaction settings of the server. A transport logs only the event and the error name of a failing listener.
+
+Keep the original error of a failed read when a `readFailed` listener throws.
+
+Reply to a request that fails after authentication with the same signing metadata as other refusals.
 
 Keep the connection error of a failed write when a `writeFailed` listener throws.
 
-Fail the Electron renderer client when the port handler fails, instead of leaving it waiting.
+Fail the Electron renderer client when its port handler fails, instead of leaving it waiting. Other clients of the same process name are not affected, and each client gets the port created for it. Renderers and main processes of earlier versions still work together with this one.
 
 Finish `dispose()` of clients, servers and transports when a `disposing` listener throws. The error is logged.
 
