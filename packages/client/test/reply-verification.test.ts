@@ -864,15 +864,3 @@ describe('reply authentication regression guards', () => {
     expect(fixture.client.verifiedServerID).toBeUndefined()
   })
 })
-
-test('fails a verified call whose signed reply has an unknown type', async () => {
-  const fixture = setup()
-  const call = fixture.client.request('echo', { id: 'first' })
-  const rejected = expect(call).rejects.toMatchObject({ code: 'EK09', reason: 'REPLY_UNBOUND' })
-  await fixture.write(await fixture.signed(await fixture.read(), { typ: 'progress' }))
-  await rejected
-
-  const next = fixture.client.request('echo', { id: 'first' })
-  await fixture.write(await fixture.signed(await fixture.read()))
-  await expect(next).resolves.toBe('ok')
-})

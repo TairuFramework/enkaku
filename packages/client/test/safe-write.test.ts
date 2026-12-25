@@ -1,8 +1,11 @@
 import { EventEmitter } from '@sozai/event'
+import { getLogger } from '@sozai/log'
 import { describe, expect, test, vi } from 'vitest'
 
 import type { ClientEvents } from '../src/events.js'
 import { safeWrite } from '../src/safe-write.js'
+
+const logger = getLogger(['test', 'client'])
 
 function fakeTransport(behaviour: 'ok' | 'closed' | 'boom') {
   return {
@@ -36,6 +39,7 @@ describe('client safeWrite', () => {
       transport,
       message: 'x',
       events,
+      logger,
       signal: new AbortController().signal,
     })
 
@@ -49,7 +53,7 @@ describe('client safeWrite', () => {
     const dropped = vi.fn()
     events.on('writeDropped', dropped)
 
-    await safeWrite({ transport, message: 'x', events, signal: disposingSignal() })
+    await safeWrite({ transport, message: 'x', events, logger, signal: disposingSignal() })
 
     expect(dropped).toHaveBeenCalledWith(expect.objectContaining({ reason: 'disposing' }))
   })
@@ -65,6 +69,7 @@ describe('client safeWrite', () => {
         transport,
         message: 'x',
         events,
+        logger,
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow('non-benign')
@@ -84,6 +89,7 @@ describe('client safeWrite', () => {
       message: 'x',
       rid: 'r1',
       events,
+      logger,
       signal: new AbortController().signal,
       onFailure,
     })
@@ -105,6 +111,7 @@ describe('client safeWrite', () => {
         transport,
         message: 'x',
         events,
+        logger,
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow('Invalid state: WritableStream is closed')

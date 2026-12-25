@@ -124,3 +124,54 @@ test('closes pending calls and the transport when a disposing listener throws', 
   await expect(call).resolves.toBe(reason)
   expect(warn).toHaveBeenCalledWith('disposing listener failed', { cause })
 })
+
+test('keeps a replacement when the disposed handler of the old transport throws', async () => {
+  const cause = new Error('no replacement')
+  const first = new DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>()
+  const second = new DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>()
+  onTestFinished(async () => {
+    await first.dispose()
+    await second.dispose()
+  })
+  const reading = Promise.withResolvers<never>()
+  vi.spyOn(first.client, 'read').mockReturnValueOnce(reading.promise)
+  const closing = Promise.withResolvers<void>()
+  vi.spyOn(first.client, 'disposed', 'get').mockReturnValue(closing.promise)
+  const { client, warn } = setup({
+    transport: first.client,
+    handleTransportDisposed: () => {
+      throw cause
+    },
+    handleTransportError: () => second.client,
+  })
+  closing.resolve()
+  reading.reject(new Error('read'))
+  await settleRejections()
+
+  expect(warn).toHaveBeenCalledWith(expect.any(String), { cause })
+  expect(client.signal.aborted).toBe(false)
+  const call = client.request('echo', { id: 'one' })
+  await second.server.read()
+  await second.server.write({
+    payload: { typ: 'result', rid: 'one', val: 'ok' },
+  } as unknown as AnyServerMessageOf<Protocol>)
+  await expect(call).resolves.toBe('ok')
+})
+
+test('keeps the transport error when a writeFailed listener throws', async () => {
+  const { client, transports, warn } = setup()
+  const cause = new Error('write failed')
+  vi.spyOn(transports.client, 'write').mockRejectedValueOnce(cause)
+  const error = new Error('listener')
+  client.events.on('writeFailed', () => {
+    throw error
+  })
+  await expect(client.request('echo')).rejects.toMatchObject({ reason: 'CONNECTION_LOST', cause })
+  await settleRejections()
+
+  expect(rejections).toEqual([])
+  expect(warn).toHaveBeenCalledWith(expect.any(String), {
+    event: 'writeFailed',
+    cause: error,
+  })
+})

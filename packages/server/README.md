@@ -134,6 +134,7 @@ Their error message and status message read `Error details redacted`, as does th
 Messages on the wire are unchanged.
 In-process `handlerError` and `invalidMessage` events still carry the payload, and the `error.cause` of `writeFailed` events can too.
 Consumers must not log those payloads.
+With the option set, the server logs the error of a failing event listener by its name only, for every procedure.
 
 ```ts
 const server = serve({

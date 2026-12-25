@@ -519,6 +519,7 @@ export class Client<
     const transport = this.#transport
     const onFailure = (cause: unknown) => {
       this.#logger.warn('failed to handle transport', { cause })
+      if (this.#transport !== transport) return
       this.abort(connectionFailure(cause, false))
     }
     const onDisposed = () => {
@@ -890,6 +891,7 @@ export class Client<
         message: this.#wireMessage(message),
         rid,
         events: this.#events,
+        logger: this.#logger,
         signal: this.signal,
         onFailure,
       })
@@ -983,6 +985,7 @@ export class Client<
       message: this.#wireMessage(message),
       rid,
       events: this.#events,
+      logger: this.#logger,
       signal: this.signal,
       request:
         owner != null &&

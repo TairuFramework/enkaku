@@ -62,6 +62,10 @@ test.each([
     message: `Unknown reply type: ${expected}`,
   })
 
+  const late = client.events.once('lateReply')
+  await reply({ typ: 'result', rid: 'first', val: 'late' })
+  expect(await late).toMatchObject({ rid: 'first', terminal: 'completed' })
+
   const reused = client.request('echo', { id: 'first' })
   await readPayload()
   await reply({ typ: 'result', rid: 'first', val: 'again' })

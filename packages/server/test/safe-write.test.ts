@@ -82,7 +82,7 @@ describe('safeWrite', () => {
       ctx: ctx as never,
     })
 
-    expect(warn).toHaveBeenCalledWith('write listener failed', { cause })
+    expect(warn).toHaveBeenCalledWith('listener for {event} failed', { event: name, cause })
     expect(controller.signal.aborted).toBe(!disposing)
   })
 

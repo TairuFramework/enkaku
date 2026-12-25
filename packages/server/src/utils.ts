@@ -38,6 +38,21 @@ export function getErrorName(cause: unknown): string | undefined {
   return cause instanceof Error ? cause.name : undefined
 }
 
+type LogListenerErrorParams = {
+  logger: Logger
+  redacted: boolean
+  event: string
+  cause: unknown
+}
+
+export function logListenerError({ logger, redacted, event, cause }: LogListenerErrorParams): void {
+  if (redacted) {
+    logger.warn('listener for {event} failed: {name}', { event, name: getErrorName(cause) })
+  } else {
+    logger.warn('listener for {event} failed', { event, cause })
+  }
+}
+
 function canSend(controller: HandlerController | undefined): boolean {
   if (controller == null) {
     return false

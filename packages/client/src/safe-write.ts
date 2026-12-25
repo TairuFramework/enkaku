@@ -1,4 +1,5 @@
 import { isBenignTeardownError } from '@sozai/async'
+import type { Logger } from '@sozai/log'
 
 import { connectionFailure, toConnectionError } from './connection-error.js'
 import { ConnectionError } from './error.js'
@@ -11,6 +12,7 @@ export type SafeWriteParams = {
   message: unknown
   rid?: string
   events: ClientEmitter
+  logger: Logger
   signal: AbortSignal
   request?: ClientEvents['requestWritten']
   onHandoff?: () => void
@@ -20,7 +22,7 @@ export type SafeWriteParams = {
 }
 
 export async function safeWrite(params: SafeWriteParams): Promise<void> {
-  const { transport, message, rid, events, signal, onFailure } = params
+  const { transport, message, rid, events, logger, signal, onFailure } = params
   try {
     params.onHandoff?.()
     await transport.write(message)
@@ -44,9 +46,17 @@ export async function safeWrite(params: SafeWriteParams): Promise<void> {
     }
 
     if (dropped) {
-      await events.emit('writeDropped', { rid, reason: 'disposing', error: error as Error })
+      try {
+        await events.emit('writeDropped', { rid, reason: 'disposing', error: error as Error })
+      } catch (cause) {
+        logger.warn('listener for {event} failed', { event: 'writeDropped', cause })
+      }
     } else {
-      await events.emit('writeFailed', { error: error as Error, rid })
+      try {
+        await events.emit('writeFailed', { error: error as Error, rid })
+      } catch (cause) {
+        logger.warn('listener for {event} failed', { event: 'writeFailed', cause })
+      }
       if (rid != null) onFailure?.(error as Error)
     }
     if (eventError) throw eventError
