@@ -12,6 +12,7 @@ import {
   type InvocationHook,
   InvocationRejectedError,
   type ProcedureHandlers,
+  type ServerEvents,
   type ServerParams,
   serve,
 } from '../src/index.js'
@@ -579,6 +580,23 @@ describe('redactProcedures edge cases', () => {
     )
   })
 
+  test.each([
+    ['request', { prc: 'secretRequest', prm: { secret: SECRET } }],
+    ['channel', { prc: 'secretSink', prm: SECRET, extra: SECRET }],
+    ['request', { prc: 42, prm: SECRET }],
+    ['send', { prc: 'secretSink', val: { leak: SECRET } }],
+  ])('redacts an invalid %s that reuses the ID of another call', async (typ, fields) => {
+    const edge = startEdge({ redactProcedures: ['secretRequest', 'secretSink'] })
+    const invalid = edge.server.events.once('invalidMessage')
+    const started = edge.server.events.once('handlerStart')
+    await edge.write({ typ: 'channel', prc: 'plainEcho', rid: 'k1' })
+    await started
+    await edge.write({ typ, rid: 'k1', ...fields })
+    await invalid
+    await edge.stop()
+    expect(recordsWithSecret(edge.records)).toEqual([])
+  })
+
   test('logs invalid messages naming no known procedure without the option', async () => {
     const edge = startEdge({})
     await edge.write({ typ: 'request', prc: 'secretRequst', rid: 'm1', prm: { secret: SECRET } })
@@ -633,7 +651,14 @@ describe('redactProcedures edge cases', () => {
     const serverIdentity = randomIdentity()
     const allowed = randomIdentity()
     const denied = randomIdentity()
+    const refused = Promise.withResolvers<void>()
+    const handlers = createEdgeHandlers()
+    const secretRequest: ProcedureHandlers<EdgeProtocol>['secretRequest'] = async (ctx) => {
+      await refused.promise
+      return await handlers.secretRequest(ctx)
+    }
     const edge = startEdge({
+      handlers: { ...handlers, secretRequest },
       redactProcedures,
       requireAuth: undefined,
       identity: serverIdentity,
@@ -662,7 +687,9 @@ describe('redactProcedures edge cases', () => {
     const deniedMessage = await denied.signToken({ payload: payload('a1') })
     await edge.transports.client.write(deniedMessage as unknown as EdgeMessage)
     const replayed = await allowed.signToken({ payload: payload('a2') })
-    const errors = vi.fn()
+    const errors = vi.fn(({ error }: ServerEvents['handlerError']) => {
+      if (error.reason === 'REPLAY_DETECTED') refused.resolve()
+    })
     edge.server.events.on('handlerError', errors)
     await edge.transports.client.write(replayed as unknown as EdgeMessage)
     await edge.transports.client.write(replayed as unknown as EdgeMessage)

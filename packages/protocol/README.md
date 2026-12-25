@@ -41,7 +41,7 @@ All other handler exceptions, including rethrown peer errors, reach the caller a
 | `EK06` | `DOCUMENT_MISSING` |
 | `EK07` | `CONTROLLER_LIMIT`, `HANDLER_LIMIT` |
 | `EK08` | `CONNECTION_FAILED` |
-| `EK09` | `CONNECTION_LOST`, `REQUEST_TIMEOUT`, `HANDLER_TIMEOUT`, `REPLAY_DETECTED` and the reply checks below |
+| `EK09` | `CONNECTION_LOST`, `REQUEST_TIMEOUT`, `REPLY_UNKNOWN_TYPE`, `HANDLER_TIMEOUT`, `REPLAY_DETECTED` and the reply checks below |
 | `EK10` | `REQUEST_ABORTED`, `CLIENT_CLOSED` |
 | `EK11` | `NO_HANDLER` |
 

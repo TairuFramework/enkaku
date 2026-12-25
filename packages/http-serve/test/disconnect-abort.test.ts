@@ -1,6 +1,6 @@
 import type { ProtocolDefinition } from '@enkaku/protocol'
 import { type ProcedureHandlers, serve } from '@enkaku/server'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { createServerBridge, ServerTransport } from '../src/index.js'
 
@@ -42,6 +42,29 @@ describe('client disconnect', () => {
 
     const res = await pending
     expect(res.status).toBe(499)
+  })
+
+  test('answers the request when a requestAborted listener fails', async () => {
+    const rejections: Array<unknown> = []
+    const onRejection = (reason: unknown) => rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    onTestFinished(() => void process.off('unhandledRejection', onRejection))
+    const transport = new ServerTransport<Protocol>()
+    onTestFinished(() => transport.dispose())
+    const error = new Error('listener')
+    const listener = vi.fn(() => {
+      throw error
+    })
+    transport.events.on('requestAborted', listener)
+    const abort = new AbortController()
+    const pending = transport.fetch(createRequestPost('r1', abort.signal))
+    await transport.read()
+    abort.abort()
+
+    expect((await pending).status).toBe(499)
+    expect(listener).toHaveBeenCalled()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(rejections).toEqual([])
   })
 
   test('a late abort of an answered request leaves a new request with the same ID alone', async () => {

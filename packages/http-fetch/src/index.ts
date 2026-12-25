@@ -279,7 +279,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       }
     }
 
-    pump()
+    void pump()
   }
 
   function connectSSESession(msg: AnyClientMessageOf<Protocol>): Promise<string> {
@@ -507,7 +507,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     const next = previous == null ? send(msg, cancel) : previous.then(() => send(msg, cancel))
     const tail = next.catch(() => {})
     ridChains.set(rid, tail)
-    tail.then(() => {
+    void tail.then(() => {
       if (ridChains.get(rid) === tail) {
         ridChains.delete(rid)
       }

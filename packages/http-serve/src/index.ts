@@ -710,10 +710,10 @@ export class ServerTransport<Protocol extends ProtocolDefinition> extends Transp
       onSessionDrop: options.onSessionDrop,
       onFrameWritten: options.onFrameWritten,
       onWriteError: (event) => {
-        this.events.emit('writeFailed', event)
+        this.events.fire('writeFailed', event)
       },
       onRequestAborted: (event) => {
-        this.events.emit('requestAborted', event)
+        this.events.fire('requestAborted', event)
       },
     })
     super({ stream: bridge.stream })

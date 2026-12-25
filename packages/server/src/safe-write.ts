@@ -3,6 +3,7 @@ import { createUnsignedToken, type SigningIdentity } from '@kokuin/token'
 import { isBenignTeardownError } from '@sozai/async'
 
 import type { HandlerContext, ReplyMetadata, ServerReply } from './types.js'
+import { logListenerError } from './utils.js'
 
 export type SafeWriteParams<Protocol extends ProtocolDefinition> = {
   transport: ServerTransportOf<Protocol>
@@ -53,15 +54,29 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
 
     if (swallow) {
       const reason = disposing ? 'disposing' : controller?.signal.aborted ? 'aborted' : 'benign'
-      await ctx.events.emit('writeDropped', {
-        rid,
-        reason,
-        error: error as Error,
-      })
+      try {
+        await ctx.events.emit('writeDropped', { rid, reason, error: error as Error })
+      } catch (cause) {
+        logListenerError({
+          logger: ctx.logger,
+          redacted: ctx.redact != null,
+          event: 'writeDropped',
+          cause,
+        })
+      }
       return
     }
 
-    await ctx.events.emit('writeFailed', { error: error as Error, rid })
+    try {
+      await ctx.events.emit('writeFailed', { error: error as Error, rid })
+    } catch (cause) {
+      logListenerError({
+        logger: ctx.logger,
+        redacted: ctx.redact != null,
+        event: 'writeFailed',
+        cause,
+      })
+    }
     if (controller != null && !controller.signal.aborted) {
       controller.abort('Transport')
     }

@@ -142,6 +142,9 @@ export function createServerMessageSchema(
             'signed',
           )
         }
+        break
+      case 'event':
+        break
     }
   }
   const schema = rebaseDefinitionReferences({ anyOf: Object.values(schemasRecord) })

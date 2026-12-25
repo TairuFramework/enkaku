@@ -14,10 +14,15 @@ import { getLogger } from '@sozai/log'
 import type { MessagePortMain } from 'electron'
 import { expect, test, vi } from 'vitest'
 
-const bridge = vi.hoisted(() => ({ expose: vi.fn(), once: vi.fn(), send: vi.fn() }))
+const bridge = vi.hoisted(() => ({
+  expose: vi.fn(),
+  on: vi.fn(),
+  removeListener: vi.fn(),
+  send: vi.fn(),
+}))
 vi.mock('electron', () => ({
   ipcMain: { on: vi.fn() },
-  ipcRenderer: { once: bridge.once, send: bridge.send },
+  ipcRenderer: { on: bridge.on, removeListener: bridge.removeListener, send: bridge.send },
   contextBridge: { exposeInMainWorld: bridge.expose },
   MessageChannelMain: vi.fn(),
 }))
@@ -63,7 +68,7 @@ test('Electron preload forwards wire values while renderer restores signed bytes
     createProcess: <R, W>(name: string, onMessage: MessageFunc<R>) => Promise<MessageFunc<W>>
   }
   const { port1, port2 } = new MessageChannel()
-  bridge.once.mockImplementation(
+  bridge.on.mockImplementation(
     (_name: string, callback: (event: { ports: Array<MessagePort> }) => void) =>
       callback({ ports: [port1] }),
   )

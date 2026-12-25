@@ -62,6 +62,45 @@ describe('safeWrite', () => {
     else expect(sign.mock.calls[0]?.[0]).not.toHaveProperty('embedLongForm')
   })
 
+  test.each([
+    ['writeFailed', 'boom', false, false],
+    ['writeFailed', 'boom', false, true],
+    ['writeDropped', 'closed', true, false],
+    ['writeDropped', 'closed', true, true],
+  ] as const)(
+    'logs a failing %s listener and settles',
+    async (name, behaviour, disposing, redacted) => {
+      const ctx = fakeCtx({
+        ...(disposing ? { signal: AbortSignal.abort() } : {}),
+        ...(redacted ? { redact: () => false } : {}),
+      })
+      const warn = vi.spyOn(ctx.logger, 'warn')
+      const controller = new AbortController()
+      ctx.controllers.one = controller
+      const cause = new Error('listener')
+      ctx.events.on(name, () => {
+        throw cause
+      })
+
+      await safeWrite({
+        transport: fakeTransport(behaviour) as never,
+        payload: { typ: 'result' } as never,
+        rid: 'one',
+        ctx: ctx as never,
+      })
+
+      if (redacted) {
+        expect(warn).toHaveBeenCalledWith('listener for {event} failed: {name}', {
+          event: name,
+          name: 'Error',
+        })
+      } else {
+        expect(warn).toHaveBeenCalledWith('listener for {event} failed', { event: name, cause })
+      }
+      expect(controller.signal.aborted).toBe(!disposing)
+    },
+  )
+
   test('succeeds and emits nothing on clean write', async () => {
     const transport = fakeTransport('ok') as never
     const ctx = fakeCtx()

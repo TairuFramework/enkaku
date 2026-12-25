@@ -44,6 +44,30 @@ describe('write pipeline failures', () => {
 
     await transport.dispose()
   })
+
+  test('a failing writeFailed listener causes no unhandled rejection', async () => {
+    const transport = new NodeStreamsTransport<unknown, { n: number }>({
+      streams: {
+        readable: new Readable({ read() {} }),
+        writable: new Writable({
+          write(_chunk, _encoding, callback) {
+            callback(new Error('write boom'))
+          },
+        }),
+      },
+    })
+    const listener = vi.fn(() => {
+      throw new Error('listener')
+    })
+    transport.events.on('writeFailed', listener)
+
+    await transport.write({ n: 1 }).catch(() => {})
+    await vi.waitFor(() => expect(listener).toHaveBeenCalled())
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(rejections).toEqual([])
+
+    await transport.dispose()
+  })
 })
 
 describe('createTransportStream()', () => {

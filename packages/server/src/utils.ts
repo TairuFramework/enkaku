@@ -19,7 +19,7 @@ export function emitHandlerError(
   error: CodedError,
   payload: { typ: string } & Record<string, unknown>,
 ): void {
-  events.emit('handlerError', {
+  events.fire('handlerError', {
     error,
     payload,
     category,
@@ -36,6 +36,36 @@ export function isRedacted(
 
 export function getErrorName(cause: unknown): string | undefined {
   return cause instanceof Error ? cause.name : undefined
+}
+
+type LogFailureParams = {
+  logger: Logger
+  redacted: boolean
+  message: string
+  cause: unknown
+}
+
+export function logFailure({ logger, redacted, message, cause }: LogFailureParams): void {
+  if (redacted) {
+    logger.warn(`${message}: {name}`, { name: getErrorName(cause) })
+  } else {
+    logger.warn(message, { cause })
+  }
+}
+
+type LogListenerErrorParams = {
+  logger: Logger
+  redacted: boolean
+  event: string
+  cause: unknown
+}
+
+export function logListenerError({ logger, redacted, event, cause }: LogListenerErrorParams): void {
+  if (redacted) {
+    logger.warn('listener for {event} failed: {name}', { event, name: getErrorName(cause) })
+  } else {
+    logger.warn('listener for {event} failed', { event, cause })
+  }
 }
 
 function canSend(controller: HandlerController | undefined): boolean {
