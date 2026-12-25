@@ -8,6 +8,7 @@
     "build": "pnpm run build:types && pnpm run build:js",
     "build:js": "turbo run build:js",
     "build:types": "turbo run build:types",
+    "check:code": "kigu-check-code",
     "check:comments": "kigu-check-comments check",
     "check:error-codes": "kigu-check-error-codes check",
     "format": "biome format --write .",

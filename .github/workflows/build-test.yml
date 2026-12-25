@@ -11,3 +11,4 @@ jobs:
       integration-tests-dir: tests/integration
       comments-check: true
       error-codes-check: true
+      code-check: true
