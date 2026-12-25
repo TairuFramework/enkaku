@@ -1,0 +1,135 @@
+import {
+  type AnyProcedureDefinition,
+  EnkakuErrors,
+  type ProtocolDefinition,
+  type RequestType,
+  type UnknownReplyPayload,
+} from '@enkaku/protocol'
+import { isErrorObject } from '@sozai/error'
+import { createValidator, type Schema, type Validator } from '@sozai/schema'
+import { createPipe } from '@sozai/stream'
+
+import { RequestError } from './error.js'
+
+type ReplyValueKind = 'result' | 'receive'
+
+type ReplyValueParams = {
+  procedure: string
+  kind: ReplyValueKind
+  value: unknown
+}
+
+export type ReplyChecks = {
+  accepts: (params: ReplyValueParams) => boolean
+}
+
+const checksByProtocol = new WeakMap<ProtocolDefinition, ReplyChecks>()
+
+export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
+  const existing = checksByProtocol.get(protocol)
+  if (existing != null) return existing
+
+  const validators = new Map<string, Validator<unknown>>()
+
+  function getValidator(key: string, schema: Schema): Validator<unknown> {
+    let validator = validators.get(key)
+    if (validator == null) {
+      validator = createValidator<Schema, unknown>(schema)
+      validators.set(key, validator)
+    }
+    return validator
+  }
+
+  const checks: ReplyChecks = {
+    accepts({ procedure, kind, value }) {
+      const definition: AnyProcedureDefinition | undefined = Object.hasOwn(protocol, procedure)
+        ? protocol[procedure]
+        : undefined
+      if (definition == null || definition.type === 'event') return false
+      if (kind === 'receive' && definition.type === 'request') return false
+
+      const schema: Schema | undefined =
+        kind === 'receive' && definition.type !== 'request' ? definition.receive : definition.result
+      if (schema == null) return kind === 'result'
+      if (value === undefined) return false
+
+      const validator = getValidator(`${kind}:${procedure}`, schema)
+      try {
+        return validator(value).issues == null
+      } catch {
+        return false
+      }
+    },
+  }
+  checksByProtocol.set(protocol, checks)
+  return checks
+}
+
+function invalidReply(options: { cause?: unknown } = {}): RequestError {
+  return new RequestError(
+    EnkakuErrors.params('INVALID_REPLY', { message: 'Invalid reply', ...options }),
+  )
+}
+
+export type CheckReplyParams = {
+  checks: ReplyChecks | undefined
+  call: { type: RequestType; procedure: string }
+  payload: UnknownReplyPayload
+}
+
+export function checkReply({ checks, call, payload }: CheckReplyParams): RequestError | undefined {
+  if (checks == null) return
+
+  if (payload.typ === 'error') {
+    const { code, msg: message, data } = payload
+    return isErrorObject({ code, message, data }) ? undefined : invalidReply()
+  }
+  if (payload.typ !== 'result' && payload.typ !== 'receive') return
+  if (payload.typ === 'receive' && call.type === 'request') return invalidReply()
+
+  try {
+    const { procedure } = call
+    if (!checks.accepts({ procedure, kind: payload.typ, value: payload.val })) return invalidReply()
+  } catch (cause) {
+    return invalidReply({ cause })
+  }
+}
+
+export type DocumentRequestParams = {
+  checks: ReplyChecks | undefined
+  payload: UnknownReplyPayload
+}
+
+export function isDocumentRequest({ checks, payload }: DocumentRequestParams): boolean {
+  if (payload.typ !== 'error') return false
+  if (checks == null) return EnkakuErrors.is(payload, 'DOCUMENT_MISSING')
+  return EnkakuErrors.matchAny(RequestError.fromPayload(payload), 'DOCUMENT_MISSING') != null
+}
+
+export type ReplyPipe<T> = ReadableWritablePair<T, T> & {
+  fail?: (error: Error) => void
+}
+
+export function createReplyPipe<T>(checks: ReplyChecks | undefined): ReplyPipe<T> {
+  const pipe = createPipe<T>()
+  if (checks == null) return pipe
+
+  let failureWhenDrained: Error | undefined
+  const reader = pipe.readable.getReader()
+  const readable = new ReadableStream<T>({
+    async pull(controller) {
+      const next = await reader.read()
+      if (!next.done) controller.enqueue(next.value)
+      else if (failureWhenDrained == null) controller.close()
+      else controller.error(failureWhenDrained)
+    },
+    cancel: (reason) => reader.cancel(reason),
+  })
+  return {
+    readable,
+    writable: pipe.writable,
+    fail(error) {
+      failureWhenDrained = error
+    },
+  }
+}

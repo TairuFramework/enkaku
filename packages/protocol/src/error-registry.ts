@@ -21,6 +21,7 @@ export const EnkakuErrors = defineErrors('EK', {
   REPLY_IDENTITY_MISMATCH: 'outcomeUnknown',
   REPLY_UNBOUND: 'outcomeUnknown',
   REPLY_UNKNOWN_TYPE: 'outcomeUnknown',
+  INVALID_REPLY: 'outcomeUnknown',
   REQUEST_TIMEOUT: 'outcomeUnknown',
   CONNECTION_FAILED: 'unavailable',
   CONNECTION_LOST: 'outcomeUnknown',

@@ -47,6 +47,7 @@
     "@sozai/log": "catalog:",
     "@sozai/otel": "catalog:",
     "@sozai/runtime": "catalog:",
+    "@sozai/schema": "catalog:",
     "@sozai/stream": "catalog:"
   },
   "devDependencies": {

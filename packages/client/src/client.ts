@@ -15,6 +15,7 @@ import type {
   ReturnOf,
   ServerMessage,
   StreamProcedureDefinition,
+  UnknownReplyPayload,
 } from '@enkaku/protocol'
 import { EnkakuErrors } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
@@ -41,11 +42,18 @@ import {
   withSpan,
 } from '@sozai/otel'
 import { createRuntime, type Runtime } from '@sozai/runtime'
-import { createPipe, writeTo } from '@sozai/stream'
+import { writeTo } from '@sozai/stream'
 
 import { connectionFailure, toConnectionError } from './connection-error.js'
 import { ConnectionError, RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
+import {
+  checkReply,
+  createReplyChecks,
+  createReplyPipe,
+  isDocumentRequest,
+  type ReplyChecks,
+} from './reply-values.js'
 import { completeReplyVerification, peerDocument, verifyServerReply } from './reply-verification.js'
 import { safeWrite, type WriteTarget } from './safe-write.js'
 
@@ -196,6 +204,7 @@ type RequestController<Result> = AbortController &
 
 type StreamController<Receive, Result> = RequestController<Result> & {
   receive: WritableStreamDefaultWriter<Receive>
+  fail?: (error: Error) => void
 }
 
 type AnyClientController =
@@ -357,6 +366,12 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   }
 }
 
+type RefuseReplyParams = {
+  rid: string
+  controller: AnyClientController
+  error: RequestError
+}
+
 type AssertAvailableIDParams = {
   rid: string
   verifyReply: boolean
@@ -372,6 +387,7 @@ type WriteParams<Protocol extends ProtocolDefinition> = {
 }
 
 export type ClientParams<Protocol extends ProtocolDefinition> = {
+  protocol?: Protocol
   runtime?: Runtime
   // biome-ignore lint/suspicious/noConfusingVoidType: return type
   handleTransportDisposed?: (signal: AbortSignal) => ClientTransportOf<Protocol> | void
@@ -404,6 +420,7 @@ export class Client<
       at: number
     }
   >()
+  #replyChecks?: ReplyChecks
   #omitSignedData: boolean
   #createMessage: CreateMessage<Protocol>
   #resign?: (data: string) => Promise<unknown>
@@ -473,6 +490,7 @@ export class Client<
         return true
       },
     })
+    this.#replyChecks = params.protocol == null ? undefined : createReplyChecks(params.protocol)
     this.#omitSignedData = params.omitSignedData === true
     this.#createMessage = createMessage
     this.#resign = resign
@@ -666,10 +684,12 @@ export class Client<
           continue
         }
 
+        const checks = this.#replyChecks
+        const reply = msg.payload as UnknownReplyPayload
         const resend = controller.resend
         if (
           msg.payload.typ === 'error' &&
-          EnkakuErrors.is(msg.payload, 'DOCUMENT_MISSING') &&
+          isDocumentRequest({ checks, payload: reply }) &&
           controller.type === 'request' &&
           !controller.settled &&
           controller.abortSignal == null &&
@@ -715,6 +735,11 @@ export class Client<
               settling = true
               this.#serverDocument ??= document
               this.#verifiedServerID = serverID
+              const invalid = checkReply({ checks, call: controller, payload })
+              if (invalid != null) {
+                this.#refuseReply({ rid, controller, error: invalid })
+                return
+              }
               if (payload.typ === 'error') {
                 const error = RequestError.fromPayload(payload)
                 this.#logger.debug('error reply for {type} {procedure} with ID {rid}: {error}', {
@@ -759,6 +784,15 @@ export class Client<
             )
             delete this.#controllers[rid]
           })
+          continue
+        }
+
+        const invalid =
+          reply.typ === 'receive' && controller.abortSignal != null
+            ? undefined
+            : checkReply({ checks, call: controller, payload: reply })
+        if (invalid != null) {
+          this.#refuseReply({ rid: reply.rid, controller, error: invalid })
           continue
         }
 
@@ -812,7 +846,7 @@ export class Client<
             break
           default: {
             const { rid, typ } = msg.payload as { rid: string; typ?: unknown }
-            const name = typeof typ === 'string' ? typ.slice(0, 128) : typeof typ
+            const name = typeof typ === 'string' && checks == null ? typ.slice(0, 128) : typeof typ
             this.#logger.warn('unknown reply type {name} for {type} {procedure} with ID {rid}', {
               name,
               type: controller.type,
@@ -835,6 +869,20 @@ export class Client<
         this.#logger.warn('failed to handle server message', { cause })
       }
     }
+  }
+
+  #refuseReply({ rid, controller, error }: RefuseReplyParams): void {
+    this.#logger.warn('invalid reply for {type} {procedure} with ID {rid}', {
+      type: controller.type,
+      procedure: controller.procedure,
+      rid,
+    })
+    if ('receive' in controller && controller.abortSignal == null) {
+      this.#notifyAbort(rid, error.reason, controller.header, controller)
+      controller.fail?.(error)
+    }
+    controller.error(error)
+    delete this.#controllers[rid]
   }
 
   #assertAvailableID({ rid, verifyReply }: AssertAvailableIDParams): void {
@@ -1306,14 +1354,14 @@ export class Client<
     })
     const spanCtx = setSpanOnContext(undefined, span)
 
-    const receive = createPipe<T['Receive']>()
+    const receive = createReplyPipe<T['Receive']>(this.#replyChecks)
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
         { type: 'stream', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
-      { receive: writer },
+      { receive: writer, fail: receive.fail },
     )
 
     const providedSignal = config.signal
@@ -1433,14 +1481,14 @@ export class Client<
     })
     const spanCtx = setSpanOnContext(undefined, span)
 
-    const receive = createPipe<T['Receive']>()
+    const receive = createReplyPipe<T['Receive']>(this.#replyChecks)
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
         { type: 'channel', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
-      { receive: writer },
+      { receive: writer, fail: receive.fail },
     )
 
     const providedSignal = config.signal
