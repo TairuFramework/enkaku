@@ -27,7 +27,7 @@ catalog:
   '@docusaurus/types': ^3.10.2
   '@electron-forge/cli': ^8.1.2
   '@electron-forge/plugin-vite': ^8.1.2
-  '@hono/node-server': ^2.1.13
+  '@hono/node-server': ^2.2.0
   '@kigu/dev': ^0.4.3
   '@kokuin/capability': ^0.9.4
   '@kokuin/controller': ^0.9.8
@@ -40,16 +40,16 @@ catalog:
   '@opentelemetry/sdk-trace': ^3.2.0
   '@orama/plugin-docusaurus-v3': ^3.1.18
   '@playwright/test': 1.66.1
-  '@sozai/async': ^0.4.7
+  '@sozai/async': ^0.4.8
   '@sozai/codec': ^0.5.1
-  '@sozai/error': ^0.1.0
-  '@sozai/event': ^0.1.7
+  '@sozai/error': ^0.1.1
+  '@sozai/event': ^0.1.8
   '@sozai/http-client': ^0.2.0
   '@sozai/http-util': ^0.1.1
   '@sozai/json': ^0.4.1
   '@sozai/log': ^0.4.0
   '@sozai/otel': ^0.4.0
-  '@sozai/runtime': ^0.1.1
+  '@sozai/runtime': ^0.1.2
   '@sozai/schema': ^0.1.10
   '@sozai/stream': ^0.2.2
   '@swc/cli': ^0.8.1
@@ -76,7 +76,7 @@ catalog:
   typedoc: ^0.28.20
   typedoc-plugin-markdown: ^4.14.1
   typescript: ^7.1.2
-  vite: ^8.4.5
+  vite: ^8.4.6
   vitest: ^5.1.2
 
 catalogMode: prefer

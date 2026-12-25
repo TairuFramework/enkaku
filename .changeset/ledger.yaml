@@ -86,6 +86,11 @@
   dir: packages/client
   intents:
     - coded-errors
+"@enkaku/client@0.24.1":
+  dir: packages/client
+  intents:
+    - client-unused-execution
+    - unhandled-failures
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -106,6 +111,10 @@
   dir: packages/electron
   intents:
     - coded-errors
+"@enkaku/electron@0.24.1":
+  dir: packages/electron
+  intents:
+    - unhandled-failures
 "@enkaku/http-fetch@0.21.0":
   dir: packages/http-fetch
   intents:
@@ -139,6 +148,10 @@
   dir: packages/http-fetch
   intents:
     - coded-errors
+"@enkaku/http-fetch@0.24.1":
+  dir: packages/http-fetch
+  intents:
+    - unhandled-failures
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -195,6 +208,10 @@
   dir: packages/http-serve
   intents:
     - coded-errors
+"@enkaku/http-serve@0.24.1":
+  dir: packages/http-serve
+  intents:
+    - unhandled-failures
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -219,6 +236,10 @@
   dir: packages/node-streams
   intents:
     - coded-errors
+"@enkaku/node-streams@0.24.1":
+  dir: packages/node-streams
+  intents:
+    - unhandled-failures
 "@enkaku/otel@0.22.0":
   dir: packages/otel
   intents:
@@ -274,6 +295,10 @@
   dir: packages/protocol
   intents:
     - coded-errors
+"@enkaku/protocol@0.24.1":
+  dir: packages/protocol
+  intents:
+    - unhandled-failures
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -394,6 +419,10 @@
   dir: packages/server
   intents:
     - coded-errors
+"@enkaku/server@0.24.1":
+  dir: packages/server
+  intents:
+    - unhandled-failures
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:
@@ -468,3 +497,7 @@
   dir: packages/transport
   intents:
     - coded-errors
+"@enkaku/transport@0.24.1":
+  dir: packages/transport
+  intents:
+    - unhandled-failures
