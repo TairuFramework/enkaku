@@ -49,7 +49,7 @@ export class NodeStreamsTransport<R, W> extends Transport<R, W> {
         createTransportStream<R, W>(streams, {
           ...streamOptions,
           onWriteError: (error) => {
-            this.events.emit('writeFailed', { error })
+            this.events.fire('writeFailed', { error })
           },
         }),
       signal,

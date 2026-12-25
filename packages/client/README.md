@@ -92,6 +92,7 @@ Both `ConnectionError` and `RequestTimeoutError` extend `RequestError`.
 | --- | --- | --- |
 | `EK08` | `CONNECTION_FAILED` | The call did not run. |
 | `EK09` | `CONNECTION_LOST` | The transport received the call and the handler may have run. |
+| `EK09` | `REPLY_UNKNOWN_TYPE` | The server replied to a request with a type that this client does not know. Data includes `type`. |
 | `EK09` | `REQUEST_TIMEOUT` | The deadline expired. Data includes `procedure` and `timeoutMs`. |
 | `EK10` | `CLIENT_CLOSED` | The client had already closed before the write. |
 

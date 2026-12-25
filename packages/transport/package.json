@@ -38,6 +38,7 @@
     "@kokuin/token": "catalog:",
     "@sozai/async": "catalog:",
     "@sozai/event": "catalog:",
+    "@sozai/log": "catalog:",
     "@sozai/stream": "catalog:"
   },
   "publishConfig": {

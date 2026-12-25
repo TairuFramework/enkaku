@@ -16,7 +16,7 @@ The Transport layer in Enkaku provides the communication foundation for RPC syst
 - `DirectTransports<ToClient, ToServer>` - In-process transport pair
 - `TransportEvents` - Event types for transport lifecycle
 
-**Dependencies**: `@sozai/async`, `@sozai/event`, `@sozai/stream`
+**Dependencies**: `@sozai/async`, `@sozai/event`, `@sozai/log`, `@sozai/stream`
 
 **Core concepts**:
 - Generic over read (`R`) and write (`W`) types

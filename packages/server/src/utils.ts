@@ -19,7 +19,7 @@ export function emitHandlerError(
   error: CodedError,
   payload: { typ: string } & Record<string, unknown>,
 ): void {
-  events.emit('handlerError', {
+  events.fire('handlerError', {
     error,
     payload,
     category,

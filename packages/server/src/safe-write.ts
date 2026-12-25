@@ -41,6 +41,9 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
     await transport.write(message as never)
     return
   } catch (error) {
+    const onListenerFailure = (cause: unknown) => {
+      ctx.logger.warn('write listener failed', { cause })
+    }
     const controller = rid != null ? ctx.controllers[rid] : undefined
     const controllerReason = controller?.signal.aborted ? controller.signal.reason : undefined
     const errorBenign = isBenignTeardownError(error)
@@ -53,15 +56,13 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
 
     if (swallow) {
       const reason = disposing ? 'disposing' : controller?.signal.aborted ? 'aborted' : 'benign'
-      await ctx.events.emit('writeDropped', {
-        rid,
-        reason,
-        error: error as Error,
-      })
+      await ctx.events
+        .emit('writeDropped', { rid, reason, error: error as Error })
+        .catch(onListenerFailure)
       return
     }
 
-    await ctx.events.emit('writeFailed', { error: error as Error, rid })
+    await ctx.events.emit('writeFailed', { error: error as Error, rid }).catch(onListenerFailure)
     if (controller != null && !controller.signal.aborted) {
       controller.abort('Transport')
     }

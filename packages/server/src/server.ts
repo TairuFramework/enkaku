@@ -357,7 +357,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       } catch (cause) {
         const error = new Error('Replay cache check failed', { cause })
         logger.warn('replay cache check failed', { cause })
-        events.emit('transportError', { error })
+        events.fire('transportError', { error })
         void disposer.dispose()
         return
       }
@@ -447,7 +447,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return
     }
     controller.abort(reason)
-    events.emit('handlerAbort', { rid, reason })
+    events.fire('handlerAbort', { rid, reason })
   }
 
   const unsubscribeRequestAborted = transport.events.on('requestAborted', ({ rid, reason }) => {
@@ -464,7 +464,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         const controller = controllers[rid]
         if (controller != null) {
           controller.abort('Timeout')
-          events.emit('handlerAbort', { rid, reason: 'Timeout' })
+          events.fire('handlerAbort', { rid, reason: 'Timeout' })
           const error = new HandlerError(
             EnkakuErrors.params('HANDLER_TIMEOUT', { message: 'Request timeout' }),
           )
@@ -472,7 +472,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             'sendTimeout' in controller && controller.sendTimeout != null
               ? controller.sendTimeout()
               : call?.context.send(error.toPayload(rid), { rid })
-          events.emit('handlerTimeout', { rid })
+          events.fire('handlerTimeout', { rid })
           limiter.removeController(prefix + rid)
           limiter.releaseHandler()
           delete controllers[rid]
@@ -493,7 +493,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       const interruption = new DisposeInterruption()
       for (const rid of Object.keys(controllers)) {
         controllers[rid]?.abort(interruption)
-        events.emit('handlerAbort', { rid, reason: interruption })
+        events.fire('handlerAbort', { rid, reason: interruption })
       }
       await Promise.all(Object.values(running))
       unsubscribeRequestAborted()
@@ -561,7 +561,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const error = new HandlerError(
       EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message', cause }),
     )
-    events.emit('invalidMessage', {
+    events.fire('invalidMessage', {
       error,
       message,
     })
@@ -648,7 +648,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     limiter.addController(prefix + rid, longLived)
     limiter.acquireHandler(longLived)
 
-    events.emit('handlerStart', {
+    events.fire('handlerStart', {
       rid,
       procedure: (message.payload as Record<string, unknown>).prc as string,
       type: message.payload.typ as string,
@@ -668,7 +668,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       running[rid] = returned
       returned
         .then(() => {
-          events.emit('handlerEnd', {
+          events.fire('handlerEnd', {
             rid,
             procedure: (message.payload as Record<string, unknown>).prc as string,
           })
@@ -680,7 +680,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           }
         })
         .catch((err: unknown) => {
-          events.emit('handlerEnd', {
+          events.fire('handlerEnd', {
             rid,
             procedure: (message.payload as Record<string, unknown>).prc as string,
           })
@@ -1165,7 +1165,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           } catch (cause) {
             const error = new Error('Replay cache check failed', { cause })
             logger.warn('replay cache check failed', { cause })
-            events.emit('transportError', { error })
+            events.fire('transportError', { error })
             void disposer.dispose()
             return
           }
@@ -1220,7 +1220,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     } catch (cause) {
       const error = new Error('Transport read failed', { cause })
       logger.warn('failed to read from transport', { cause })
-      events.emit('transportError', { error })
+      events.fire('transportError', { error })
       await disposer.dispose()
       return
     }
@@ -1251,12 +1251,40 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       return
     }
 
-    const msg = processMessage(next.value, call)
-    if (msg instanceof Promise) {
-      await msg
-      if (!disposer.signal.aborted) void handleNext()
-      return
+    try {
+      await handleMessage(next.value, call)
+    } catch (cause) {
+      reportFailedMessage({ message: next.value, raw: raw ?? {}, cause, call })
     }
+    if (!disposer.signal.aborted) void handleNext()
+  }
+
+  type ReportFailedMessageParams = {
+    call?: Opening
+    cause: unknown
+    message: unknown
+    raw: RawPayload
+  }
+
+  function reportFailedMessage({ call, cause, message, raw }: ReportFailedMessageParams): void {
+    if (isRedactedMessage(raw)) {
+      logger.warn('failed to handle client message: {name}', { name: getErrorName(cause) })
+    } else {
+      logger.warn('failed to handle client message', { cause })
+    }
+    const error = new HandlerError(
+      EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message', cause }),
+    )
+    events.fire('invalidMessage', { error, message })
+    if (call != null && !call.started) {
+      call.refuse(error)
+      call.finish()
+    }
+  }
+
+  async function handleMessage(value: unknown, call?: Opening): Promise<void> {
+    const msg = processMessage(value, call)
+    if (msg instanceof Promise) return await msg
     if (msg != null) {
       const msgSize = encoder.encode(JSON.stringify(msg.payload)).byteLength
       if (msgSize > limiter.limits.maxMessageSize) {
@@ -1264,8 +1292,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           EnkakuErrors.params('MESSAGE_TOO_LARGE', { message: 'Message exceeds maximum size' }),
         )
         emitHandlerError(events, 'limit', error, msg.payload)
-        await refuseFrame({ message: next.value, raw: msg.payload, error, call })
-        if (!disposer.signal.aborted) void handleNext()
+        await refuseFrame({ message: value, raw: msg.payload, error, call })
         return
       }
       switch (msg.payload.typ) {
@@ -1336,7 +1363,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               return
             }
             if (!('writer' in controller) || sendPayload.prc !== controller.procedure) {
-              reportInvalidMessage({
+              void reportInvalidMessage({
                 message,
                 raw: sendPayload,
                 verified: true,
@@ -1359,7 +1386,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
                   cause,
                 })
               }
-              events.emit('writeFailed', { error, rid: sendRID })
+              events.fire('writeFailed', { error, rid: sendRID })
             })
           })
           break
@@ -1376,12 +1403,16 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           )
           break
         }
+        default: {
+          const { typ } = msg.payload as RawPayload
+          logger.debug('received message with unknown type {name}', {
+            name: typeof typ === 'string' ? typ.slice(0, 128) : typeof typ,
+          })
+        }
       }
     }
-
-    if (!disposer.signal.aborted) handleNext()
   }
-  handleNext()
+  void handleNext()
 
   return disposer.disposed
 }
@@ -1482,7 +1513,11 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     }
     super({
       dispose: async (reason?: unknown) => {
-        await this.#events.emit('disposing', { reason })
+        try {
+          await this.#events.emit('disposing', { reason })
+        } catch (cause) {
+          this.#logger.warn('disposing listener failed', { cause })
+        }
 
         this.#abortController.abort()
 
@@ -1531,7 +1566,6 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     this.#omitSignedData = params.omitSignedData ?? false
     this.#signReply = params.signReply
     this.#abortController = new AbortController()
-    this.#events = new EventEmitter<ServerEvents>()
     this.#runtime = params.runtime ?? createRuntime()
     this.#onInvocation = params.onInvocation
     this.#redact = toRedactPredicate(params.redactProcedures)
@@ -1545,6 +1579,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     this.#logger =
       params.logger ??
       getLogger(['enkaku', 'server'], { serverID: serverID ?? this.#runtime.getRandomID() })
+    this.#events = new EventEmitter<ServerEvents>({ logger: this.#logger })
     this.#tracer = params.tracer ?? defaultTracer
 
     const accessRules = (params as { accessRules?: AccessRules }).accessRules
@@ -1595,7 +1630,9 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     }
 
     for (const transport of params.transports ?? []) {
-      this.handle(transport)
+      this.handle(transport).catch((cause) => {
+        this.#logger.error('failed to handle transport', { cause })
+      })
     }
   }
 
@@ -1675,7 +1712,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     this.#handling.push(handling)
 
     const transportID = this.#runtime.getRandomID()
-    this.#events.emit('transportAdded', { transportID })
+    this.#events.fire('transportAdded', { transportID })
     logger.info('added')
     return done.then(() => {
       const index = this.#handling.indexOf(handling)
@@ -1683,7 +1720,7 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
         this.#handling.splice(index, 1)
       }
       logger.info('done')
-      this.#events.emit('transportRemoved', { transportID })
+      this.#events.fire('transportRemoved', { transportID })
     })
   }
 }

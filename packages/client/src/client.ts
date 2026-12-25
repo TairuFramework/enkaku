@@ -416,7 +416,7 @@ export class Client<
   #logger: Logger
   #tracer: Tracer
   #transport: ClientTransportOf<Protocol>
-  #events: ClientEmitter = new EventEmitter<ClientEvents>()
+  #events: ClientEmitter
   #pendingEvents = new Set<(reason: unknown, openFailed?: boolean) => void>()
   #requestTimeoutMs?: number
   #abortCleanupTimeout: number
@@ -430,7 +430,11 @@ export class Client<
   constructor(params: ClientParams<Protocol>) {
     super({
       dispose: async (reason?: unknown) => {
-        await this.#events.emit('disposing', { reason })
+        try {
+          await this.#events.emit('disposing', { reason })
+        } catch (cause) {
+          this.#logger.warn('disposing listener failed', { cause })
+        }
         if (reason instanceof ConnectionError) this.#abortControllers(reason.cause, true)
         else this.#abortControllers(reason)
         await this.#transport.dispose(reason)
@@ -476,6 +480,7 @@ export class Client<
     this.#handleTransportError = params.handleTransportError
     this.#logger =
       params.logger ?? getLogger(['enkaku', 'client'], { clientID: this.#runtime.getRandomID() })
+    this.#events = new EventEmitter<ClientEvents>({ logger: this.#logger })
     this.#tracer = params.tracer ?? defaultTracer
     this.#transport = params.transport
     this.#requestTimeoutMs = params.requestTimeoutMs
@@ -512,7 +517,11 @@ export class Client<
 
   #setupTransport(): void {
     const transport = this.#transport
-    transport.disposed.then(() => {
+    const onFailure = (cause: unknown) => {
+      this.#logger.warn('failed to handle transport', { cause })
+      this.abort(connectionFailure(cause, false))
+    }
+    const onDisposed = () => {
       if (this.signal.aborted || this.#transport !== transport) {
         return
       }
@@ -526,11 +535,12 @@ export class Client<
         this.#transport = newTransport
         this.#verifiedServerID = undefined
         this.#serverConfirmed = false
-        this.#events.emit('transportReplaced', {})
+        this.#events.fire('transportReplaced', {})
         this.#setupTransport()
       }
-    })
-    this.#read()
+    }
+    transport.disposed.then(onDisposed).catch(onFailure)
+    this.#read().catch(onFailure)
   }
 
   #pruneTombstones(now: number): void {
@@ -561,7 +571,7 @@ export class Client<
         this.#recordTerminal(meta, 'completed')
         span.setStatus({ code: SpanStatusCode.OK })
         span.end()
-        this.#events.emit('requestEnd', { ...meta, status: 'ok' })
+        this.#events.fire('requestEnd', { ...meta, status: 'ok' })
         delete this.#spans[meta.rid]
       },
       (error) => {
@@ -590,7 +600,7 @@ export class Client<
           (error as { name?: string } | null)?.name === 'AbortError'
             ? 'aborted'
             : 'error'
-        this.#events.emit('requestEnd', { ...meta, status })
+        this.#events.fire('requestEnd', { ...meta, status })
         delete this.#spans[meta.rid]
       },
     )
@@ -618,7 +628,7 @@ export class Client<
         }
         this.#logger.debug('failed to read from transport', { cause })
         const error = new Error('Transport read failed', { cause })
-        this.#events.emit('transportError', { error })
+        this.#events.fire('transportError', { error })
         const newTransport = this.#handleTransportError?.(error)
         if (newTransport == null) {
           this.#logger.debug('aborting following unhandled transport error', { cause })
@@ -629,7 +639,7 @@ export class Client<
           this.#transport = newTransport
           this.#verifiedServerID = undefined
           this.#serverConfirmed = false
-          this.#events.emit('transportReplaced', {})
+          this.#events.fire('transportReplaced', {})
           this.#setupTransport()
         }
         return
@@ -799,6 +809,26 @@ export class Client<
             controller.ok(msg.payload.val)
             delete this.#controllers[msg.payload.rid]
             break
+          default: {
+            const { rid, typ } = msg.payload as { rid: string; typ?: unknown }
+            const name = typeof typ === 'string' ? typ.slice(0, 128) : typeof typ
+            this.#logger.warn('unknown reply type {name} for {type} {procedure} with ID {rid}', {
+              name,
+              type: controller.type,
+              procedure: controller.procedure,
+              rid,
+            })
+            if (controller.type !== 'request') break
+            controller.error(
+              new RequestError(
+                EnkakuErrors.params('REPLY_UNKNOWN_TYPE', {
+                  data: { type: name },
+                  message: `Unknown reply type: ${name}`,
+                }),
+              ),
+            )
+            delete this.#controllers[rid]
+          }
         }
       } catch (cause) {
         this.#logger.warn('failed to handle server message', { cause })
@@ -1012,7 +1042,7 @@ export class Client<
         })
       } catch (error) {
         if (!this.signal.aborted) {
-          await this.#events.emit('requestError', { rid, error: error as Error })
+          this.#events.fire('requestError', { rid, error: error as Error })
         }
       }
     })()
@@ -1183,7 +1213,7 @@ export class Client<
         param: prm,
       })
     }
-    this.#events.emit('requestStart', { rid, procedure, type: controller.type })
+    this.#events.fire('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
       this.#write({
         payload: payload as unknown as AnyClientPayloadOf<Protocol>,
@@ -1319,7 +1349,7 @@ export class Client<
         param: prm,
       })
     }
-    this.#events.emit('requestStart', { rid, procedure, type: controller.type })
+    this.#events.fire('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
       this.#write({
         payload: payload as unknown as AnyClientPayloadOf<Protocol>,
@@ -1450,7 +1480,7 @@ export class Client<
         param: prm,
       })
     }
-    this.#events.emit('requestStart', { rid, procedure, type: controller.type })
+    this.#events.fire('requestStart', { rid, procedure, type: controller.type })
     const sent = withActiveContext(spanCtx, () =>
       this.#write({
         payload: payload as unknown as AnyClientPayloadOf<Protocol>,
