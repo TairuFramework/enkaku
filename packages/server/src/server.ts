@@ -199,6 +199,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     final?: Promise<void>
     done: Promise<void>
     finish: () => void
+    fail: (error: HandlerError) => Promise<void> | undefined
     refuse: (error: HandlerError, reply?: ReplyMetadata) => void
     context: HandlerContext<Protocol>
   }
@@ -237,6 +238,17 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         done.resolve()
         if (call.final != null) void call.final.then(releaseMessage, releaseMessage)
         else releaseMessage()
+      },
+      fail(error) {
+        if (call.final == null && group.has(call) && group.size === 1) {
+          if (!accepted.has(rid)) accepted.set(rid, call)
+          call.final = context.send(error.toPayload(rid), { rid, reply: call.reply })
+        }
+        if (call.final == null) {
+          call.finish()
+          return
+        }
+        return call.final.then(call.finish, call.finish)
       },
       refuse(error, reply) {
         drop()
@@ -963,9 +975,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const { call, message } = input
     const { payload } = message
     const raw = readRawPayload(message)
-    const onFailure = (cause: unknown) => {
-      reportFailedMessage({ call, cause, message, raw })
-    }
+    const onFailure = (cause: unknown) => reportFailedMessage({ call, cause, message, raw })
     if (payload.typ === 'event' || call == null) {
       const result = processOpening(input)
       if (result instanceof Promise) void result.catch(onFailure)
@@ -989,12 +999,17 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         gate.resolve()
       },
     })
-    const opened = Promise.resolve(result)
-    void opened.catch(onFailure)
-    const opening = opened.finally(() => {
-      gate.resolve()
-      if (!call.started) call.finish()
-    })
+    const opening = Promise.resolve(result).then(
+      () => {
+        gate.resolve()
+        if (!call.started) call.finish()
+      },
+      (cause) => {
+        const failed = onFailure(cause)
+        gate.resolve()
+        return failed
+      },
+    )
     return prior == null ? opening : Promise.allSettled([prior, opening]).then(() => {})
   }
 
@@ -1282,7 +1297,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     try {
       raw = readRawPayload(next.value)
     } catch (cause) {
-      reportFailedMessage({ cause, message: next.value, raw: {} })
+      trackFailedMessage({ cause, message: next.value, raw: {} })
       if (!disposer.signal.aborted) void handleNext()
       return
     }
@@ -1295,7 +1310,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       try {
         release = transport.holdMessage?.(next.value)
       } catch (cause) {
-        reportFailedMessage({ call: claim(raw.rid), cause, message: next.value, raw })
+        trackFailedMessage({ call: claim(raw.rid), cause, message: next.value, raw })
         if (!disposer.signal.aborted) void handleNext()
         return
       }
@@ -1318,7 +1333,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       const handled = handleMessage(next.value, call)
       if (handled != null) await handled
     } catch (cause) {
-      reportFailedMessage({ message: next.value, raw, cause, call })
+      trackFailedMessage({ message: next.value, raw, cause, call })
     }
     if (!disposer.signal.aborted) void handleNext()
   }
@@ -1330,7 +1345,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     raw: RawPayload
   }
 
-  function reportFailedMessage({ call, cause, message, raw }: ReportFailedMessageParams): void {
+  function reportFailedMessage({
+    call,
+    cause,
+    message,
+    raw,
+  }: ReportFailedMessageParams): Promise<void> | undefined {
     logFailure({
       logger,
       redacted:
@@ -1344,10 +1364,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message', cause }),
     )
     events.fire('invalidMessage', { error, message })
-    if (call != null && !call.started) {
-      if (call.final == null) call.refuse(error, call.reply)
-      call.finish()
-    }
+    if (call != null && !call.started) return call.fail(error)
+  }
+
+  function trackFailedMessage(params: ReportFailedMessageParams): void {
+    const failed = reportFailedMessage(params)
+    const { rid } = params.raw
+    if (failed == null || typeof rid !== 'string') return
+    const prior = pending[rid]
+    track(rid, prior == null ? failed : Promise.all([prior, failed]).then(() => {}))
   }
 
   function handleMessage(value: unknown, call?: Opening): void | Promise<void> {

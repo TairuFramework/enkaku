@@ -586,11 +586,12 @@ test.each([
   },
 )
 
-test('signs the reply to a request that fails after authentication', async () => {
+function setupFailingLookup(params: Partial<SetupParams> = {}) {
   const identity = randomIdentity()
   const caller = randomIdentity()
+  const invoked: Array<string | undefined> = []
   let failing = false
-  const { transports, write } = setup({
+  const fixture = setup({
     access: { identity, accessRules: { '*': { allow: true } } },
     handlers: {
       get echo() {
@@ -601,31 +602,147 @@ test('signs the reply to a request that fails after authentication', async () =>
         return ({ param }: { param: string }) => param
       },
     },
-    onInvocation: async ({ rid }) => {
-      failing = rid === 'bad'
+    onInvocation: async ({ message }) => {
+      const { jti } = message.payload as { jti?: string }
+      invoked.push(jti)
+      failing = jti === 'bad'
     },
     signReply: true,
+    ...params,
   })
-  async function call(rid: string) {
+  async function send(jti: string, rid = jti) {
     const payload = {
       typ: 'request',
       rid,
       prc: 'echo',
-      prm: 'x',
+      prm: jti,
       aud: identity.id,
-      jti: rid,
+      jti,
       exp: Math.floor(Date.now() / 1000) + 60,
     }
-    await write(await caller.signToken({ payload }))
-    return (await transports.client.read()).value
+    await fixture.write(await caller.signToken({ payload }))
   }
-  const failed = await call('bad')
+  async function read() {
+    return (await fixture.transports.client.read()).value
+  }
+  function holdSigning() {
+    const started = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const sign = identity.signToken.bind(identity)
+    vi.spyOn(identity, 'signToken').mockImplementationOnce((async (
+      ...args: Parameters<typeof sign>
+    ) => {
+      started.resolve()
+      await gate.promise
+      return await sign(...args)
+    }) as typeof identity.signToken)
+    return { release: gate.resolve, started: started.promise }
+  }
+  return { ...fixture, holdSigning, identity, invoked, read, send }
+}
+
+function endAfterFirstRead(transport: ServerTransportOf<Protocol>) {
+  const ended = Promise.withResolvers<{ done: true; value: undefined }>()
+  const read = transport.read.bind(transport)
+  vi.spyOn(transport, 'read').mockImplementationOnce(read).mockReturnValue(ended.promise)
+  return () => ended.resolve({ done: true, value: undefined })
+}
+
+test('signs the reply to a request that fails after authentication', async () => {
+  const { read, send } = setupFailingLookup()
+  await send('bad')
+  const failed = await read()
   expect(failed?.payload).toMatchObject({ typ: 'error', code: 'EK02', req: 'bad' })
   expect(isSignedToken(failed as unknown as Token)).toBe(true)
-  const next = await call('next')
+  await send('next')
+  const next = await read()
   expect(next?.payload).toMatchObject({ typ: 'result', req: 'next' })
   expect(isSignedToken(next as unknown as Token)).toBe(true)
 })
+
+test('sends a signed error reply when the input closes while it is signed', async () => {
+  let end = () => {}
+  const releaseMessage = vi.fn()
+  const { handled, holdSigning, read, send } = setupFailingLookup({
+    hold: () => releaseMessage,
+    prepare: (transport) => {
+      end = endAfterFirstRead(transport)
+    },
+  })
+  const signing = holdSigning()
+  await send('bad')
+  await signing.started
+  end()
+  await settleRejections()
+  expect(releaseMessage).not.toHaveBeenCalled()
+
+  signing.release()
+  expect((await read())?.payload).toMatchObject({ typ: 'error', code: 'EK02', req: 'bad' })
+  await handled
+  expect(releaseMessage).toHaveBeenCalledTimes(1)
+})
+
+test('answers a failed request before a second one with the same ID runs', async () => {
+  const authenticated = Promise.withResolvers<void>()
+  const keys = new Set<string>()
+  const { holdSigning, invoked, read, send } = setupFailingLookup({
+    replay: {
+      cache: {
+        checkAndRecord: (key) => {
+          keys.add(key)
+          if (keys.size === 2) authenticated.resolve()
+          return true
+        },
+      },
+    },
+  })
+  const signing = holdSigning()
+  await send('bad', 'same')
+  await signing.started
+  await send('next', 'same')
+  await authenticated.promise
+  await settleRejections()
+  expect(invoked).toEqual(['bad'])
+
+  signing.release()
+  expect((await read())?.payload).toMatchObject({ typ: 'error', rid: 'same', req: 'bad' })
+  expect((await read())?.payload).toMatchObject({ typ: 'result', rid: 'same', req: 'next' })
+})
+
+test.each(['held', 'handled'])(
+  'sends the error reply to a message that cannot be %s when the input closes meanwhile',
+  async (kind) => {
+    const started = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    let end = () => {}
+    const { handled, transports, write } = setup({
+      hold: () => {
+        if (kind === 'held') throw new Error('hold')
+        return () => {}
+      },
+      prepare: (transport) => {
+        end = endAfterFirstRead(transport)
+        const send = transport.write.bind(transport)
+        vi.spyOn(transport, 'write').mockImplementationOnce(async (message) => {
+          started.resolve()
+          await gate.promise
+          await send(message)
+        })
+      },
+    })
+    await write({ payload: { typ: 'request', rid: 'one', prc: 'echo', prm: 'x' } })
+    await started.promise
+    end()
+    await settleRejections()
+    gate.resolve()
+
+    expect((await transports.client.read()).value?.payload).toMatchObject({
+      rid: 'one',
+      code: 'EK02',
+    })
+    await handled
+  },
+)
 
 test.each([false, true])(
   'logs a failed disposal of a transport, redacted: %s',

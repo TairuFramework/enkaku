@@ -19,11 +19,11 @@ Log errors from event listeners and Electron port handlers instead of leaving th
 
 Keep the original error of a failed read when a `readFailed` listener throws.
 
-Reply to a request that fails after authentication with the same signing metadata as other refusals.
+Reply to a request that fails after authentication with the same signing metadata as other refusals. The call ends once that reply is sent, so a closing input or a second request with the same ID waits for it.
 
 Keep the connection error of a failed write when a `writeFailed` listener throws.
 
-Fail the Electron renderer client when its port handler fails, instead of leaving it waiting. Other clients of the same process name are not affected, and each client gets the port created for it. Renderers and main processes of earlier versions still work together with this one.
+Fail the Electron renderer client when its port handler fails, instead of leaving it waiting. When the renderer and the main process both use this version, other clients of the same process name are not affected, and each client gets the port created for it. With an earlier version on one side, clients that wait at the same time are handled as before.
 
 Finish `dispose()` of clients, servers and transports when a `disposing` listener throws. The error is logged.
 
