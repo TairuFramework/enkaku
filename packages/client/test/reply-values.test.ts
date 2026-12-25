@@ -34,6 +34,15 @@ const protocol = {
   clear: { type: 'request', result: { type: 'null' } },
   ping: { type: 'request' },
   tree: { type: 'request', result: treeResult },
+  profile: {
+    type: 'request',
+    result: {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
   watch: { type: 'stream', receive: { type: 'string' }, result: { type: 'string' } },
   tail: { type: 'stream', receive: { type: 'string' } },
   chat: {
@@ -306,6 +315,7 @@ describe('streams and channels', () => {
         clear: unused,
         ping: unused,
         tree: unused,
+        profile: unused,
         tail: unused,
         chat: unused,
         watch: async ({ signal, writable }) => {
@@ -641,6 +651,46 @@ describe('late replies', () => {
   })
 })
 
+describe('the data of INVALID_REPLY', () => {
+  test.each([
+    ['a wrong type', 'echo', 42, '#/type'],
+    ['a wrong nested value', 'profile', { name: 1 }, '#/properties/name/type'],
+    ['an unknown key', 'profile', { name: 'a', [SECRET]: SECRET }, '#/additionalProperties'],
+  ] as const)('names the procedure and the broken schema rule: %s', async (...args) => {
+    const [, procedure, val, schemaPath] = args
+    const { client, read, reply } = setup()
+    const call = client.request(procedure)
+    await read()
+    await reply({ typ: 'result', rid: call.id, val })
+    const error = await call.catch((cause: unknown) => cause)
+    expect(error).toHaveProperty('data', { reason: 'INVALID_REPLY', procedure, schemaPath })
+  })
+
+  test('names the broken schema rule of a stream value', async () => {
+    const { read, reply, open } = setup()
+    const call = open('stream')
+    await read()
+    await reply({ typ: 'receive', rid: call.id, val: 42 })
+    const data = { reason: 'INVALID_REPLY', procedure: 'watch', schemaPath: '#/type' }
+    await expect(call.catch((cause: unknown) => cause)).resolves.toHaveProperty('data', data)
+  })
+
+  test.each([
+    ['a kind that does not fit', 'echo', { typ: 'receive', val: 'text' }],
+    ['a missing value', 'echo', { typ: 'result' }],
+    ['a malformed error reply', 'echo', { typ: 'error', code: SECRET, msg: SECRET }],
+    ['a procedure that the protocol does not have', 'missing', { typ: 'result', val: 'ok' }],
+  ])('names only the procedure without a broken schema rule: %s', async (...args) => {
+    const [, procedure, payload] = args
+    const { client, read, reply } = setup()
+    const call = client.request(procedure as 'echo')
+    await read()
+    await reply({ ...payload, rid: call.id })
+    const error = await call.catch((cause: unknown) => cause)
+    expect(error).toHaveProperty('data', { reason: 'INVALID_REPLY', procedure })
+  })
+})
+
 test('no text of a wrong reply reaches the logger', async () => {
   const { logger, calls } = spyLogger()
   const recorded: Array<unknown> = []
@@ -660,6 +710,8 @@ test('no text of a wrong reply reaches the logger', async () => {
   }
   const wrong = [
     { typ: 'result', val: { [SECRET]: SECRET } },
+    { typ: 'result', val: { name: 'a', [SECRET]: SECRET } },
+    { typ: 'result', val: { name: { [SECRET]: SECRET } } },
     { typ: 'receive', val: { [SECRET]: SECRET } },
     { typ: 'error', code: SECRET, msg: SECRET, data: { reason: SECRET } },
     { typ: 'error', code: 'EK01', msg: { [SECRET]: SECRET }, data: { reason: SECRET } },
@@ -667,6 +719,7 @@ test('no text of a wrong reply reaches the logger', async () => {
   for (const payload of wrong) {
     for (const start of [
       () => client.request('count'),
+      () => client.request('profile'),
       () => open('stream'),
       () => open('channel'),
     ]) {

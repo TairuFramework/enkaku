@@ -22,15 +22,19 @@ const client = new Client<MyProtocol>({ transport, protocol })
 
 A refused reply fails its own call with `EK09 INVALID_REPLY`. Other calls and the connection continue.
 The server may have run the request, so check the outcome before repeating a write.
+The error data has the called `procedure` and, if a schema refused the value, the `schemaPath` of the first broken rule.
 The error, the log and the span contain no text from the refused reply.
 
 These replies are refused:
 
 - a value that does not match the schema.
-- no value, if the procedure declares a result. `null` passes a schema that allows it. Without a `result` schema, the result is not checked.
+- no value, if the procedure declares a result. Without a `result` schema, the result is not checked.
 - a stream value for a plain request.
 - a value for a procedure that the protocol does not have. Error replies for it still reach the caller.
 - an error reply without a valid code, reason and message.
+
+A handler for a procedure with `result: { type: 'null' }` must return `null`. The client refuses its reply if it returns nothing.
+The same applies to a schema that allows `null` next to other types.
 
 For a stream or channel, the client also sends an abort to the server. Values received before the refused one stay readable, then the readable ends with the error.
 A refused reply after an abort keeps the abort reason.
@@ -121,7 +125,7 @@ Both `ConnectionError` and `RequestTimeoutError` extend `RequestError`.
 | `EK08` | `CONNECTION_FAILED` | The call did not run. |
 | `EK09` | `CONNECTION_LOST` | The transport received the call and the handler may have run. |
 | `EK09` | `REPLY_UNKNOWN_TYPE` | The server replied to a request with a type that this client does not know. Data includes `type`. |
-| `EK09` | `INVALID_REPLY` | The reply does not match the `protocol` given to the client. |
+| `EK09` | `INVALID_REPLY` | The reply does not match the `protocol` given to the client. Data includes `procedure` and, if a schema refused the value, `schemaPath`. |
 | `EK09` | `REQUEST_TIMEOUT` | The deadline expired. Data includes `procedure` and `timeoutMs`. |
 | `EK10` | `CLIENT_CLOSED` | The client had already closed before the write. |
 

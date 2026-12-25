@@ -6,6 +6,7 @@ import {
   type UnknownReplyPayload,
 } from '@enkaku/protocol'
 import { isErrorObject } from '@sozai/error'
+import { checkInput } from '@sozai/json'
 import { createValidator, type Schema, type Validator } from '@sozai/schema'
 import { createPipe } from '@sozai/stream'
 
@@ -19,8 +20,10 @@ type ReplyValueParams = {
   value: unknown
 }
 
+type ReplyRefusal = { schemaPath?: string }
+
 export type ReplyChecks = {
-  accepts: (params: ReplyValueParams) => boolean
+  refuse: (params: ReplyValueParams) => ReplyRefusal | undefined
 }
 
 const checksByProtocol = new WeakMap<ProtocolDefinition, ReplyChecks>()
@@ -41,23 +44,26 @@ export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
   }
 
   const checks: ReplyChecks = {
-    accepts({ procedure, kind, value }) {
+    refuse({ procedure, kind, value }) {
       const definition: AnyProcedureDefinition | undefined = Object.hasOwn(protocol, procedure)
         ? protocol[procedure]
         : undefined
-      if (definition == null || definition.type === 'event') return false
-      if (kind === 'receive' && definition.type === 'request') return false
+      if (definition == null || definition.type === 'event') return {}
+      if (kind === 'receive' && definition.type === 'request') return {}
 
       const schema: Schema | undefined =
         kind === 'receive' && definition.type !== 'request' ? definition.receive : definition.result
-      if (schema == null) return kind === 'result'
-      if (value === undefined) return false
+      if (schema == null) return kind === 'result' ? undefined : {}
+      if (value === undefined) return {}
 
       const validator = getValidator(`${kind}:${procedure}`, schema)
       try {
-        return validator(value).issues == null
+        const checked = checkInput(value, validator)
+        if (checked.ok) return
+        const { schemaPath } = checked.error.data
+        return typeof schemaPath === 'string' ? { schemaPath } : {}
       } catch {
-        return false
+        return {}
       }
     },
   }
@@ -65,9 +71,11 @@ export function createReplyChecks(protocol: ProtocolDefinition): ReplyChecks {
   return checks
 }
 
-function invalidReply(options: { cause?: unknown } = {}): RequestError {
+type InvalidReplyData = ReplyRefusal & { procedure: string }
+
+function invalidReply(data: InvalidReplyData, options?: { cause: unknown }): RequestError {
   return new RequestError(
-    EnkakuErrors.params('INVALID_REPLY', { message: 'Invalid reply', ...options }),
+    EnkakuErrors.params('INVALID_REPLY', { message: 'Invalid reply', data, ...options }),
   )
 }
 
@@ -80,18 +88,19 @@ export type CheckReplyParams = {
 export function checkReply({ checks, call, payload }: CheckReplyParams): RequestError | undefined {
   if (checks == null) return
 
+  const { procedure } = call
   if (payload.typ === 'error') {
     const { code, msg: message, data } = payload
-    return isErrorObject({ code, message, data }) ? undefined : invalidReply()
+    return isErrorObject({ code, message, data }) ? undefined : invalidReply({ procedure })
   }
   if (payload.typ !== 'result' && payload.typ !== 'receive') return
-  if (payload.typ === 'receive' && call.type === 'request') return invalidReply()
+  if (payload.typ === 'receive' && call.type === 'request') return invalidReply({ procedure })
 
   try {
-    const { procedure } = call
-    if (!checks.accepts({ procedure, kind: payload.typ, value: payload.val })) return invalidReply()
+    const refusal = checks.refuse({ procedure, kind: payload.typ, value: payload.val })
+    return refusal && invalidReply({ procedure, ...refusal })
   } catch (cause) {
-    return invalidReply({ cause })
+    return invalidReply({ procedure }, { cause })
   }
 }
 

@@ -372,7 +372,7 @@ client.disposed.then(() => {
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
 - Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.
 - With `protocol` in the client options, a reply that does not match the called procedure fails only that call with `EK09 INVALID_REPLY`. This includes invalid error replies.
-  The error contains no text from the reply. The server may have run the request.
+  The error data has `procedure` and, if a schema refused the value, `schemaPath`. The error contains no text from the reply. The server may have run the request.
 - Cancellation surfaces as the signal's abort _reason_, not as an `AbortSignal` instance
 - `handleTransportError` enables reconnection: return a replacement transport to adopt it,
   return nothing to abort the client. Its sibling `handleTransportDisposed` does the same when
