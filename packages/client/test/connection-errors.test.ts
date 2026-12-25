@@ -1,12 +1,17 @@
 import { type AnyClientMessageOf, type AnyServerMessageOf, EnkakuErrors } from '@enkaku/protocol'
 import { DirectTransports, Transport } from '@enkaku/transport'
 import { createUnsignedToken } from '@kokuin/token'
-import { isPublicError } from '@sozai/error'
+import { isLocalError, isPublicError } from '@sozai/error'
 import type { Tracer } from '@sozai/otel'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { toConnectionError } from '../src/connection-error.js'
-import { Client, RequestError } from '../src/index.js'
+import {
+  Client,
+  RequestError,
+  RequestTimeoutError,
+  ServerAuthenticationError,
+} from '../src/index.js'
 
 type Protocol = {
   ping: { type: 'request'; result: { type: 'string' } }
@@ -256,8 +261,23 @@ test('a failed open takes precedence over a matching request ID', () => {
   })
 })
 
-test('request errors drop registry visibility', () => {
-  expect(isPublicError(new RequestError(EnkakuErrors.params('ACCESS_DENIED')))).toBe(false)
+test.each([
+  ['a request error', new RequestError(EnkakuErrors.params('ACCESS_DENIED'))],
+  ['a timeout', new RequestTimeoutError('test/read', 10)],
+  ['an authentication error', new ServerAuthenticationError({ reason: 'REPLY_UNSIGNED' })],
+])('%s made by the client is local and private', (_label, error) => {
+  expect(isLocalError(error)).toBe(true)
+  expect(isPublicError(error)).toBe(false)
+})
+
+test('an error reply of the server is not local', () => {
+  const error = RequestError.fromPayload({
+    code: 'EK04',
+    msg: 'Denied',
+    data: { reason: 'ACCESS_DENIED' },
+  })
+  expect(error.reason).toBe('ACCESS_DENIED')
+  expect(isLocalError(error)).toBe(false)
 })
 
 test('records the code and reason on a client span', async () => {

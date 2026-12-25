@@ -29,8 +29,7 @@ export class RequestError extends CodedError {
   }
 
   constructor(params: RequestErrorParams) {
-    const { code, data, message } = params
-    super({ code, data, message, ...('cause' in params ? { cause: params.cause } : {}) })
+    super(params, { public: false })
     this.name = 'RequestError'
   }
 
@@ -77,8 +76,13 @@ export class ServerAuthenticationError extends CodedError {
   #actual?: string
 
   constructor({ reason, expected, actual, cause }: ServerAuthenticationErrorParams) {
-    const { code, data } = EnkakuErrors.params(reason)
-    super({ code, data, message: `Server reply authentication failed: ${reason}`, cause })
+    super(
+      EnkakuErrors.params(reason, {
+        message: `Server reply authentication failed: ${reason}`,
+        cause,
+      }),
+      { public: false },
+    )
     this.name = 'ServerAuthenticationError'
     this.#expected = expected
     this.#actual = actual
