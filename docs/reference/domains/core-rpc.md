@@ -60,7 +60,7 @@ const protocol = {
 - `RequestError` - Error class for RPC errors
 - Type utilities: `ClientDefinitionsType<P>`, `RequestDefinitionsType<P>`, etc.
 
-**Dependencies**: `@enkaku/otel`, `@kokuin/token`, `@sozai/async`, `@sozai/event`, `@sozai/execution`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`
+**Dependencies**: `@enkaku/otel`, `@kokuin/token`, `@sozai/async`, `@sozai/event`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`
 
 **How it works**:
 - Client reads from transport and routes messages to active procedure calls

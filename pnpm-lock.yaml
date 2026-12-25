@@ -264,9 +264,6 @@ catalogs:
     '@sozai/event':
       specifier: ^0.1.7
       version: 0.1.7
-    '@sozai/execution':
-      specifier: ^0.2.3
-      version: 0.2.3
     '@sozai/http-client':
       specifier: ^0.2.0
       version: 0.2.0
@@ -392,9 +389,6 @@ importers:
       '@sozai/event':
         specifier: 'catalog:'
         version: 0.1.7(@logtape/logtape@2.3.11)
-      '@sozai/execution':
-        specifier: 'catalog:'
-        version: 0.2.3
       '@sozai/log':
         specifier: 'catalog:'
         version: 0.4.0(@logtape/logtape@2.3.11)
@@ -3573,9 +3567,6 @@ packages:
   '@sozai/event@0.1.7':
     resolution: {integrity: sha512-M48i1dfPOJEB140U4F9krSUzjzOzYwgyCbBXED0umGDt7Q1f4hjYi4dneGcGmmE/8soxMTUfN+ApN2wxR6TDIQ==}
 
-  '@sozai/execution@0.2.3':
-    resolution: {integrity: sha512-sknU9ABs/gIklF7mmDBzS47n89qaviKMGxnfZPMN/lZqgcF0wJgBJUcW4RKS5KzcCeBL7f88yIia08ZxkeRoqA==}
-
   '@sozai/http-client@0.2.0':
     resolution: {integrity: sha512-6m9NcxHMs4xuh44isFEjHu0h8QZUwq3ThD4V1RsBL3nwoCmJaxDp04GHtZfLXnRlItgJG+iAsvRHx48zEDHLHA==}
 
@@ -3595,9 +3586,6 @@ packages:
 
   '@sozai/otel@0.4.0':
     resolution: {integrity: sha512-IJJQDJO6QwlvkfOJa5f0OGde68qMzZg9RpxzV71NSh6CTa3qqH05NlSg4nHcDbDBNFbrJti4k+BwIKrOcOUQIw==}
-
-  '@sozai/result@0.2.2':
-    resolution: {integrity: sha512-lz6gZMWmKekgFqWQGFw4T901ufJAjbySoOvZ57UJeAb0drm+jUJlaVNqs1Fn5Yeeylkxym2nNcwS3CDHOTObPA==}
 
   '@sozai/runtime@0.1.1':
     resolution: {integrity: sha512-620f3tYGfSzVXdm+TBb4R+AoMdbj6lpvqYZGeIsU4N2HmUD+I9segc0w0ZURS1gZy1mt+dz+x1fPM7kc0cIeVw==}
@@ -13847,11 +13835,6 @@ snapshots:
     transitivePeerDependencies:
       - '@logtape/logtape'
 
-  '@sozai/execution@0.2.3':
-    dependencies:
-      '@sozai/async': 0.4.7
-      '@sozai/result': 0.2.2
-
   '@sozai/http-client@0.2.0':
     dependencies:
       '@sozai/async': 0.4.7
@@ -13883,10 +13866,6 @@ snapshots:
       '@sozai/log': 0.4.0(@logtape/logtape@2.3.11)
     transitivePeerDependencies:
       - '@logtape/logtape'
-
-  '@sozai/result@0.2.2':
-    dependencies:
-      '@sozai/async': 0.4.7
 
   '@sozai/runtime@0.1.1': {}
 
