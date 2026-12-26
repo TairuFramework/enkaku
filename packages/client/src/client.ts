@@ -30,6 +30,7 @@ import { Disposer, defer } from '@sozai/async'
 import { b64uToUTF, toB64U } from '@sozai/codec'
 import { formatErrorCode } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
+import { readJSON } from '@sozai/json'
 import { getLogger, type Logger } from '@sozai/log'
 import {
   AttributeKeys,
@@ -311,6 +312,14 @@ type GetCreateMessageParams = {
   embedLongForm: (type: string) => boolean | undefined
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readSignedPart(encoded: string): Record<string, unknown> {
+  return readJSON({ text: b64uToUTF(encoded), check: isRecord }).orThrow()
+}
+
 function getCreateMessage<Protocol extends ProtocolDefinition>({
   identity,
   aud,
@@ -356,11 +365,8 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
     async resign(data) {
       const [encodedHeader, encodedPayload] = data.split('.')
       if (!encodedHeader || !encodedPayload) throw new Error('Invalid signed data')
-      const header: AnyHeader = JSON.parse(b64uToUTF(encodedHeader))
-      const { iss: _iss, ...payload } = JSON.parse(b64uToUTF(encodedPayload)) as Record<
-        string,
-        unknown
-      >
+      const header = readSignedPart(encodedHeader)
+      const { iss: _iss, ...payload } = readSignedPart(encodedPayload)
       return sign({ payload, header }, 'resend')
     },
   }

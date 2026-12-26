@@ -17,7 +17,7 @@ import { HTTPTransportErrors } from './error-registry.js'
 import { isConnectionFailure, ResponseError } from './errors.js'
 import {
   createEventDecoder,
-  decodeReply,
+  decodeEvent,
   ResponseDecodingError,
   ResponseLimitError,
   readReply,
@@ -275,7 +275,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       maxBufferSize: params.maxBufferSize,
       onEvent: (event) => {
         try {
-          controller.enqueue(decodeReply(event.data) as AnyServerMessageOf<Protocol>)
+          controller.enqueue(decodeEvent(event.data) as AnyServerMessageOf<Protocol>)
         } catch (cause) {
           throw new ResponseParsingError('Failed to parse response', { cause })
         }

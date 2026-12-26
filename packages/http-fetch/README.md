@@ -98,7 +98,7 @@ A reply to an `abort` that has another request ID is ignored too.
 These errors contain no text from the response.
 
 An event message has no request ID. An unusable response to it errors the readable, and a reply with a request ID is ignored.
-A broken event on the shared SSE session, or an unreadable response when opening that session, also errors the readable.
+A broken event on the shared SSE session, which includes one without a message payload or a string request ID, or an unreadable response when opening that session, also errors the readable.
 
 ## Response limits
 

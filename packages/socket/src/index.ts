@@ -208,6 +208,7 @@ export async function createTransportStream<R, W>(
     .pipeThrough(
       fromJSONLines<R>({
         ...jsonOptions,
+        // kigu-allow unchecked-input: published signature, Client and Server check messages when given a protocol
         decode: (text) => parseMessage<R>(text, jsonOptions.decode),
       }),
     )

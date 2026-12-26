@@ -59,21 +59,34 @@ export class UnreadableResponseError extends Error {
   }
 }
 
-export function decodeReply(text: string): unknown {
-  try {
-    return decodeMessage(JSON.parse(text))
-  } catch {
-    // biome-ignore lint/style/useErrorCause: The message of a JSON syntax error quotes the body.
-    throw new Error('Invalid message in HTTP response')
-  }
-}
-
 export type HTTPReply = { payload: { rid?: unknown } }
 
 function isHTTPReply(value: unknown): value is HTTPReply {
   if (typeof value !== 'object' || value === null || !('payload' in value)) return false
   const { payload } = value
   return typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+}
+
+export function decodeReply(text: string): HTTPReply {
+  let reply: unknown
+  try {
+    reply = decodeMessage(JSON.parse(text))
+  } catch {
+    // biome-ignore lint/style/useErrorCause: The message of a JSON syntax error quotes the body.
+    throw new Error('Invalid message in HTTP response')
+  }
+  if (!isHTTPReply(reply)) {
+    throw new Error('Invalid response message payload')
+  }
+  return reply
+}
+
+export function decodeEvent(text: string): HTTPReply {
+  const reply = decodeReply(text)
+  if (typeof reply.payload.rid !== 'string') {
+    throw new Error('Invalid response message payload')
+  }
+  return reply
 }
 
 export async function readReply(response: Response, maxBytes: number): Promise<HTTPReply> {
@@ -94,11 +107,7 @@ export async function readReply(response: Response, maxBytes: number): Promise<H
     // biome-ignore lint/style/useErrorCause: The named constructor params preserve cause.
     throw new ResponseDecodingError({ kind: 'response', cause })
   }
-  const reply = decodeReply(text)
-  if (!isHTTPReply(reply)) {
-    throw new Error('Invalid response message payload')
-  }
-  return reply
+  return decodeReply(text)
 }
 
 export function createEventDecoder(maxBytes: number, feed: (text: string) => void) {

@@ -399,6 +399,37 @@ describe('a reply that cannot be used', () => {
   })
 
   test.each([
+    ['null', null],
+    ['text', SECRET],
+    ['a list', [SECRET]],
+    ['a message without a payload', { rid: 'first', val: SECRET }],
+    ['a message with a payload that is null', { payload: null, val: SECRET }],
+    ['a message with a payload that is a list', { payload: [SECRET] }],
+    ['a message without a request ID', { payload: { typ: 'result', val: SECRET } }],
+    [
+      'a message with a number as request ID',
+      { payload: { typ: 'receive', rid: 17, val: SECRET } },
+    ],
+    ['a message with a list as request ID', { payload: { typ: 'receive', rid: ['first'] } }],
+  ])('ends the event stream when an event is %s', async (_name, event) => {
+    let session: ServerResponse | undefined
+    const reply: Reply = (_payload, response) => {
+      session = response
+      openSession(response)
+      sendEvent(response, resultFor('first'))
+    }
+    await withTransport({ reply }, async (transport) => {
+      await transport.write(toMessage({ typ: 'stream', prc: 'watch', rid: 'first' }))
+      expect(await transport.read()).toEqual({ done: false, value: resultFor('first') })
+      if (session == null) throw new Error('Missing session')
+      sendEvent(session, event)
+      const error = await transport.read().catch((cause: unknown) => cause)
+      expect(error).toMatchObject({ message: 'Failed to parse response' })
+      expect(textOf(error)).not.toContain(SECRET.slice(0, 8))
+    })
+  })
+
+  test.each([
     ['request', true],
     ['request', false],
     ['send', true],
