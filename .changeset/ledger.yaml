@@ -91,6 +91,13 @@
   intents:
     - client-unused-execution
     - unhandled-failures
+"@enkaku/client@0.24.2":
+  dir: packages/client
+  intents:
+    - client-reply-checks
+    - client-reply-ids
+    - input-checks
+    - local-client-errors
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -115,6 +122,10 @@
   dir: packages/electron
   intents:
     - unhandled-failures
+"@enkaku/electron@0.24.2":
+  dir: packages/electron
+  intents:
+    - transport-decode-logs
 "@enkaku/http-fetch@0.21.0":
   dir: packages/http-fetch
   intents:
@@ -152,6 +163,12 @@
   dir: packages/http-fetch
   intents:
     - unhandled-failures
+"@enkaku/http-fetch@0.24.2":
+  dir: packages/http-fetch
+  intents:
+    - http-fetch-error-status
+    - http-fetch-reply-failures
+    - input-checks
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -224,6 +241,10 @@
   dir: packages/message
   intents:
     - coded-errors
+"@enkaku/message@0.24.1":
+  dir: packages/message
+  intents:
+    - transport-decode-logs
 "@enkaku/node-streams@0.22.0":
   dir: packages/node-streams
   intents:
@@ -299,6 +320,10 @@
   dir: packages/protocol
   intents:
     - unhandled-failures
+"@enkaku/protocol@0.24.2":
+  dir: packages/protocol
+  intents:
+    - client-reply-checks
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -423,6 +448,10 @@
   dir: packages/server
   intents:
     - unhandled-failures
+"@enkaku/server@0.24.2":
+  dir: packages/server
+  intents:
+    - server-invalid-message-text
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:

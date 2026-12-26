@@ -1,6 +1,6 @@
 {
   "name": "@enkaku/protocol",
-  "version": "0.24.1",
+  "version": "0.24.2",
   "description": "Enkaku RPC protocol",
   "keywords": [
     "protocol",

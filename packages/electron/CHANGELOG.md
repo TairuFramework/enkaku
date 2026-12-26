@@ -1,5 +1,11 @@
 # @enkaku/electron
 
+## 0.24.2
+
+### Patch Changes
+
+- For a message that cannot be decoded, the transport logs only the fixed text `Invalid transport message dropped`.
+
 ## 0.24.1
 
 ### Patch Changes

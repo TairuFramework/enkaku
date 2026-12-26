@@ -1,5 +1,25 @@
 # @enkaku/client
 
+## 0.24.2
+
+### Patch Changes
+
+- Check replies against the protocol. `Client` accepts an optional `protocol` and then checks each result and each stream or channel value against the schema of the called procedure, after verifying the signature if `verifyReply` selects the call.
+
+  A reply that does not match fails only its own call with the new reason `EK09 INVALID_REPLY`, without text from the reply. The error data names the procedure and, if a schema refused the value, the first broken schema rule. An error reply without a valid code, reason and message fails in the same way. After a refused stream or channel value, the client also tells the server to stop, unless the transport was replaced. Values received earlier stay readable. A reply that is refused while the client is being disposed leaves the dispose reason in place.
+
+  With a `protocol`, `REPLY_UNKNOWN_TYPE` names the JavaScript type of an unknown reply type in its message and data, not its text. With a `protocol`, the client sends a request again with its identity document only for a valid error reply whose own code and reason are `EK06 DOCUMENT_MISSING`.
+
+  Without a `protocol`, the client does not check reply values.
+
+- `Client` matches a reply to a call only if its request ID is a string. A reply with any other ID, or without one, fires `lateReply` with `rid: '(invalid)'`.
+
+- `@enkaku/http-fetch` checks that each event of the shared event stream is a message with a payload and a string request ID. Any other event ends the stream, as an event that is not valid JSON does.
+
+  When a server asks for the identity document of the client, `Client` signs its request again only if the header and payload of the signed data are JSON objects. Otherwise the request fails with `ConnectionError`.
+
+- Errors that the client makes itself keep the local mark of `@sozai/error`, so `match` and `isLocalError` recognise them. This covers `RequestError`, `ConnectionError`, `RequestTimeoutError` and `ServerAuthenticationError`. They stay private, and an error reply from the server is still not local.
+
 ## 0.24.1
 
 ### Patch Changes

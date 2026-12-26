@@ -1,5 +1,27 @@
 # @enkaku/http-fetch
 
+## 0.24.2
+
+### Patch Changes
+
+- A call that fails because of an HTTP error status has the message `Transport request failed with status <status>`, without the reason phrase of the server. Event messages and the call that opens the session are the exception: they fail through `ResponseError`, which keeps the reason phrase in its message.
+
+  The transport cancels the body of a response with an HTTP error status if no error exposes the response. With `cancelOnAbort`, it also cancels the body of a response that arrives after its call was cancelled.
+
+- A response body that cannot be used fails only the call of its request, and other calls on the transport continue. This covers a body that is not a valid message, exceeds `maxResponseBytes`, or has no request ID or the ID of another call, and a response that the runtime does not let the transport read.
+
+  The call fails with category `outcomeUnknown`: `EK09 HTTP_RESPONSE_TOO_LARGE` with `status` and `maxBytes` in the error data, or `EK09 HTTP_RESPONSE_UNREADABLE` with `status`. The errors contain no text from the response. From the moment the transport has the `abort` of a cancelled or timed out call, an unusable response to that call is not reported.
+
+  With `cancelOnAbort`, an `abort` cancels every in-flight request, stream and channel POST with its request ID, except the one that opens the shared event stream.
+
+  A reply in the response to an event message or an `abort` is ignored if it has the request ID of another call. An unusable response to an `abort` is ignored, opaque and status-0 ones included.
+
+  A broken event in the shared event stream, a failed session opening and an unusable response to an event message end the stream. The error is `ResponseLimitError` for one that is too large, `ResponseDecodingError` for invalid UTF-8 and `UnreadableResponseError` for a response that the runtime does not let the transport read. Content that is not a valid message gives an `Error` with the message `Failed to parse response`. The write of a session opening with an HTTP error status fails with `ResponseError`.
+
+- `@enkaku/http-fetch` checks that each event of the shared event stream is a message with a payload and a string request ID. Any other event ends the stream, as an event that is not valid JSON does.
+
+  When a server asks for the identity document of the client, `Client` signs its request again only if the header and payload of the signed data are JSON objects. Otherwise the request fails with `ConnectionError`.
+
 ## 0.24.1
 
 ### Patch Changes
