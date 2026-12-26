@@ -95,7 +95,7 @@ test('decodes compact signed SSE frames before exposing them to the client', asy
   }
 })
 
-test('malformed compact JSON reply errors the response stream with its cause', async () => {
+test('malformed compact JSON reply fails only its own call', async () => {
   const stream = createTransportStream({
     url: 'http://localhost',
     fetch: async () =>
@@ -104,15 +104,22 @@ test('malformed compact JSON reply errors the response stream with its cause', a
       }),
   })
   const reader = stream.readable.getReader()
-  const rejected = expect(reader.read()).rejects.toMatchObject({
-    message: 'Failed to parse response',
-    cause: expect.any(Error),
+  const failed = expect(reader.read()).resolves.toMatchObject({
+    done: false,
+    value: {
+      payload: {
+        typ: 'error',
+        rid: 'r',
+        code: 'EK09',
+        data: { reason: 'HTTP_RESPONSE_UNREADABLE', status: 200 },
+      },
+    },
   })
   await stream.send({
     header: { typ: 'JWT', alg: 'none' },
     payload: { typ: 'request', prc: 'echo', rid: 'r', prm: null },
   })
-  await rejected
+  await failed
   await stream.writable.getWriter().close()
 })
 

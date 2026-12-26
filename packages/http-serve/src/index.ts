@@ -436,6 +436,7 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           text += decoder.decode(chunk.value, { stream: true })
         }
         text += decoder.decode()
+        // kigu-allow unchecked-input: the bridge checks the payload type below, and Server checks messages when given a protocol
         return decodeMessage<Incoming>(JSON.parse(text))
       } finally {
         text = ''

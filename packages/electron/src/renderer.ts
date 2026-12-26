@@ -27,11 +27,10 @@ export async function createRendererTransportStream<R, W>(
   function onMessage(msg: R) {
     let message: R
     try {
+      // kigu-allow unchecked-input: published signature, Client and Server check messages when given a protocol
       message = decodeMessage<R>(msg)
-    } catch (cause) {
-      getLogger(['enkaku', 'electron', 'renderer']).warn('Invalid transport message dropped', {
-        cause,
-      })
+    } catch {
+      getLogger(['enkaku', 'electron', 'renderer']).warn('Invalid transport message dropped')
       return
     }
     controller.enqueue(message)

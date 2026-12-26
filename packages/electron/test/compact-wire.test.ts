@@ -112,9 +112,7 @@ test('malformed compact input is reported and the next message is delivered', as
     expect(() => port.emit('message', { data: 'a.b.c' })).not.toThrow()
     port.emit('message', { data: { value: 'next' } })
     expect((await reader.read()).value).toEqual({ value: 'next' })
-    expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped', {
-      cause: expect.any(Error),
-    })
+    expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped')
   } finally {
     report.mockRestore()
   }
@@ -246,9 +244,7 @@ test.each(['header', 'payload', 'signature', 'malformed', 'non-object'] as const
     try {
       if (kind === 'malformed' || kind === 'non-object') {
         await expect(client.request('echo')).resolves.toBe('ok')
-        expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped', {
-          cause: expect.any(Error),
-        })
+        expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped')
       } else {
         await expect(client.request('echo')).rejects.toMatchObject({
           code: 'EK09',

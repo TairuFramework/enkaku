@@ -3,21 +3,26 @@ import { ClientTransport, type ClientTransportParams } from '@enkaku/http-fetch'
 import { ServerTransport } from '@enkaku/http-serve'
 import type { ProtocolDefinition } from '@enkaku/protocol'
 import { type ProcedureHandlers, serve } from '@enkaku/server'
-import { serve as serveHTTP } from '@hono/node-server'
-import getPort from 'get-port'
+import { type ServerType, serve as serveHTTP } from '@hono/node-server'
 import { describe, expect, test, vi } from 'vitest'
 
 async function createContext<Protocol extends ProtocolDefinition>(
   handlers: ProcedureHandlers<Protocol>,
   transportParams: Omit<ClientTransportParams, 'url'>,
 ) {
-  const port = await getPort()
   const serverTransport = new ServerTransport<Protocol>()
   serve<Protocol>({ handlers, requireAuth: false, transport: serverTransport })
-  const httpServer = serveHTTP({ fetch: serverTransport.fetch, port })
+  const { httpServer, port } = await new Promise<{ httpServer: ServerType; port: number }>(
+    (resolve) => {
+      const httpServer = serveHTTP(
+        { fetch: serverTransport.fetch, hostname: '127.0.0.1', port: 0 },
+        ({ port }) => resolve({ httpServer, port }),
+      )
+    },
+  )
   const clientTransport = new ClientTransport<Protocol>({
     ...transportParams,
-    url: `http://localhost:${port}`,
+    url: `http://127.0.0.1:${port}`,
   })
   const client = new Client<Protocol>({ transport: clientTransport })
 

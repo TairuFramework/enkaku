@@ -59,9 +59,7 @@ test('malformed compact input is reported and the next message is delivered', as
   port2.postMessage({ value: 'next' })
   try {
     expect((await reader.read()).value).toEqual({ value: 'next' })
-    expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped', {
-      cause: expect.any(Error),
-    })
+    expect(report).toHaveBeenCalledExactlyOnceWith('Invalid transport message dropped')
   } finally {
     report.mockRestore()
     port1.close()

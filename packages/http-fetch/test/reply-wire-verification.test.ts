@@ -60,10 +60,7 @@ for (const format of ['JSON', 'SSE'] as const) {
           if (format === 'JSON')
             return new Response(wire, { headers: { 'content-type': 'application/json' } })
           bodies[0]?.enqueue(new TextEncoder().encode(`data: ${wire}\n\n`))
-          return new Response(
-            JSON.stringify({ payload: { typ: 'result', rid: 'unrelated', val: 'ignored' } }),
-            { headers: { 'content-type': 'application/json' } },
-          )
+          return new Response(new ReadableStream<Uint8Array>())
         },
       })
       if (format === 'SSE')
@@ -80,6 +77,12 @@ for (const format of ['JSON', 'SSE'] as const) {
       try {
         const call = client.request('echo')
         if (kind === 'valid') await expect(call).resolves.toBe('reply')
+        else if (format === 'JSON' && (kind === 'malformed' || kind === 'non-object'))
+          await expect(call).rejects.toMatchObject({
+            name: 'RequestError',
+            code: 'EK09',
+            reason: 'HTTP_RESPONSE_UNREADABLE',
+          })
         else if (kind === 'malformed' || kind === 'non-object')
           await expect(call).rejects.toMatchObject({
             message: 'Transport read failed',
@@ -113,14 +116,9 @@ test('a JSON string without a message payload rejects the request', async () => 
   const client = new Client<typeof protocol>({ transport: new Transport({ stream }) })
   try {
     await expect(client.request('echo')).rejects.toMatchObject({
-      message: 'Transport read failed',
-      name: 'ConnectionError',
+      name: 'RequestError',
       code: 'EK09',
-      reason: 'CONNECTION_LOST',
-      cause: {
-        message: 'Transport read failed',
-        cause: { message: 'Failed to parse response', cause: expect.any(Error) },
-      },
+      reason: 'HTTP_RESPONSE_UNREADABLE',
     })
   } finally {
     await client.dispose()

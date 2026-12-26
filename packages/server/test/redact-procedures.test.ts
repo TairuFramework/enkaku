@@ -1,8 +1,6 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createUnsignedToken, randomIdentity } from '@kokuin/token'
-import type { Logger } from '@sozai/log'
-import type { Span, Tracer } from '@sozai/otel'
 import { describe, expect, test, vi } from 'vitest'
 
 import * as requests from '../src/handlers/request.js'
@@ -17,6 +15,12 @@ import {
   serve,
 } from '../src/index.js'
 import { TestErrors } from './error-registry.js'
+import {
+  createRecordingLogger,
+  createRecordingTracer,
+  type LogRecord,
+  serialise,
+} from './recording.js'
 
 const SECRET = 'sk-top-secret-value'
 
@@ -98,75 +102,6 @@ function createHandlers(): ProcedureHandlers<Protocol> {
     }
   }
   return handlers as unknown as ProcedureHandlers<Protocol>
-}
-
-type LogRecord = { level: string; message: string; properties: unknown }
-
-function createRecordingLogger(records: Array<LogRecord>): Logger {
-  const logger: Record<string, unknown> = {}
-  for (const level of ['trace', 'debug', 'info', 'warn', 'warning', 'error', 'fatal']) {
-    logger[level] = (message: string, properties?: unknown) => {
-      records.push({ level, message, properties })
-    }
-  }
-  logger.getChild = () => logger
-  logger.with = () => logger
-  return logger as unknown as Logger
-}
-
-function createRecordingTracer(records: Array<LogRecord>): Tracer {
-  return {
-    startSpan(name: string, options?: unknown) {
-      records.push({ level: 'span', message: `${name}.startSpan`, properties: options })
-      const span: Record<string, unknown> = {
-        isRecording: () => true,
-        spanContext: () => {
-          return { traceId: '1'.repeat(32), spanId: '1'.repeat(16), traceFlags: 1 }
-        },
-      }
-      for (const method of [
-        'addEvent',
-        'addLink',
-        'addLinks',
-        'end',
-        'recordException',
-        'setAttribute',
-        'setAttributes',
-        'setStatus',
-        'updateName',
-      ]) {
-        span[method] = (...args: Array<unknown>) => {
-          records.push({ level: 'span', message: `${name}.${method}`, properties: args })
-          return span
-        }
-      }
-      return span as unknown as Span
-    },
-  } as unknown as Tracer
-}
-
-function serialise(value: unknown, seen = new WeakSet<object>()): string {
-  if (value == null || typeof value !== 'object') {
-    return String(value)
-  }
-  if (seen.has(value)) {
-    return '[circular]'
-  }
-  seen.add(value)
-  const parts: Array<string> = []
-  if (value instanceof Error) {
-    parts.push(value.name, value.message, serialise(value.cause, seen))
-    const extra = value as unknown as Record<string, unknown>
-    for (const key of ['value', 'errors', 'data']) {
-      if (key in extra) {
-        parts.push(serialise(extra[key], seen))
-      }
-    }
-  }
-  for (const [key, entry] of Object.entries(value)) {
-    parts.push(key, serialise(entry, seen))
-  }
-  return parts.join(' ')
 }
 
 function recordsWithSecret(records: Array<LogRecord>): Array<LogRecord> {
@@ -295,7 +230,6 @@ describe('redactProcedures', () => {
         'send value to stream {procedure} with ID {rid}: {val}',
         'send value to channel {procedure} with ID {rid}: {val}',
         'received value from channel {procedure} with ID {rid}: {value}',
-        'received invalid message',
       ]),
     )
   })
@@ -540,10 +474,7 @@ describe('redactProcedures edge cases', () => {
   test('logs channel send failures of channels not redacted', async () => {
     const records = await sendToSink()
     expect(recordsWithSecret(records).map((record) => record.message)).toEqual(
-      expect.arrayContaining([
-        'received invalid message',
-        'failed to write send value to channel {rid}',
-      ]),
+      expect.arrayContaining(['failed to write send value to channel {rid}']),
     )
   })
 
@@ -602,9 +533,8 @@ describe('redactProcedures edge cases', () => {
     await edge.write({ typ: 'request', prc: 'secretRequst', rid: 'm1', prm: { secret: SECRET } })
     await edge.transports.client.read()
     await edge.stop()
-    expect(recordsWithSecret(edge.records).map((record) => record.message)).toEqual([
-      'received invalid message',
-    ])
+    expect(edge.records.map((record) => record.message)).toContain('received invalid message')
+    expect(recordsWithSecret(edge.records)).toEqual([])
   })
 
   test('treats a throwing predicate as redacted', async () => {

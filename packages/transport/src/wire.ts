@@ -27,6 +27,7 @@ export function decodeMessage<T = unknown>(message: unknown): T {
       throw new Error('Invalid token: header and payload must be objects')
     }
   }
+  // kigu-allow unchecked-input: published signature, Client and Server check messages when given a protocol
   return token as T
 }
 
@@ -34,6 +35,7 @@ export type MessageDecoder<T> = (text: string) => T
 
 export function parseMessage<T = unknown>(text: string, decode?: MessageDecoder<T>): T {
   const parsed: unknown = JSON.parse(text)
+  // kigu-allow unchecked-input: published signature, Client and Server check messages when given a protocol
   const message = decodeMessage<T>(parsed)
   return decode == null ? message : decode(message === parsed ? text : JSON.stringify(message))
 }

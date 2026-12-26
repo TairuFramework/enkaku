@@ -7,6 +7,8 @@ export const HTTPTransportErrors = defineErrors('EK', {
   HTTP_NOT_FOUND: 'notFound',
   HTTP_LIMITED: 'limited',
   HTTP_OUTCOME_UNKNOWN: 'outcomeUnknown',
+  HTTP_RESPONSE_TOO_LARGE: 'outcomeUnknown',
+  HTTP_RESPONSE_UNREADABLE: 'outcomeUnknown',
 })
 
 export type HTTPTransportErrorReason = keyof typeof HTTPTransportErrors.definitions

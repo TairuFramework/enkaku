@@ -12,9 +12,8 @@ import {
   type StreamHandler,
   serve,
 } from '@enkaku/server'
-import { serve as serveHTTP } from '@hono/node-server'
+import { type ServerType, serve as serveHTTP } from '@hono/node-server'
 import { createUnsignedToken } from '@kokuin/token'
-import getPort from 'get-port'
 import { describe, expect, test, vi } from 'vitest'
 
 type TestContext<Protocol extends ProtocolDefinition> = {
@@ -27,13 +26,18 @@ async function createContext<Protocol extends ProtocolDefinition>(
   handlers: ProcedureHandlers<Protocol>,
   serverOptions?: ServerTransportOptions,
 ): Promise<TestContext<Protocol>> {
-  const port = await getPort()
-
   const serverTransport = new ServerTransport<Protocol>(serverOptions)
   const server = serve<Protocol>({ handlers, requireAuth: false, transport: serverTransport })
-  const httpServer = serveHTTP({ fetch: serverTransport.fetch, port })
+  const { httpServer, port } = await new Promise<{ httpServer: ServerType; port: number }>(
+    (resolve) => {
+      const httpServer = serveHTTP(
+        { fetch: serverTransport.fetch, hostname: '127.0.0.1', port: 0 },
+        ({ port }) => resolve({ httpServer, port }),
+      )
+    },
+  )
 
-  const clientTransport = new ClientTransport<Protocol>({ url: `http://localhost:${port}` })
+  const clientTransport = new ClientTransport<Protocol>({ url: `http://127.0.0.1:${port}` })
   const client = new Client<Protocol>({ transport: clientTransport })
 
   return {

@@ -132,7 +132,7 @@ describe('http-fetch no-content responses', () => {
               typ: 'error',
               rid: 'request',
               code: 'EK09',
-              msg: 'Transport request failed with status 503 (Service Unavailable)',
+              msg: 'Transport request failed with status 503',
               data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 503 },
             },
           },

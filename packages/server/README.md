@@ -116,17 +116,26 @@ As with other invalid sends, the client then treats the channel as failed, while
 With authentication enabled, the server reports refused `send` and `abort` messages locally unless the message passes signature and replay checks for the live call's opener.
 With `requireAuth: false`, the server cannot distinguish callers.
 
+## Invalid messages
+
+With a `protocol`, the server validates each message and refuses it at its first broken rule.
+The log record, the validation span, the reply and the `error` of the `invalidMessage` event read `Invalid protocol message`.
+They name no value or key of the message, and `error` has no `cause`.
+For a message covered by [`redactProcedures`](#payload-redaction), the log record has only the type, request ID and procedure, and the span reads `Error details redacted`.
+For a message refused for another reason, for example an invalid signature, `error` can have a `cause`.
+The `message` field of the event holds the refused message for code in the same process. Listeners must not log it.
+
 ## Payload redaction
 
 `Server` and `serve()` accept `redactProcedures`, an array of procedure names or a predicate `(procedure: string) => boolean`.
 A predicate that throws counts as a match.
 The server never logs payloads of a redacted procedure, at any level.
 This covers params, event data, sent and received channel or stream values, results, and handler or invocation hook errors.
-Invalid messages that name a redacted procedure are logged without their validation error.
+Invalid messages that name a redacted procedure are logged with their type, request ID and procedure only.
 Channel `send` messages use the procedure of the live request for their `rid`, not the client-supplied `prc`.
 An invalid message is redacted when the live request for its `rid` or the message itself names a redacted procedure.
 A message that fails while it is opened, for example because its transport cannot hold it, uses its own `prc` only.
-With the option set, an invalid message naming no known procedure is also logged without its validation error.
+With the option set, an invalid message naming no known procedure is also logged in this way, without a procedure.
 So is an invalid `send` or `abort` that arrives while authentication of its request is still pending.
 Log records keep the procedure name, request ID, message type, error code and reason.
 Error records also keep the error name, never its message or cause.
