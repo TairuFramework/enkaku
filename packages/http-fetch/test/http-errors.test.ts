@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { PassThrough, Readable } from 'node:stream'
 import { Client, RequestError } from '@enkaku/client'
 import type { AnyClientMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { decodeMessage } from '@enkaku/transport'
@@ -595,4 +596,228 @@ describe('a reply that cannot be used', () => {
       }
     },
   )
+})
+
+describe('an HTTP error status', () => {
+  test.each(['request', 'stream', 'channel', 'send'] as const)(
+    'fails a %s without the reason phrase of the server',
+    async (typ) => {
+      const reply: Reply = (payload, response) => {
+        if (payload.rid === 'bad' && payload.typ === typ) response.writeHead(502, SECRET).end()
+        else if (payload.rid === 'session') openSession(response)
+        else response.writeHead(204).end()
+      }
+      const server = await serve(reply)
+      const client = new Client<CallProtocol>({
+        transport: new ClientTransport<CallProtocol>({ url: server.url }),
+      })
+      try {
+        client.createStream('watch', { id: 'session' }).catch(() => {})
+        const config = { id: 'bad' }
+        let call: Promise<string>
+        if (typ === 'request') call = client.request('echo', config)
+        else if (typ === 'stream') call = client.createStream('watch', config)
+        else {
+          const channel = client.createChannel('chat', config)
+          if (typ === 'send') void channel.send('hello')
+          call = channel
+        }
+        const error = await call.catch((cause: unknown) => cause)
+        expect(error).toMatchObject({
+          message: 'Transport request failed with status 502',
+          data: { reason: 'HTTP_OUTCOME_UNKNOWN', status: 502 },
+        })
+        expect(textOf(error)).not.toContain(SECRET)
+      } finally {
+        await client.dispose()
+        await server.close()
+      }
+    },
+  )
+
+  test('keeps the reason phrase in the ResponseError that an event write throws', async () => {
+    const reply: Reply = (_payload, response) => response.writeHead(502, 'Proxy down').end('body')
+    await withTransport({ reply }, async (transport) => {
+      const error = await transport
+        .write(toMessage({ typ: 'event', prc: 'notify' }))
+        .catch((cause: unknown) => cause)
+      if (!(error instanceof ResponseError)) throw new Error('Expected a ResponseError')
+      expect(error.message).toBe('Transport request failed with status 502 (Proxy down)')
+      await expect(error.response.text()).resolves.toBe('body')
+    })
+  })
+
+  test.each(['request', 'stream', 'send', 'abort'] as const)(
+    'closes the unread body of the answer to a %s',
+    async (typ) => {
+      const closed = Promise.withResolvers<void>()
+      const reply: Reply = (payload, response) => {
+        if (payload.rid === 'session') openSession(response)
+        else if (payload.rid === 'good') response.end(JSON.stringify(resultFor('good')))
+        else {
+          response.on('close', closed.resolve)
+          response.writeHead(502)
+          response.write('start of a body')
+        }
+      }
+      await withTransport({ reply }, async (transport) => {
+        await transport.write(toMessage({ typ: 'stream', prc: 'watch', rid: 'session' }))
+        await transport.write(toMessage({ typ, prc: 'any', rid: 'bad' }))
+        await closed.promise
+        if (typ !== 'abort') {
+          expect((await transport.read()).value).toMatchObject({ payload: { rid: 'bad' } })
+        }
+        await transport.write(echoRequest('good'))
+        expect(await transport.read()).toEqual({ done: false, value: resultFor('good') })
+      })
+    },
+  )
+
+  test.each([
+    ['fails', () => Promise.reject(new Error('Cancel failed'))],
+    ['never ends', () => new Promise<void>(() => {})],
+  ])('is reported when closing its body %s', async (_name, cancel) => {
+    const cancelled = vi.fn(cancel)
+    const fetch: typeof globalThis.fetch = async () => {
+      return new Response(new ReadableStream({ cancel: cancelled }), { status: 502 })
+    }
+    const stream = createTransportStream<Protocol>({ url: 'http://localhost', fetch })
+    const reader = stream.readable.getReader()
+    await stream.send(request)
+    expect((await reader.read()).value).toMatchObject({ payload: { data: { status: 502 } } })
+    expect(cancelled).toHaveBeenCalledOnce()
+    await stream.writable.close()
+  })
+
+  type FailingBody = { cancel?: unknown }
+
+  function responseWith(getBody: () => unknown): Response {
+    const response = new Response(null, { status: 502 })
+    Object.defineProperty(response, 'body', { get: getBody })
+    return response
+  }
+
+  const fails = () => {
+    throw new Error('Cancel failed')
+  }
+  const bodies: Array<[string, () => FailingBody | undefined]> = [
+    ['is missing', () => undefined],
+    ['cannot be read', fails],
+    ['has no cancel method', () => ({})],
+    ['throws when it is cancelled', () => ({ cancel: fails })],
+    ['returns nothing when it is cancelled', () => ({ cancel: () => {} })],
+    ['rejects when it is cancelled', () => ({ cancel: () => Promise.reject(new Error('No')) })],
+  ]
+
+  test.each(
+    bodies.flatMap(([name, getBody]) => {
+      return (['request', 'abort'] as const).map((typ) => ({ name, getBody, typ }))
+    }),
+  )('fails no other call when the body of the answer to a $typ $name', async ({ getBody, typ }) => {
+    const answer = Promise.withResolvers<Response>()
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const { payload } = JSON.parse(String(init?.body)) as { payload: CallPayload }
+      return payload.rid === 'good' ? await answer.promise : responseWith(getBody)
+    }
+    const transport = new ClientTransport<CallProtocol>({ url: 'http://localhost', fetch })
+    try {
+      const good = transport.write(echoRequest('good'))
+      await transport.write(toMessage({ typ, prc: 'echo', rid: 'bad' }))
+      if (typ === 'request') {
+        expect((await transport.read()).value).toMatchObject({
+          payload: { rid: 'bad', data: { status: 502 } },
+        })
+      }
+      answer.resolve(Response.json(resultFor('good')))
+      await good
+      expect(await transport.read()).toEqual({ done: false, value: resultFor('good') })
+    } finally {
+      await transport.dispose()
+    }
+  })
+
+  test('destroys an unread body that is a Node stream', async () => {
+    const body = new PassThrough()
+    const transport = new ClientTransport<CallProtocol>({
+      url: 'http://localhost',
+      fetch: async () => responseWith(() => body),
+    })
+    await transport.write(echoRequest('bad'))
+    expect((await transport.read()).value).toMatchObject({ payload: { data: { status: 502 } } })
+    expect(body.destroyed).toBe(true)
+    await transport.dispose()
+  })
+
+  test('fails no other call when an unread Node stream reports an error on destroy', async () => {
+    const uncaught: Array<unknown> = []
+    const onUncaught = (error: unknown) => {
+      uncaught.push(error)
+    }
+    process.on('uncaughtException', onUncaught)
+    const body = new Readable({
+      read() {},
+      destroy(_error, callback) {
+        callback(new Error('destroy failed'))
+      },
+    })
+    const answer = Promise.withResolvers<Response>()
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const { payload } = JSON.parse(String(init?.body)) as { payload: CallPayload }
+      return payload.rid === 'good' ? await answer.promise : responseWith(() => body)
+    }
+    const transport = new ClientTransport<CallProtocol>({ url: 'http://localhost', fetch })
+    try {
+      const good = transport.write(echoRequest('good'))
+      await transport.write(echoRequest('bad'))
+      expect((await transport.read()).value).toMatchObject({
+        payload: { rid: 'bad', data: { status: 502 } },
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      answer.resolve(Response.json(resultFor('good')))
+      await good
+      expect(await transport.read()).toEqual({ done: false, value: resultFor('good') })
+      expect(uncaught).toEqual([])
+    } finally {
+      process.off('uncaughtException', onUncaught)
+      await transport.dispose()
+    }
+  })
+
+  test.each([200, 502])(
+    'closes the body of an answer with status %i that arrives after its call was cancelled',
+    async (status) => {
+      const answer = Promise.withResolvers<Response>()
+      const cancelled = vi.fn()
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        const { payload } = JSON.parse(String(init?.body)) as { payload: CallPayload }
+        if (payload.typ === 'abort') return new Response(null, { status: 204 })
+        if (payload.rid === 'bad') return await answer.promise
+        return Response.json(resultFor(payload.rid))
+      }
+      const transport = new ClientTransport<CallProtocol>({
+        url: 'http://localhost',
+        fetch,
+        cancelOnAbort: true,
+      })
+      const cancelledCall = transport.write(echoRequest('bad'))
+      await transport.write(toMessage({ typ: 'abort', rid: 'bad' }))
+      answer.resolve(new Response(new ReadableStream({ cancel: cancelled }), { status }))
+      await cancelledCall
+      expect(cancelled).toHaveBeenCalledOnce()
+      await transport.write(echoRequest('good'))
+      expect(await transport.read()).toEqual({ done: false, value: resultFor('good') })
+      await transport.dispose()
+    },
+  )
+
+  test('keeps the body that the error of a failed session opening exposes', async () => {
+    const reply: Reply = (_payload, response) => response.writeHead(502).end('body')
+    await withTransport({ reply }, async (transport) => {
+      const error = await transport
+        .write(toMessage({ typ: 'stream', prc: 'watch', rid: 'first' }))
+        .catch((cause: unknown) => cause)
+      if (!(error instanceof ResponseError)) throw new Error('Expected a ResponseError')
+      await expect(error.response.text()).resolves.toBe('body')
+    })
+  })
 })

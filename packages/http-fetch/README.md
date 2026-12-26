@@ -72,8 +72,10 @@ The following table covers other responses.
 
 `EK02` means the server refused the message. Do not repeat it unchanged.
 If the server refuses a `send` with an HTTP error status, the channel fails for the client. The handler may already have processed earlier messages.
+The error message names the status and leaves out the reason phrase of the server. The transport cancels the body of the response, or destroys it if a custom `fetch` returns a Node stream.
 
-For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response`.
+For events and SSE session failures, `ResponseError` extends `CodedError` and retains the original `response` with its unread body. Its message includes the reason phrase of the server, and the client passes it on to the event or the call that opened the session.
+The transport leaves that body to the caller. Disposing the transport or its client ends the body.
 The transport includes the opening call's request ID for SSE failures. The client removes it from the error data.
 
 For requests selected by `verifyReply`, every failed HTTP status and a 204 reject with `RequestError` (`EK09 HTTP_OUTCOME_UNKNOWN`). The status remains in `data.status` because a proxy may have responded after the handler ran.

@@ -80,6 +80,20 @@ function createReplyFailure({ rid, status, cause }: ReplyFailureParams): object 
   return markTransportFailure({ payload: { typ: 'error', rid, ...failure } }, failure)
 }
 
+type DisposableBody = { cancel?: unknown; destroy?: unknown; on?: unknown }
+
+function discardBody(response: Response): void {
+  try {
+    const body = response.body as DisposableBody | null | undefined
+    if (typeof body?.cancel === 'function') {
+      void Promise.resolve(body.cancel()).catch(() => {})
+    } else if (typeof body?.destroy === 'function') {
+      if (typeof body.on === 'function') body.on('error', () => {})
+      body.destroy()
+    }
+  } catch {}
+}
+
 type PendingPost = { aborted: boolean; cancel?: AbortController }
 
 type SSESessionState =
@@ -232,7 +246,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         res.type === 'opaqueredirect' ||
         res.type === 'error'
       ) {
-        void res.body?.cancel().catch(() => {})
+        discardBody(res)
         throw new UnreadableResponseError({ response: res })
       }
       span.setAttribute(AttributeKeys.HTTP_STATUS_CODE, res.status)
@@ -374,17 +388,14 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     }
   }
 
-  function enqueueStatusError(rid: string, error: ResponseError): void {
-    const message = {
-      payload: { typ: 'error', rid, code: error.code, msg: error.message, data: error.data },
-    }
-    const failure = HTTPTransportErrors.params('HTTP_OUTCOME_UNKNOWN', { data: error.data })
+  function enqueueStatusError(rid: string, { code, data, response }: ResponseError): void {
+    const msg = `Transport request failed with status ${response.status}`
+    const failure = HTTPTransportErrors.params('HTTP_OUTCOME_UNKNOWN', { data })
     enqueueReply(
-      markTransportFailure(message, {
-        code: failure.code,
-        msg: error.message,
-        data: failure.data,
-      }),
+      markTransportFailure(
+        { payload: { typ: 'error', rid, code, msg, data } },
+        { code: failure.code, msg, data: failure.data },
+      ),
     )
   }
 
@@ -444,16 +455,19 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       }
       const { response: res, outcomeUnknown } = await sendMessage({ msg, headers, signal })
       if (post?.cancel?.signal.aborted && !abortController.signal.aborted) {
+        discardBody(res)
         return
       }
       if (!res.ok || (res.status === 204 && msg.payload.typ === 'request')) {
         if (msg.payload.typ === 'abort') {
+          discardBody(res)
           return
         }
         const error = new ResponseError(res, { outcomeUnknown })
         if (rid == null) {
           throw error
         }
+        discardBody(res)
         enqueueStatusError(rid, error)
         return
       }
