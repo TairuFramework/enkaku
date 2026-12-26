@@ -49,6 +49,7 @@ With `verifyReply`, the client checks the value after the signature.
 With a `protocol`, the client sends a request again with its identity document only for a valid error reply whose own code and reason are `EK06 DOCUMENT_MISSING`.
 With a `protocol`, the message of `REPLY_UNKNOWN_TYPE` names the JavaScript type of an unknown reply type instead of quoting it.
 Validators are built on first use and shared by clients of the same protocol object, so define the protocol once and do not change it after its first use. The client keeps using the validators it has built.
+A schema is applied as written: with `additionalProperties: false`, the client refuses a reply in which a newer server sends a new field. Leave result schemas open if clients and servers are not upgraded together.
 
 ## Request IDs of replies
 
