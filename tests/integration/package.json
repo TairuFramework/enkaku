@@ -32,7 +32,6 @@
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/context-async-hooks": "catalog:",
     "@opentelemetry/sdk-trace": "catalog:",
-    "@sozai/event": "catalog:",
-    "get-port": "catalog:"
+    "@sozai/event": "catalog:"
   }
 }
