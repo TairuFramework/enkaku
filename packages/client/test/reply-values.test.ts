@@ -404,6 +404,32 @@ describe('streams and channels', () => {
     await settleOther()
   })
 
+  const refusedReplies = [
+    ['a wrong final result', { typ: 'result', val: 2 }, 0],
+    ['a missing final result', { typ: 'result' }, 0],
+    ['a malformed error reply', { typ: 'error', code: SECRET, msg: SECRET }, 0],
+    ['a wrong value', { typ: 'receive', val: 2 }, 1],
+  ] as const
+
+  test.each(
+    STREAM_KINDS.flatMap((kind) => {
+      return refusedReplies.map(([name, payload, count]) => ({ kind, name, payload, count }))
+    }),
+  )('$name of a $kind sends $count aborts', async ({ kind, payload, count }) => {
+    const { transports, read, reply, open, openOther } = setup()
+    const writes = vi.spyOn(transports.client, 'write')
+    const settleOther = await openOther()
+    const call = open(kind)
+    await read()
+    await reply({ ...payload, rid: call.id })
+    await expect(call).rejects.toMatchObject(INVALID_REPLY)
+    await expect(call.readable.getReader().read()).rejects.toMatchObject(INVALID_REPLY)
+    await new Promise((resolve) => setImmediate(resolve))
+    const aborts = writes.mock.calls.filter(([{ payload }]) => payload.typ === 'abort')
+    expect(aborts).toHaveLength(count)
+    await settleOther()
+  })
+
   test('good values and a good result pass through a checked stream', async () => {
     const { read, reply, open } = setup()
     const call = open('stream')
@@ -757,6 +783,139 @@ describe('late replies', () => {
   })
 })
 
+describe('a wrong reply while the client is being disposed', () => {
+  const wrongReplies = [
+    ['request', { typ: 'result', val: 42 }],
+    ['stream', { typ: 'receive', val: 42 }],
+    ['channel', { typ: 'receive', val: 42 }],
+  ] as const
+
+  test.each(wrongReplies)('leaves the dispose reason to a %s', async (kind, payload) => {
+    const { client, read, reply, open } = setup()
+    const gate = defer<void>()
+    client.events.on('disposing', () => gate.promise)
+    const call = kind === 'request' ? client.request('echo') : open(kind)
+    await read()
+    const rejected = expect(call).rejects.toBe('Closing')
+    const disposed = client.dispose('Closing')
+    try {
+      await reply({ ...payload, rid: call.id })
+      const late = client.events.once('lateReply')
+      await reply({ typ: 'result', rid: call.id, val: 'ok' })
+      await late
+      await rejected
+    } finally {
+      gate.resolve()
+      await disposed
+    }
+  })
+
+  test('leaves the dispose reason to a call with a verified reply', async () => {
+    const signer = randomIdentity()
+    const { client, read, write } = setup({
+      serverID: signer.id,
+      identity: randomIdentity(),
+      verifyReply: true,
+    })
+    const gate = defer<void>()
+    client.events.on('disposing', () => gate.promise)
+    const call = client.request('echo')
+    const { payload } = await read()
+    if (payload.typ !== 'request' || !('jti' in payload)) throw new Error('Expected signed request')
+    const rejected = expect(call).rejects.toBe('Closing')
+    const disposed = client.dispose('Closing')
+    try {
+      await write(
+        await signer.signToken({
+          payload: { typ: 'result', rid: call.id, req: payload.jti, iss: signer.id, val: 42 },
+        }),
+      )
+      await rejected
+    } finally {
+      gate.resolve()
+      await disposed
+    }
+  })
+})
+
+test.each(STREAM_KINDS)(
+  'the abort after a wrong %s value does not go to a replacement transport',
+  async (kind) => {
+    const next = new DirectTransports<AnyServerMessageOf<Protocol>, AnyClientMessageOf<Protocol>>()
+    onTestFinished(() => next.dispose())
+    const signer = randomIdentity()
+    const signing = defer<void>()
+    const gate = defer<void>()
+    const identity: SigningIdentity = {
+      ...signer,
+      signToken: async (params) => {
+        if ('typ' in params.payload && params.payload.typ === 'abort') {
+          signing.resolve()
+          await gate.promise
+        }
+        return await signer.signToken(params)
+      },
+    }
+    const { client, transports, read, reply, open } = setup({
+      identity,
+      serverID: randomIdentity().id,
+      handleTransportDisposed: () => next.client,
+    })
+    const call = open(kind)
+    await read()
+    const rejected = expect(call).rejects.toMatchObject(INVALID_REPLY)
+    await reply({ typ: 'receive', rid: call.id, val: 42 })
+    await rejected
+    await signing.promise
+    const replaced = client.events.once('transportReplaced')
+    await transports.client.dispose()
+    await replaced
+    gate.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const echo = client.request('echo')
+    const { value } = await next.server.read()
+    expect(value?.payload).toMatchObject({ typ: 'request', rid: echo.id })
+    await next.server.write({
+      payload: { typ: 'result', rid: echo.id, val: 'ok' },
+    } as AnyServerMessageOf<Protocol>)
+    await expect(echo).resolves.toBe('ok')
+  },
+)
+
+describe('a reply whose request ID is not a string', () => {
+  const ids: Array<[string, string, unknown]> = [
+    ['a list', SECRET, [SECRET]],
+    ['a number', '17', 17],
+    ['null', 'null', null],
+    ['missing', 'undefined', undefined],
+  ]
+
+  test.each(
+    ids.flatMap(([name, id, rid]) => [true, false].map((checked) => ({ name, id, rid, checked }))),
+  )('settles no call: $name, checked replies: $checked', async ({ id, rid, checked }) => {
+    const { logger, calls } = spyLogger()
+    const { client, read, write, reply } = setup({
+      logger,
+      ...(checked ? {} : { protocol: undefined }),
+    })
+    const call = client.request('echo', { id })
+    await read()
+    const late = client.events.once('lateReply')
+    await write({ payload: { typ: 'result', val: 'wrong', ...(rid === undefined ? {} : { rid }) } })
+    expect(await late).toEqual({
+      rid: '(invalid)',
+      procedure: null,
+      terminal: 'unknown',
+      sinceTerminalMs: null,
+    })
+    const warning = calls().find(([text]) => String(text).startsWith('controller not found'))
+    expect(warning?.[1]).toEqual({ rid: '(invalid)' })
+    await reply({ typ: 'result', rid: id, val: 'ok' })
+    await expect(call).resolves.toBe('ok')
+  })
+})
+
 describe('the data of INVALID_REPLY', () => {
   test.each([
     ['a wrong type', 'echo', 42, '#/type'],
@@ -835,7 +994,7 @@ test('no text of a wrong reply reaches the logger', async () => {
       const error = await call.catch((cause: unknown) => cause)
       expect(error).toMatchObject(INVALID_REPLY)
       expect(readableText(error)).not.toContain(SECRET)
-      if ('readable' in call) await read()
+      if ('readable' in call && payload.typ === 'receive') await read()
     }
   }
   const unknown = client.request('echo')

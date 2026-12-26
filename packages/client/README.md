@@ -20,6 +20,12 @@ Without it, the client passes values on unchecked.
 const client = new Client<MyProtocol>({ transport, protocol })
 ```
 
+The client takes its types from the transport, not from `protocol`. If you leave out the type argument of `Client`, give it to the transport:
+
+```ts
+const client = new Client({ protocol, transport: new ClientTransport<typeof protocol>({ url }) })
+```
+
 A refused reply fails its own call with `EK09 INVALID_REPLY`. Other calls and the connection continue.
 The server may have run the request, so check the outcome before repeating a write.
 The error data has the called `procedure` and, if a schema refused the value, the `schemaPath` of the first broken rule.
@@ -36,12 +42,18 @@ These replies are refused:
 A handler for a procedure with `result: { type: 'null' }` must return `null`. The client refuses its reply if it returns nothing.
 The same applies to a schema that allows `null` next to other types.
 
-For a stream or channel, the client also sends an abort to the server. Values received before the refused one stay readable, then the readable ends with the error.
-A refused reply after an abort keeps the abort reason.
+When it refuses a stream or channel value, the client also sends an abort to the server, but not through a transport that has replaced the one of the call. The client treats a result or an error reply as the end of the call, so a refused one sends no abort. Values received before the refused one stay readable, then the readable ends with the error.
+A refused reply after an abort keeps the abort reason, and one that arrives while the client is being disposed keeps the dispose reason.
 
 With `verifyReply`, the client checks the value after the signature.
+With a `protocol`, the client sends a request again with its identity document only for a valid error reply whose own code and reason are `EK06 DOCUMENT_MISSING`.
 With a `protocol`, the message of `REPLY_UNKNOWN_TYPE` names the JavaScript type of an unknown reply type instead of quoting it.
 Validators are built on first use and shared by clients of the same protocol object, so define the protocol once and do not change it after its first use. The client keeps using the validators it has built.
+
+## Request IDs of replies
+
+The client matches a reply to a call only if its request ID is a string.
+Any other reply fires `lateReply` with `rid: '(invalid)'`, `procedure: null` and `terminal: 'unknown'`. The ID it came with is not logged.
 
 ## Reply verification
 

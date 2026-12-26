@@ -60,7 +60,7 @@ const protocol = {
 - `RequestError` - Error class for RPC errors
 - Type utilities: `ClientDefinitionsType<P>`, `RequestDefinitionsType<P>`, etc.
 
-**Dependencies**: `@enkaku/otel`, `@kokuin/token`, `@sozai/async`, `@sozai/event`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`
+**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@kokuin/crypto`, `@kokuin/token`, `@sozai/async`, `@sozai/codec`, `@sozai/error`, `@sozai/event`, `@sozai/json`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/schema`, `@sozai/stream`
 
 **How it works**:
 - Client reads from transport and routes messages to active procedure calls
@@ -370,7 +370,7 @@ client.disposed.then(() => {
 - With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 - `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
-- Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.
+- Peer errors remain private. Without a `protocol`, invalid error replies produce `INVALID_ERROR_REPLY`.
 - With `protocol` in the client options, a reply that does not match the called procedure fails only that call with `EK09 INVALID_REPLY`. This includes invalid error replies.
   The error data has `procedure` and, if a schema refused the value, `schemaPath`. The error contains no text from the reply. The server may have run the request.
 - Cancellation surfaces as the signal's abort _reason_, not as an `AbortSignal` instance
@@ -808,6 +808,7 @@ class Client<
   constructor(params: ClientParams<Protocol>)
   // ClientParams<Protocol> = {
   //   transport: ClientTransportOf<Protocol>   // the only required field
+  //   protocol?: Protocol   // checks reply values against the called procedure
   //   runtime?: Runtime
   //   handleTransportDisposed?: (signal: AbortSignal) => ClientTransportOf<Protocol> | void
   //   handleTransportError?: (error: Error) => ClientTransportOf<Protocol> | void

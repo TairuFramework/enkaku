@@ -372,8 +372,18 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
   }
 }
 
+const INVALID_REQUEST_ID = '(invalid)'
+
+type AbortCallParams = {
+  rid: string
+  controller: AnyClientController
+  reason: unknown
+  transportFailure: boolean
+}
+
 type RefuseReplyParams = {
   rid: string
+  typ: UnknownReplyPayload['typ']
   controller: AnyClientController
   error: RequestError
 }
@@ -523,20 +533,24 @@ export class Client<
       for (const fail of this.#pendingEvents) fail(reason, openFailed)
     }
     for (const [rid, controller] of Object.entries(this.#controllers)) {
-      controller.abort(
-        transportFailure
-          ? toConnectionError({
-              cause: reason,
-              rid,
-              handedOff: controller.handedOff,
-              openFailed,
-              followup: controller.resent,
-            })
-          : reason,
-      )
-      controller.aborted(controller.abortSignal ?? controller.signal)
+      this.#abortCall({ rid, controller, reason, transportFailure })
     }
     this.#controllers = Object.create(null)
+  }
+
+  #abortCall({ rid, controller, reason, transportFailure }: AbortCallParams): void {
+    controller.abort(
+      transportFailure
+        ? toConnectionError({
+            cause: reason,
+            rid,
+            handedOff: controller.handedOff,
+            openFailed: this.#transport.openFailed,
+            followup: controller.resent,
+          })
+        : reason,
+    )
+    controller.aborted(controller.abortSignal ?? controller.signal)
   }
 
   #setupTransport(): void {
@@ -673,20 +687,21 @@ export class Client<
       if (this.#transport !== transport) return
 
       try {
-        const controller = this.#controllers[msg.payload.rid]
+        const replyID: unknown = msg.payload.rid
+        const knownID = typeof replyID === 'string' ? replyID : undefined
+        const controller = knownID == null ? undefined : this.#controllers[knownID]
         if (controller == null) {
+          const rid = knownID ?? INVALID_REQUEST_ID
           const now = Date.now()
           this.#pruneTombstones(now)
-          const tombstone = this.#tombstones.get(msg.payload.rid)
+          const tombstone = knownID == null ? undefined : this.#tombstones.get(knownID)
           this.#events.fire('lateReply', {
-            rid: msg.payload.rid,
+            rid,
             procedure: tombstone?.procedure ?? null,
             terminal: tombstone?.terminal ?? 'unknown',
             sinceTerminalMs: tombstone == null ? null : now - tombstone.at,
           })
-          this.#logger.warn('controller not found for request {rid}', {
-            rid: msg.payload.rid,
-          })
+          this.#logger.warn('controller not found for request {rid}', { rid })
           continue
         }
 
@@ -743,7 +758,7 @@ export class Client<
               this.#verifiedServerID = serverID
               const invalid = checkReply({ checks, call: controller, payload })
               if (invalid != null) {
-                this.#refuseReply({ rid, controller, error: invalid })
+                this.#refuseReply({ rid, typ: payload.typ, controller, error: invalid })
                 return
               }
               if (payload.typ === 'error') {
@@ -798,7 +813,7 @@ export class Client<
             ? undefined
             : checkReply({ checks, call: controller, payload: reply })
         if (invalid != null) {
-          this.#refuseReply({ rid: reply.rid, controller, error: invalid })
+          this.#refuseReply({ rid: reply.rid, typ: reply.typ, controller, error: invalid })
           continue
         }
 
@@ -877,14 +892,28 @@ export class Client<
     }
   }
 
-  #refuseReply({ rid, controller, error }: RefuseReplyParams): void {
+  #refuseReply({ rid, typ, controller, error }: RefuseReplyParams): void {
     this.#logger.warn('invalid reply for {type} {procedure} with ID {rid}', {
       type: controller.type,
       procedure: controller.procedure,
       rid,
     })
+    if (this.signal.aborted) {
+      const { reason } = this.signal
+      const transportFailure = reason instanceof ConnectionError
+      this.#abortCall({
+        rid,
+        controller,
+        reason: transportFailure ? reason.cause : reason,
+        transportFailure,
+      })
+      delete this.#controllers[rid]
+      return
+    }
     if ('receive' in controller && controller.abortSignal == null) {
-      this.#notifyAbort(rid, error.reason, controller.header, controller)
+      if (typ === 'receive') {
+        this.#notifyAbort(rid, error.reason, controller.header, controller)
+      }
       controller.fail?.(error)
     }
     controller.error(error)
@@ -1013,7 +1042,8 @@ export class Client<
       if (payload.typ === 'send' && owner?.writeFailed) return
       const beforeAbort = payload.typ === 'send' && owner?.abortSignal != null
       if (owner?.settled && payload.typ !== 'abort' && !beforeAbort) return
-      if (owner?.abortSignal != null && transport !== this.#transport) return
+      const isStopping = payload.typ === 'abort' || owner?.abortSignal != null
+      if (isStopping && transport !== this.#transport) return
       this.#assertOpen()
     } while (transport !== this.#transport)
     if (selectedRequest) {
