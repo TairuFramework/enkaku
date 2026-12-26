@@ -9,7 +9,7 @@ npm install @enkaku/http-fetch
 ## Request cancellation
 
 `ClientTransport` and `createTransportStream` accept `cancelOnAbort`, which defaults to `false`.
-When enabled, an outgoing `abort` message cancels that rid's in-flight request POST, including its response body read.
+When enabled, an outgoing `abort` message cancels every in-flight request, stream and channel POST with that rid, including its response body read.
 It also skips a cancelled stream/channel open POST waiting for the SSE session or an earlier open.
 The abort POST is still sent, and other calls remain usable.
 
@@ -80,6 +80,26 @@ For requests selected by `verifyReply`, every failed HTTP status and a 204 rejec
 An unsigned server reply in a successful HTTP response still gives `ServerAuthenticationError` (`EK09 REPLY_UNSIGNED`).
 Stream, channel and event acknowledgements retain their existing 204 handling.
 
+## Unusable responses
+
+A response that cannot be used as the reply to its request fails only that call. Other calls on the transport continue.
+The call fails with `RequestError`, with or without `verifyReply`. The handler may have run, so the category is `outcomeUnknown`:
+
+| Reason | Cause | `data` |
+| --- | --- | --- |
+| `EK09 HTTP_RESPONSE_TOO_LARGE` | The body exceeds `maxResponseBytes` | `status`, `maxBytes` |
+| `EK09 HTTP_RESPONSE_UNREADABLE` | The body cannot be read to its end, is not UTF-8 or JSON, has no message payload, or has no request ID or another one | `status` |
+| `EK09 HTTP_RESPONSE_UNREADABLE` | An opaque, opaqueredirect, error-type or status-0 response | `status` |
+
+An unusable response to a channel `send` fails the channel, as an HTTP error status does.
+An unusable response to an `abort` message, opaque ones included, is ignored.
+From the moment the transport has the `abort` of a cancelled or timed out call, an unusable response to that call is not reported.
+A reply to an `abort` that has another request ID is ignored too.
+These errors contain no text from the response.
+
+An event message has no request ID. An unusable response to it errors the readable, and a reply with a request ID is ignored.
+A broken event on the shared SSE session, or an unreadable response when opening that session, also errors the readable.
+
 ## Response limits
 
 `ClientTransport` and `createTransportStream` accept these options:
@@ -107,16 +127,17 @@ A CR waits for the next byte or EOF, so an optional LF is checked before event d
 A leading BOM-only line is conservatively counted towards the following event.
 The existing `maxBufferSize` parser option remains an additional character-based bound.
 
-An oversized JSON body or SSE event errors the readable with `ResponseLimitError` (`kind` and `maxBytes` getters).
-For JSON, its `cause` is the original Sozai `HTTPClientError` with code `SZ02` and reason `RESPONSE_TOO_LARGE`.
+An oversized JSON body fails its call with `HTTP_RESPONSE_TOO_LARGE`.
+An oversized SSE event, or an oversized response to an event message, errors the readable with `ResponseLimitError` (`kind` and `maxBytes` getters).
+For a response to an event message, its `cause` is the original Sozai `HTTPClientError` with code `SZ02` and reason `RESPONSE_TOO_LARGE`.
 Limit rejection initiates cancellation without awaiting it.
-Malformed UTF-8 errors it with `ResponseDecodingError`, preserving the decoder error as `cause`.
+Malformed UTF-8 in these two cases gives `ResponseDecodingError`, preserving the decoder error as `cause`.
 SSE failures cancel the response reader and follow the existing disconnect path.
 Both errors and their `ClassNameParams` constructor types are exported.
 
 Set `redirect: 'follow'` or `redirect: 'manual'` explicitly to override the default redirect policy.
-Opaque, opaqueredirect, error-type, and status-0 responses reject before parsing with `UnreadableResponseError`.
+Opaque, opaqueredirect, error-type, and status-0 responses are refused before parsing.
+When opening the SSE session or sending an event message, both the send and the readable fail with `UnreadableResponseError`.
 This exported error accepts `UnreadableResponseErrorParams` and exposes the original `response`.
-Both the send and the readable fail with this typed error.
 
 Signed response bodies and SSE data use compact token strings; receivers restore token objects before client verification. See the [signed wire format](../transport/README.md#signed-wire-messages) for the reserved `x.y.z` string rule and post-signing mutation errors.

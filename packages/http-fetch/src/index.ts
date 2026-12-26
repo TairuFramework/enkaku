@@ -1,7 +1,7 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { EnkakuErrors, markTransportFailure } from '@enkaku/protocol'
-import { decodeMessage, encodeMessage, Transport } from '@enkaku/transport'
+import { encodeMessage, Transport } from '@enkaku/transport'
 import {
   AttributeKeys,
   formatTraceparent,
@@ -17,9 +17,10 @@ import { HTTPTransportErrors } from './error-registry.js'
 import { isConnectionFailure, ResponseError } from './errors.js'
 import {
   createEventDecoder,
+  decodeReply,
   ResponseDecodingError,
   ResponseLimitError,
-  readResponseJSON,
+  readReply,
   UnreadableResponseError,
 } from './response.js'
 
@@ -57,6 +58,29 @@ function isPeerReset(error: unknown): boolean {
   }
   return false
 }
+
+type ReplyFailureParams = {
+  rid: string
+  status: number
+  cause: unknown
+}
+
+function createReplyFailure({ rid, status, cause }: ReplyFailureParams): object {
+  const { code, data, message } =
+    cause instanceof ResponseLimitError
+      ? HTTPTransportErrors.create('HTTP_RESPONSE_TOO_LARGE', {
+          message: cause.message,
+          data: { status, maxBytes: cause.maxBytes },
+        })
+      : HTTPTransportErrors.create('HTTP_RESPONSE_UNREADABLE', {
+          message: 'HTTP response is not a readable reply to this call',
+          data: { status },
+        })
+  const failure = { code, msg: message, data }
+  return markTransportFailure({ payload: { typ: 'error', rid, ...failure } }, failure)
+}
+
+type PendingPost = { aborted: boolean; cancel?: AbortController }
 
 type SSESessionState =
   | { status: 'idle' }
@@ -100,13 +124,36 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   const [readable, controller] = createReadable<AnyServerMessageOf<Protocol>>()
   let sessionState: SSESessionState = { status: 'idle' }
   const abortController = new AbortController()
-  const cancels = new Map<string, AbortController>()
+  const pendingPosts = new Map<string, Set<PendingPost>>()
 
-  function clearCancel(msg: AnyClientMessageOf<Protocol>, cancel?: AbortController): void {
-    const rid = (msg.payload as { rid?: string }).rid
-    if (rid != null && cancel != null && cancels.get(rid) === cancel) {
-      cancels.delete(rid)
+  function getRequestID(msg: AnyClientMessageOf<Protocol>): string | undefined {
+    return (msg.payload as { rid?: string }).rid
+  }
+
+  function trackPost(rid: string, post: PendingPost): void {
+    const posts = pendingPosts.get(rid)
+    if (posts == null) pendingPosts.set(rid, new Set([post]))
+    else posts.add(post)
+  }
+
+  function clearPost(msg: AnyClientMessageOf<Protocol>, post?: PendingPost): void {
+    const rid = getRequestID(msg)
+    if (rid == null || post == null) return
+    const posts = pendingPosts.get(rid)
+    if (posts?.delete(post) && posts.size === 0) pendingPosts.delete(rid)
+  }
+
+  function abortPosts(rid: string): void {
+    for (const post of pendingPosts.get(rid) ?? []) {
+      post.aborted = true
+      post.cancel?.abort()
     }
+  }
+
+  function enqueueReply(reply: object): void {
+    try {
+      controller.enqueue(reply as AnyServerMessageOf<Protocol>)
+    } catch {}
   }
 
   type SendMessageParams = {
@@ -228,8 +275,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       maxBufferSize: params.maxBufferSize,
       onEvent: (event) => {
         try {
-          const message = decodeMessage<AnyServerMessageOf<Protocol>>(JSON.parse(event.data))
-          controller.enqueue(message)
+          controller.enqueue(decodeReply(event.data) as AnyServerMessageOf<Protocol>)
         } catch (cause) {
           throw new ResponseParsingError('Failed to parse response', { cause })
         }
@@ -328,113 +374,119 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     }
   }
 
-  async function sendClientMessage(
-    msg: AnyClientMessageOf<Protocol>,
-    sessionID?: string,
-    signal?: AbortSignal,
-    cancel?: AbortController,
-  ): Promise<void> {
+  function enqueueStatusError(rid: string, error: ResponseError): void {
+    const message = {
+      payload: { typ: 'error', rid, code: error.code, msg: error.message, data: error.data },
+    }
+    const failure = HTTPTransportErrors.params('HTTP_OUTCOME_UNKNOWN', { data: error.data })
+    enqueueReply(
+      markTransportFailure(message, {
+        code: failure.code,
+        msg: error.message,
+        data: failure.data,
+      }),
+    )
+  }
+
+  type ReceiveReplyParams = {
+    msg: AnyClientMessageOf<Protocol>
+    response: Response
+    post?: PendingPost
+  }
+
+  async function receiveReply({ msg, response, post }: ReceiveReplyParams): Promise<void> {
+    const rid = getRequestID(msg)
+    try {
+      const reply = await readReply(response, maxResponseBytes)
+      if (post?.cancel?.signal.aborted) return
+      if (reply.payload.rid === rid) enqueueReply(reply)
+      else if (rid != null) throw new Error('HTTP response has another request ID')
+    } catch (cause) {
+      if (msg.payload.typ === 'abort' || abortController.signal.aborted || post?.aborted) return
+      if (rid != null) {
+        enqueueReply(createReplyFailure({ rid, status: response.status, cause }))
+        return
+      }
+      try {
+        controller.error(
+          cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
+            ? cause
+            : new Error('Failed to parse response', { cause }),
+        )
+      } catch {}
+    } finally {
+      clearPost(msg, post)
+    }
+  }
+
+  type SendClientMessageParams = {
+    msg: AnyClientMessageOf<Protocol>
+    sessionID?: string
+    signal: AbortSignal
+    post?: PendingPost
+  }
+
+  async function sendClientMessage({
+    msg,
+    sessionID,
+    signal,
+    post,
+  }: SendClientMessageParams): Promise<void> {
+    const rid = getRequestID(msg)
     let readingBody = false
     try {
-      if (cancel?.signal.aborted) {
+      if (post?.cancel?.signal.aborted) {
         return
       }
       const headers: Record<string, string> = { ...HEADERS }
       if (sessionID != null) {
         headers['enkaku-session-id'] = sessionID
       }
-      const { response: res, outcomeUnknown } = await sendMessage({
-        msg,
-        headers,
-        signal: signal ?? abortController.signal,
-      })
-      if (cancel?.signal.aborted && !abortController.signal.aborted) {
+      const { response: res, outcomeUnknown } = await sendMessage({ msg, headers, signal })
+      if (post?.cancel?.signal.aborted && !abortController.signal.aborted) {
         return
       }
       if (!res.ok || (res.status === 204 && msg.payload.typ === 'request')) {
         if (msg.payload.typ === 'abort') {
           return
         }
-        const rid = (msg.payload as { rid?: string }).rid
         const error = new ResponseError(res, { outcomeUnknown })
         if (rid == null) {
           throw error
         }
-        try {
-          const message = {
-            payload: {
-              typ: 'error',
-              rid,
-              code: error.code,
-              msg: error.message,
-              data: error.data,
-            },
-          } as unknown as AnyServerMessageOf<Protocol>
-          const failure = HTTPTransportErrors.params('HTTP_OUTCOME_UNKNOWN', {
-            data: error.data,
-          })
-          controller.enqueue(
-            markTransportFailure(message, {
-              code: failure.code,
-              msg: error.message,
-              data: failure.data,
-            }),
-          )
-        } catch {}
+        enqueueStatusError(rid, error)
         return
       }
       if (res.status !== 204) {
         readingBody = true
-        readResponseJSON(res, maxResponseBytes)
-          .then((reply) => {
-            const message = decodeMessage<AnyServerMessageOf<Protocol>>(reply)
-            if (
-              message?.payload == null ||
-              typeof message.payload !== 'object' ||
-              Array.isArray(message.payload)
-            ) {
-              throw new Error('Invalid response message payload')
-            }
-            return message
-          })
-          .then(
-            (reply) => {
-              if (cancel?.signal.aborted) {
-                return
-              }
-              try {
-                controller.enqueue(reply)
-              } catch {}
-            },
-            (cause) => {
-              if (
-                msg.payload.typ === 'abort' ||
-                abortController.signal.aborted ||
-                cancel?.signal.aborted
-              ) {
-                return
-              }
-              try {
-                controller.error(
-                  cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
-                    ? cause
-                    : new Error('Failed to parse response', { cause }),
-                )
-              } catch {}
-            },
-          )
-          .finally(() => clearCancel(msg, cancel))
+        void receiveReply({ msg, response: res, post })
+      }
+    } catch (cause) {
+      if (
+        !(cause instanceof UnreadableResponseError) ||
+        rid == null ||
+        abortController.signal.aborted
+      ) {
+        throw cause
+      }
+      if (msg.payload.typ === 'abort') {
+        return
+      }
+      if (!post?.aborted) {
+        enqueueReply(createReplyFailure({ rid, status: cause.response.status, cause }))
       }
     } finally {
       if (!readingBody) {
-        clearCancel(msg, cancel)
+        clearPost(msg, post)
       }
     }
   }
 
-  async function send(msg: AnyClientMessageOf<Protocol>, cancel?: AbortController): Promise<void> {
+  async function send(msg: AnyClientMessageOf<Protocol>, post?: PendingPost): Promise<void> {
     const getSignal = () =>
-      cancel == null ? undefined : AbortSignal.any([abortController.signal, cancel.signal])
+      post?.cancel == null
+        ? abortController.signal
+        : AbortSignal.any([abortController.signal, post.cancel.signal])
     try {
       if (msg.payload.typ === 'channel' || msg.payload.typ === 'stream') {
         if (sessionState.status === 'idle') {
@@ -455,17 +507,17 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
               controller.error(error)
             })
           await promise
-          clearCancel(msg, cancel)
+          clearPost(msg, post)
         } else {
           const sessionID = await getSessionID()
-          await sendClientMessage(msg, sessionID, getSignal(), cancel)
+          await sendClientMessage({ msg, sessionID, signal: getSignal(), post })
         }
       } else {
-        await sendClientMessage(msg, undefined, getSignal(), cancel)
+        await sendClientMessage({ msg, signal: getSignal(), post })
       }
     } catch (cause) {
-      clearCancel(msg, cancel)
-      if (cancel?.signal.aborted && !abortController.signal.aborted) {
+      clearPost(msg, post)
+      if (post?.cancel?.signal.aborted && !abortController.signal.aborted) {
         return
       }
       if (msg.payload.typ === 'abort' || abortController.signal.aborted) {
@@ -486,25 +538,24 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   const ridChains = new Map<string, Promise<void>>()
   function sendSerial(msg: AnyClientMessageOf<Protocol>): Promise<void> {
     const typ = msg.payload.typ
-    const rid = (msg.payload as { rid?: string }).rid
+    const rid = getRequestID(msg)
     if (rid == null) {
       return send(msg)
     }
     const isOpen = typ === 'channel' || typ === 'stream'
-    let cancel: AbortController | undefined
-    if (params.cancelOnAbort) {
-      if (typ === 'request' || isOpen) {
-        cancel = new AbortController()
-        cancels.set(rid, cancel)
-      } else if (typ === 'abort') {
-        cancels.get(rid)?.abort()
-      }
+    let post: PendingPost | undefined
+    if (typ === 'abort') {
+      abortPosts(rid)
+    } else {
+      const canCancel = params.cancelOnAbort && (typ === 'request' || isOpen)
+      post = { aborted: false, ...(canCancel ? { cancel: new AbortController() } : {}) }
+      trackPost(rid, post)
     }
     const previous = ridChains.get(rid)
     if (!isOpen && previous == null) {
-      return send(msg, cancel)
+      return send(msg, post)
     }
-    const next = previous == null ? send(msg, cancel) : previous.then(() => send(msg, cancel))
+    const next = previous == null ? send(msg, post) : previous.then(() => send(msg, post))
     const tail = next.catch(() => {})
     ridChains.set(rid, tail)
     void tail.then(() => {

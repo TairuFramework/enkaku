@@ -1,6 +1,5 @@
 import { createServer } from 'node:http'
 import type { AnyClientMessageOf, ProtocolDefinition } from '@enkaku/protocol'
-import { HTTPClientError } from '@sozai/http-client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import {
@@ -66,6 +65,17 @@ function sse(body: ReadableStream<Uint8Array>) {
   return new Response(body, { headers: { 'enkaku-session-id': 'session' } })
 }
 
+function failure(reason: string, data: Record<string, unknown>) {
+  return {
+    done: false,
+    value: { payload: { typ: 'error', rid: 'r', code: 'EK09', data: { reason, ...data } } },
+  }
+}
+
+function tooLarge(maxBytes: number) {
+  return failure('HTTP_RESPONSE_TOO_LARGE', { status: 200, maxBytes })
+}
+
 afterEach(() => vi.restoreAllMocks())
 
 describe('JSON response limits', () => {
@@ -78,14 +88,7 @@ describe('JSON response limits', () => {
     const parse = vi.spyOn(JSON, 'parse')
     try {
       await context.stream.send(message('request'))
-      const error = await context.reader.read().catch((cause: unknown) => cause)
-      expect(error).toBeInstanceOf(ResponseLimitError)
-      expect(error).toMatchObject({ kind: 'response', maxBytes: 16 })
-      expect((error as ResponseLimitError).cause).toBeInstanceOf(HTTPClientError)
-      expect((error as ResponseLimitError).cause).toMatchObject({
-        code: 'SZ02',
-        reason: 'RESPONSE_TOO_LARGE',
-      })
+      expect(await context.reader.read()).toMatchObject(tooLarge(16))
       expect(cancel).toHaveBeenCalledOnce()
       expect(parse).not.toHaveBeenCalledWith(json)
     } finally {
@@ -102,7 +105,7 @@ describe('JSON response limits', () => {
     })
     try {
       await context.stream.send(message('request'))
-      await expect(context.reader.read()).rejects.toBeInstanceOf(ResponseLimitError)
+      expect(await context.reader.read()).toMatchObject(tooLarge(16))
       expect(pull).not.toHaveBeenCalled()
       expect(cancel).toHaveBeenCalledOnce()
     } finally {
@@ -119,7 +122,7 @@ describe('JSON response limits', () => {
     })
     try {
       await context.stream.send(message('request'))
-      await expect(context.reader.read()).rejects.toBeInstanceOf(ResponseLimitError)
+      expect(await context.reader.read()).toMatchObject(tooLarge(16))
       expect(cancel).toHaveBeenCalledOnce()
     } finally {
       await context.close()
@@ -139,11 +142,7 @@ describe('JSON response limits', () => {
     )
     const context = open(new Response(body), { maxResponseBytes: 16 })
     try {
-      const read = expect(context.reader.read()).rejects.toMatchObject({
-        name: 'ResponseLimitError',
-        kind: 'response',
-        maxBytes: 16,
-      })
+      const read = expect(context.reader.read()).resolves.toMatchObject(tooLarge(16))
       await context.stream.send(message('request'))
       await read
       expect(cancel).toHaveBeenCalledOnce()
@@ -160,7 +159,9 @@ describe('JSON response limits', () => {
       const context = open(new Response(body))
       try {
         await context.stream.send(message('request'))
-        await expect(context.reader.read()).rejects.toBeInstanceOf(ResponseDecodingError)
+        expect(await context.reader.read()).toMatchObject(
+          failure('HTTP_RESPONSE_UNREADABLE', { status: 200 }),
+        )
       } finally {
         await context.close()
       }
@@ -428,10 +429,17 @@ describe('response policy', () => {
         const getReader = response.body == null ? undefined : vi.spyOn(response.body, 'getReader')
         const context = open(response)
         try {
-          await expect(context.stream.send(message(typ))).rejects.toBeInstanceOf(
-            UnreadableResponseError,
-          )
-          await expect(context.reader.read()).rejects.toBeInstanceOf(UnreadableResponseError)
+          if (typ === 'request') {
+            await context.stream.send(message(typ))
+            expect(await context.reader.read()).toMatchObject(
+              failure('HTTP_RESPONSE_UNREADABLE', { status: response.status }),
+            )
+          } else {
+            await expect(context.stream.send(message(typ))).rejects.toBeInstanceOf(
+              UnreadableResponseError,
+            )
+            await expect(context.reader.read()).rejects.toBeInstanceOf(UnreadableResponseError)
+          }
           expect(jsonRead).not.toHaveBeenCalled()
           if (getReader != null) expect(getReader).not.toHaveBeenCalled()
           expect(pull).not.toHaveBeenCalled()
@@ -469,7 +477,11 @@ describe('response policy', () => {
     const context = open(typ === 'request' ? new Response(body) : sse(body))
     try {
       await context.stream.send(message(typ))
-      await expect(context.reader.read()).rejects.toBeInstanceOf(ResponseLimitError)
+      if (typ === 'request') {
+        expect(await context.reader.read()).toMatchObject(tooLarge(16 * 1024 * 1024))
+      } else {
+        await expect(context.reader.read()).rejects.toBeInstanceOf(ResponseLimitError)
+      }
       expect(cancel).toHaveBeenCalledOnce()
     } finally {
       await context.close()
@@ -485,9 +497,7 @@ test('transport read reports an oversized response', async () => {
   })
   try {
     await transport.write(message('request'))
-    const error = await transport.read().catch((error) => error)
-    expect(error).toBeInstanceOf(ResponseLimitError)
-    expect(error).toMatchObject({ kind: 'response' })
+    expect(await transport.read()).toMatchObject(tooLarge(1))
   } finally {
     await transport.dispose()
   }

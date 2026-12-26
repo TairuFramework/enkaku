@@ -1,3 +1,4 @@
+import { decodeMessage } from '@enkaku/transport'
 import { HTTPClientErrors, readResponseBytes } from '@sozai/http-client'
 
 export type ResponseLimitErrorParams = {
@@ -58,7 +59,24 @@ export class UnreadableResponseError extends Error {
   }
 }
 
-export async function readResponseJSON(response: Response, maxBytes: number): Promise<unknown> {
+export function decodeReply(text: string): unknown {
+  try {
+    return decodeMessage(JSON.parse(text))
+  } catch {
+    // biome-ignore lint/style/useErrorCause: The message of a JSON syntax error quotes the body.
+    throw new Error('Invalid message in HTTP response')
+  }
+}
+
+export type HTTPReply = { payload: { rid?: unknown } }
+
+function isHTTPReply(value: unknown): value is HTTPReply {
+  if (typeof value !== 'object' || value === null || !('payload' in value)) return false
+  const { payload } = value
+  return typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+}
+
+export async function readReply(response: Response, maxBytes: number): Promise<HTTPReply> {
   let bytes: Uint8Array
   try {
     bytes = await readResponseBytes({ response, maxBytes })
@@ -76,7 +94,11 @@ export async function readResponseJSON(response: Response, maxBytes: number): Pr
     // biome-ignore lint/style/useErrorCause: The named constructor params preserve cause.
     throw new ResponseDecodingError({ kind: 'response', cause })
   }
-  return JSON.parse(text)
+  const reply = decodeReply(text)
+  if (!isHTTPReply(reply)) {
+    throw new Error('Invalid response message payload')
+  }
+  return reply
 }
 
 export function createEventDecoder(maxBytes: number, feed: (text: string) => void) {
