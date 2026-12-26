@@ -113,6 +113,13 @@ export type AccessControlParams = (
 }
 
 const REDACTED_ERROR_MESSAGE = 'Error details redacted'
+const INVALID_MESSAGE_TEXT = 'Invalid protocol message'
+
+const MESSAGE_TYPES = new Set<unknown>(['abort', 'channel', 'event', 'request', 'send', 'stream'])
+
+function getKnownType(typ: unknown): string | undefined {
+  return typeof typ === 'string' && MESSAGE_TYPES.has(typ) ? typ : undefined
+}
 
 function recordSpanError(span: Span, error: Error, redacted: boolean): void {
   const code = isErrorObject(error)
@@ -467,6 +474,15 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
   }
   const encoder = new TextEncoder()
 
+  function getMessageSize(payload: unknown): number {
+    try {
+      return encoder.encode(JSON.stringify(payload)).byteLength
+    } catch {
+      // biome-ignore lint/style/useErrorCause: The message of an encoding error can name a key of the payload.
+      throw new Error('Message payload cannot be encoded')
+    }
+  }
+
   function replayError(result: Extract<ReplayCheckResult, { ok: false }>): HandlerError {
     return new HandlerError(
       result.reason === 'replay_detected'
@@ -583,27 +599,31 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     verified?: boolean
     message: unknown
     raw: RawPayload
-    cause: Error
+    cause?: Error
     redacted: boolean
   }
 
   function reportInvalidMessage(report: ReportInvalidMessageParams) {
     const { message, raw, cause, redacted } = report
+    const error = new HandlerError(
+      EnkakuErrors.params('INVALID_MESSAGE', {
+        message: INVALID_MESSAGE_TEXT,
+        ...(cause == null ? {} : { cause }),
+      }),
+    )
     if (redacted) {
       const live = typeof raw.rid === 'string' ? controllers[raw.rid]?.procedure : undefined
       const known =
         typeof raw.prc === 'string' && Object.hasOwn(handlers, raw.prc) ? raw.prc : undefined
       const properties: Record<string, string> = {}
-      if (typeof raw.typ === 'string') properties.type = raw.typ
+      const type = getKnownType(raw.typ)
+      if (type != null) properties.type = type
       if (typeof raw.rid === 'string') properties.rid = raw.rid
       if ((live ?? known) != null) properties.procedure = (live ?? known) as string
       logger.debug('received invalid {type} message with ID {rid}', properties)
     } else {
-      logger.debug('received invalid message', { error: cause })
+      logger.debug('received invalid message', { error })
     }
-    const error = new HandlerError(
-      EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message', cause }),
-    )
     events.fire('invalidMessage', {
       error,
       message,
@@ -641,12 +661,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             [EnkakuAttributeKeys.VALIDATION_SUCCESS]: false,
             [EnkakuAttributeKeys.VALIDATION_ERROR]: redacted
               ? REDACTED_ERROR_MESSAGE
-              : result.message,
+              : INVALID_MESSAGE_TEXT,
           })
           validationSpan.setStatus({ code: SpanStatusCode.ERROR, message: 'Validation failed' })
           validationSpan.end()
 
-          return reportInvalidMessage({ message, raw, cause: result, redacted, call })
+          return reportInvalidMessage({ message, raw, redacted, call })
         }
         return (result as StandardSchemaV1.SuccessResult<AnyClientMessageOf<Protocol>>).value
       }
@@ -1324,7 +1344,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (disposer.signal.aborted) {
       call?.finish()
       logger.warn('dropped message received while disposing', {
-        typ: raw.typ,
+        typ: getKnownType(raw.typ),
       })
       return
     }
@@ -1361,7 +1381,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       cause,
     })
     const error = new HandlerError(
-      EnkakuErrors.params('INVALID_MESSAGE', { message: 'Invalid protocol message', cause }),
+      EnkakuErrors.params('INVALID_MESSAGE', { message: INVALID_MESSAGE_TEXT, cause }),
     )
     events.fire('invalidMessage', { error, message })
     if (call != null && !call.started) return call.fail(error)
@@ -1379,7 +1399,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     const msg = processMessage(value, call)
     if (msg instanceof Promise) return msg
     if (msg != null) {
-      const msgSize = encoder.encode(JSON.stringify(msg.payload)).byteLength
+      const msgSize = getMessageSize(msg.payload)
       if (msgSize > limiter.limits.maxMessageSize) {
         const error = new HandlerError(
           EnkakuErrors.params('MESSAGE_TOO_LARGE', { message: 'Message exceeds maximum size' }),
@@ -1737,7 +1757,9 @@ export class Server<Protocol extends ProtocolDefinition> extends Disposer {
     this.#limiter = createResourceLimiter(params.limits)
 
     if (params.protocol != null) {
-      this.#validator = createValidator(createClientMessageSchema(params.protocol))
+      this.#validator = createValidator(createClientMessageSchema(params.protocol), {
+        allErrors: false,
+      })
     } else {
       this.#logger.warn(
         'No protocol provided: message validation is disabled. Pass a protocol definition to enable runtime type checking.',

@@ -524,9 +524,8 @@ const server = serve<MyProtocol>({
 })
 
 // Listen for validation errors
-server.events.on('invalidMessage', ({ error, message }) => {
+server.events.on('invalidMessage', ({ error }) => {
   console.error('Invalid message received:', error)
-  console.log('Message:', message)
 })
 
 // Listen for handler errors
@@ -540,7 +539,8 @@ server.events.on('handlerError', ({ error, payload, category, messageType }) => 
 **Key points**:
 - Providing `protocol` enables JSON Schema validation. Without it the server logs that
   validation is disabled and dispatches unvalidated
-- Invalid messages trigger `invalidMessage` event and are rejected before any handler runs
+- Invalid messages trigger `invalidMessage` event and are rejected before any handler runs.
+  For a message that does not match the protocol, its `error` has a fixed text and no `cause`. Its `message` is the refused message: do not log it
 - The `handlerError` event carries a local `CodedError` in `error`, alongside `payload`, `category` and `messageType`.
 - Events allow custom logging/monitoring
 
