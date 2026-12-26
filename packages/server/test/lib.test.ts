@@ -1,7 +1,6 @@
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { randomIdentity } from '@kokuin/token'
-import { ValidationError } from '@sozai/schema'
 import { describe, expect, test, vi } from 'vitest'
 
 import {
@@ -60,7 +59,7 @@ describe('serve()', () => {
     expect(handler).not.toHaveBeenCalled()
     const emittedError = await invalidMessageEventPromise
     expect(emittedError.error.message).toBe('Invalid protocol message')
-    expect(emittedError.error.cause).toBeInstanceOf(ValidationError)
+    expect(emittedError.error.cause).toBeUndefined()
 
     const message = await signer.signToken({
       payload: {

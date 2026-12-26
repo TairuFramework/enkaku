@@ -56,6 +56,7 @@ export async function verifyServerReply({
       resolver = (did) => (did === shortForm ? doc : undefined)
     }
 
+    // kigu-allow unchecked-input: verifyToken checks iss, typ and req are checked below, the error fields by RequestError.fromPayload, and the value stays unknown
     const verified = await verifyToken<UnknownReplyPayload>({
       token: message,
       resolver,

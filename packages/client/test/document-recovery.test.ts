@@ -2,6 +2,7 @@ import type { AnyClientMessageOf, AnyServerMessageOf } from '@enkaku/protocol'
 import { DirectTransports } from '@enkaku/transport'
 import { createMultiKeyIdentity, createUnsignedToken, randomIdentity } from '@kokuin/token'
 import { defer } from '@sozai/async'
+import { fromUTF, toB64U } from '@sozai/codec'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { Client, type ClientParams, RequestError, RequestTimeoutError } from '../src/index.js'
@@ -140,6 +141,28 @@ test('a second refusal is a request error', async () => {
   await rejected
   await expect(call).rejects.toMatchObject({ code: 'EK06', reason: 'DOCUMENT_MISSING' })
   expect(f.writes).toHaveBeenCalledTimes(2)
+})
+
+test.each([
+  ['a list as payload', '{}', '["private"]'],
+  ['a payload that is not JSON', '{}', 'private'],
+  ['text as header', '"private"', '{}'],
+])('signed data with %s is not signed again', async (_name, header, payload) => {
+  const f = await setup()
+  const sign = f.identity.signToken.bind(f.identity)
+  const signed = vi.fn(async (...args: Parameters<typeof sign>) => {
+    const token = await sign(...args)
+    return { ...token, data: [header, payload].map((text) => toB64U(fromUTF(text))).join('.') }
+  })
+  f.identity.signToken = signed as unknown as typeof f.identity.signToken
+  const call = f.client.request('echo')
+  const failed = call.catch((cause: unknown) => cause)
+  await f.read()
+  await f.refuse(call.id)
+  const error = await failed
+  expect(error).toMatchObject({ reason: 'CONNECTION_LOST', cause: { reason: 'INVALID_INPUT' } })
+  expect(String((error as Error).cause)).not.toContain('private')
+  expect(signed.mock.calls.filter(([{ payload }]) => payload.typ !== 'abort')).toHaveLength(1)
 })
 
 test('an abort before the resend is written sends no request again', async () => {

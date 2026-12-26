@@ -24,9 +24,10 @@ export async function createTransportStream<R, W>(
       port.onmessage = (msg) => {
         let message: R
         try {
+          // kigu-allow unchecked-input: published signature, Client and Server check messages when given a protocol
           message = decodeMessage<R>(msg.data)
-        } catch (cause) {
-          getLogger(['enkaku', 'message']).warn('Invalid transport message dropped', { cause })
+        } catch {
+          getLogger(['enkaku', 'message']).warn('Invalid transport message dropped')
           return
         }
         controller.enqueue(message)

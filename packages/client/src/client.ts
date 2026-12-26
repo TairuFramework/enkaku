@@ -15,6 +15,7 @@ import type {
   ReturnOf,
   ServerMessage,
   StreamProcedureDefinition,
+  UnknownReplyPayload,
 } from '@enkaku/protocol'
 import { EnkakuErrors } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
@@ -29,6 +30,7 @@ import { Disposer, defer } from '@sozai/async'
 import { b64uToUTF, toB64U } from '@sozai/codec'
 import { formatErrorCode } from '@sozai/error'
 import { EventEmitter } from '@sozai/event'
+import { readJSON } from '@sozai/json'
 import { getLogger, type Logger } from '@sozai/log'
 import {
   AttributeKeys,
@@ -41,11 +43,18 @@ import {
   withSpan,
 } from '@sozai/otel'
 import { createRuntime, type Runtime } from '@sozai/runtime'
-import { createPipe, writeTo } from '@sozai/stream'
+import { writeTo } from '@sozai/stream'
 
 import { connectionFailure, toConnectionError } from './connection-error.js'
 import { ConnectionError, RequestError, RequestTimeoutError } from './error.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
+import {
+  checkReply,
+  createReplyChecks,
+  createReplyPipe,
+  isDocumentRequest,
+  type ReplyChecks,
+} from './reply-values.js'
 import { completeReplyVerification, peerDocument, verifyServerReply } from './reply-verification.js'
 import { safeWrite, type WriteTarget } from './safe-write.js'
 
@@ -196,6 +205,7 @@ type RequestController<Result> = AbortController &
 
 type StreamController<Receive, Result> = RequestController<Result> & {
   receive: WritableStreamDefaultWriter<Receive>
+  fail?: (error: Error) => void
 }
 
 type AnyClientController =
@@ -302,6 +312,14 @@ type GetCreateMessageParams = {
   embedLongForm: (type: string) => boolean | undefined
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readSignedPart(encoded: string): Record<string, unknown> {
+  return readJSON({ text: b64uToUTF(encoded), check: isRecord }).orThrow()
+}
+
 function getCreateMessage<Protocol extends ProtocolDefinition>({
   identity,
   aud,
@@ -347,14 +365,27 @@ function getCreateMessage<Protocol extends ProtocolDefinition>({
     async resign(data) {
       const [encodedHeader, encodedPayload] = data.split('.')
       if (!encodedHeader || !encodedPayload) throw new Error('Invalid signed data')
-      const header: AnyHeader = JSON.parse(b64uToUTF(encodedHeader))
-      const { iss: _iss, ...payload } = JSON.parse(b64uToUTF(encodedPayload)) as Record<
-        string,
-        unknown
-      >
+      const header = readSignedPart(encodedHeader)
+      const { iss: _iss, ...payload } = readSignedPart(encodedPayload)
       return sign({ payload, header }, 'resend')
     },
   }
+}
+
+const INVALID_REQUEST_ID = '(invalid)'
+
+type AbortCallParams = {
+  rid: string
+  controller: AnyClientController
+  reason: unknown
+  transportFailure: boolean
+}
+
+type RefuseReplyParams = {
+  rid: string
+  typ: UnknownReplyPayload['typ']
+  controller: AnyClientController
+  error: RequestError
 }
 
 type AssertAvailableIDParams = {
@@ -372,6 +403,7 @@ type WriteParams<Protocol extends ProtocolDefinition> = {
 }
 
 export type ClientParams<Protocol extends ProtocolDefinition> = {
+  protocol?: Protocol
   runtime?: Runtime
   // biome-ignore lint/suspicious/noConfusingVoidType: return type
   handleTransportDisposed?: (signal: AbortSignal) => ClientTransportOf<Protocol> | void
@@ -404,6 +436,7 @@ export class Client<
       at: number
     }
   >()
+  #replyChecks?: ReplyChecks
   #omitSignedData: boolean
   #createMessage: CreateMessage<Protocol>
   #resign?: (data: string) => Promise<unknown>
@@ -473,6 +506,7 @@ export class Client<
         return true
       },
     })
+    this.#replyChecks = params.protocol == null ? undefined : createReplyChecks(params.protocol)
     this.#omitSignedData = params.omitSignedData === true
     this.#createMessage = createMessage
     this.#resign = resign
@@ -499,20 +533,24 @@ export class Client<
       for (const fail of this.#pendingEvents) fail(reason, openFailed)
     }
     for (const [rid, controller] of Object.entries(this.#controllers)) {
-      controller.abort(
-        transportFailure
-          ? toConnectionError({
-              cause: reason,
-              rid,
-              handedOff: controller.handedOff,
-              openFailed,
-              followup: controller.resent,
-            })
-          : reason,
-      )
-      controller.aborted(controller.abortSignal ?? controller.signal)
+      this.#abortCall({ rid, controller, reason, transportFailure })
     }
     this.#controllers = Object.create(null)
+  }
+
+  #abortCall({ rid, controller, reason, transportFailure }: AbortCallParams): void {
+    controller.abort(
+      transportFailure
+        ? toConnectionError({
+            cause: reason,
+            rid,
+            handedOff: controller.handedOff,
+            openFailed: this.#transport.openFailed,
+            followup: controller.resent,
+          })
+        : reason,
+    )
+    controller.aborted(controller.abortSignal ?? controller.signal)
   }
 
   #setupTransport(): void {
@@ -649,27 +687,30 @@ export class Client<
       if (this.#transport !== transport) return
 
       try {
-        const controller = this.#controllers[msg.payload.rid]
+        const replyID: unknown = msg.payload.rid
+        const knownID = typeof replyID === 'string' ? replyID : undefined
+        const controller = knownID == null ? undefined : this.#controllers[knownID]
         if (controller == null) {
+          const rid = knownID ?? INVALID_REQUEST_ID
           const now = Date.now()
           this.#pruneTombstones(now)
-          const tombstone = this.#tombstones.get(msg.payload.rid)
+          const tombstone = knownID == null ? undefined : this.#tombstones.get(knownID)
           this.#events.fire('lateReply', {
-            rid: msg.payload.rid,
+            rid,
             procedure: tombstone?.procedure ?? null,
             terminal: tombstone?.terminal ?? 'unknown',
             sinceTerminalMs: tombstone == null ? null : now - tombstone.at,
           })
-          this.#logger.warn('controller not found for request {rid}', {
-            rid: msg.payload.rid,
-          })
+          this.#logger.warn('controller not found for request {rid}', { rid })
           continue
         }
 
+        const checks = this.#replyChecks
+        const reply = msg.payload as UnknownReplyPayload
         const resend = controller.resend
         if (
           msg.payload.typ === 'error' &&
-          EnkakuErrors.is(msg.payload, 'DOCUMENT_MISSING') &&
+          isDocumentRequest({ checks, payload: reply }) &&
           controller.type === 'request' &&
           !controller.settled &&
           controller.abortSignal == null &&
@@ -715,6 +756,11 @@ export class Client<
               settling = true
               this.#serverDocument ??= document
               this.#verifiedServerID = serverID
+              const invalid = checkReply({ checks, call: controller, payload })
+              if (invalid != null) {
+                this.#refuseReply({ rid, typ: payload.typ, controller, error: invalid })
+                return
+              }
               if (payload.typ === 'error') {
                 const error = RequestError.fromPayload(payload)
                 this.#logger.debug('error reply for {type} {procedure} with ID {rid}: {error}', {
@@ -759,6 +805,15 @@ export class Client<
             )
             delete this.#controllers[rid]
           })
+          continue
+        }
+
+        const invalid =
+          reply.typ === 'receive' && controller.abortSignal != null
+            ? undefined
+            : checkReply({ checks, call: controller, payload: reply })
+        if (invalid != null) {
+          this.#refuseReply({ rid: reply.rid, typ: reply.typ, controller, error: invalid })
           continue
         }
 
@@ -812,7 +867,7 @@ export class Client<
             break
           default: {
             const { rid, typ } = msg.payload as { rid: string; typ?: unknown }
-            const name = typeof typ === 'string' ? typ.slice(0, 128) : typeof typ
+            const name = typeof typ === 'string' && checks == null ? typ.slice(0, 128) : typeof typ
             this.#logger.warn('unknown reply type {name} for {type} {procedure} with ID {rid}', {
               name,
               type: controller.type,
@@ -835,6 +890,34 @@ export class Client<
         this.#logger.warn('failed to handle server message', { cause })
       }
     }
+  }
+
+  #refuseReply({ rid, typ, controller, error }: RefuseReplyParams): void {
+    this.#logger.warn('invalid reply for {type} {procedure} with ID {rid}', {
+      type: controller.type,
+      procedure: controller.procedure,
+      rid,
+    })
+    if (this.signal.aborted) {
+      const { reason } = this.signal
+      const transportFailure = reason instanceof ConnectionError
+      this.#abortCall({
+        rid,
+        controller,
+        reason: transportFailure ? reason.cause : reason,
+        transportFailure,
+      })
+      delete this.#controllers[rid]
+      return
+    }
+    if ('receive' in controller && controller.abortSignal == null) {
+      if (typ === 'receive') {
+        this.#notifyAbort(rid, error.reason, controller.header, controller)
+      }
+      controller.fail?.(error)
+    }
+    controller.error(error)
+    delete this.#controllers[rid]
   }
 
   #assertAvailableID({ rid, verifyReply }: AssertAvailableIDParams): void {
@@ -959,7 +1042,8 @@ export class Client<
       if (payload.typ === 'send' && owner?.writeFailed) return
       const beforeAbort = payload.typ === 'send' && owner?.abortSignal != null
       if (owner?.settled && payload.typ !== 'abort' && !beforeAbort) return
-      if (owner?.abortSignal != null && transport !== this.#transport) return
+      const isStopping = payload.typ === 'abort' || owner?.abortSignal != null
+      if (isStopping && transport !== this.#transport) return
       this.#assertOpen()
     } while (transport !== this.#transport)
     if (selectedRequest) {
@@ -1306,14 +1390,14 @@ export class Client<
     })
     const spanCtx = setSpanOnContext(undefined, span)
 
-    const receive = createPipe<T['Receive']>()
+    const receive = createReplyPipe<T['Receive']>(this.#replyChecks)
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
         { type: 'stream', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
-      { receive: writer },
+      { receive: writer, fail: receive.fail },
     )
 
     const providedSignal = config.signal
@@ -1433,14 +1517,14 @@ export class Client<
     })
     const spanCtx = setSpanOnContext(undefined, span)
 
-    const receive = createPipe<T['Receive']>()
+    const receive = createReplyPipe<T['Receive']>(this.#replyChecks)
     const writer = receive.writable.getWriter()
     const controller: StreamController<T['Receive'], T['Result']> = Object.assign(
       createController<T['Result']>(
         { type: 'channel', procedure, header: config.header, verifyReply },
         () => void writer.close().catch(() => {}),
       ),
-      { receive: writer },
+      { receive: writer, fail: receive.fail },
     )
 
     const providedSignal = config.signal

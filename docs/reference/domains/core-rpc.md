@@ -60,7 +60,7 @@ const protocol = {
 - `RequestError` - Error class for RPC errors
 - Type utilities: `ClientDefinitionsType<P>`, `RequestDefinitionsType<P>`, etc.
 
-**Dependencies**: `@enkaku/otel`, `@kokuin/token`, `@sozai/async`, `@sozai/event`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/stream`
+**Dependencies**: `@enkaku/otel`, `@enkaku/protocol`, `@kokuin/crypto`, `@kokuin/token`, `@sozai/async`, `@sozai/codec`, `@sozai/error`, `@sozai/event`, `@sozai/json`, `@sozai/log`, `@sozai/otel`, `@sozai/runtime`, `@sozai/schema`, `@sozai/stream`
 
 **How it works**:
 - Client reads from transport and routes messages to active procedure calls
@@ -370,7 +370,9 @@ client.disposed.then(() => {
 - With `verifyReply`, an unsigned server error gives `EK09 REPLY_UNSIGNED`. A failed HTTP status or a 204 for a request gives `EK09 HTTP_OUTCOME_UNKNOWN` with the status in `data.status`.
 - `RequestError` extends `CodedError` and covers peer errors, timeouts and connection failures.
 - `CONNECTION_FAILED` means the call did not run. With `CONNECTION_LOST`, the handler may have run.
-- Peer errors remain private. Invalid error replies produce `INVALID_ERROR_REPLY`.
+- Peer errors remain private. Without a `protocol`, invalid error replies produce `INVALID_ERROR_REPLY`.
+- With `protocol` in the client options, a reply that does not match the called procedure fails only that call with `EK09 INVALID_REPLY`. This includes invalid error replies.
+  The error data has `procedure` and, if a schema refused the value, `schemaPath`. The error contains no text from the reply. The server may have run the request.
 - Cancellation surfaces as the signal's abort _reason_, not as an `AbortSignal` instance
 - `handleTransportError` enables reconnection: return a replacement transport to adopt it,
   return nothing to abort the client. Its sibling `handleTransportDisposed` does the same when
@@ -522,9 +524,8 @@ const server = serve<MyProtocol>({
 })
 
 // Listen for validation errors
-server.events.on('invalidMessage', ({ error, message }) => {
+server.events.on('invalidMessage', ({ error }) => {
   console.error('Invalid message received:', error)
-  console.log('Message:', message)
 })
 
 // Listen for handler errors
@@ -538,7 +539,8 @@ server.events.on('handlerError', ({ error, payload, category, messageType }) => 
 **Key points**:
 - Providing `protocol` enables JSON Schema validation. Without it the server logs that
   validation is disabled and dispatches unvalidated
-- Invalid messages trigger `invalidMessage` event and are rejected before any handler runs
+- Invalid messages trigger `invalidMessage` event and are rejected before any handler runs.
+  For a message that does not match the protocol, its `error` has a fixed text and no `cause`. Its `message` is the refused message: do not log it
 - The `handlerError` event carries a local `CodedError` in `error`, alongside `payload`, `category` and `messageType`.
 - Events allow custom logging/monitoring
 
@@ -806,6 +808,7 @@ class Client<
   constructor(params: ClientParams<Protocol>)
   // ClientParams<Protocol> = {
   //   transport: ClientTransportOf<Protocol>   // the only required field
+  //   protocol?: Protocol   // checks reply values against the called procedure
   //   runtime?: Runtime
   //   handleTransportDisposed?: (signal: AbortSignal) => ClientTransportOf<Protocol> | void
   //   handleTransportError?: (error: Error) => ClientTransportOf<Protocol> | void

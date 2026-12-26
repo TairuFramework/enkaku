@@ -334,7 +334,7 @@ describe('createTransportStream() SSE message reception', () => {
   })
 
   test('enqueues SSE messages to readable stream', async () => {
-    const serverMsg = { payload: { typ: 'result', val: 'sse-data' } }
+    const serverMsg = { payload: { typ: 'result', rid: 's', val: 'sse-data' } }
 
     globalThis.fetch = vi.fn(async () => {
       return createSSEResponse('sse-test', [serverMsg])
@@ -344,7 +344,7 @@ describe('createTransportStream() SSE message reception', () => {
 
     const writer = stream.writable.getWriter()
     const streamMsg = {
-      payload: { typ: 'stream', prc: 'test/stream' },
+      payload: { typ: 'stream', prc: 'test/stream', rid: 's' },
     } as unknown as ClientMessage
     await writer.write(streamMsg)
 
