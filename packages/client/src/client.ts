@@ -1180,6 +1180,10 @@ export class Client<
     return signal
   }
 
+  get streamActivity(): ClientTransportOf<Protocol>['streamActivity'] {
+    return this.#transport.streamActivity
+  }
+
   get verifiedServerID(): string | undefined {
     return this.#verifiedServerID
   }

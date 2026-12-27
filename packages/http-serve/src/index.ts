@@ -600,13 +600,17 @@ export function createServerBridge<Protocol extends ProtocolDefinition>(
           contexts.set(message, { request, sessionID, session: handle })
           controller.enqueue(message)
 
+          const sessionHeaders = new Headers(headers)
+          sessionHeaders.set('Content-Type', 'text/event-stream')
+          sessionHeaders.set('Cache-Control', 'no-store')
+          sessionHeaders.set('enkaku-session-id', sessionID)
+          if (heartbeatIntervalMs > 0) {
+            sessionHeaders.set('enkaku-heartbeat-interval', String(heartbeatIntervalMs))
+            if (checkedOrigin != null)
+              sessionHeaders.append('Access-Control-Expose-Headers', 'enkaku-heartbeat-interval')
+          }
           return new Response(body.pipeThrough(new TextEncoderStream()), {
-            headers: {
-              ...headers,
-              'Content-Type': 'text/event-stream',
-              'Cache-Control': 'no-store',
-              'enkaku-session-id': sessionID,
-            },
+            headers: sessionHeaders,
             status: 200,
           })
         }

@@ -11,8 +11,16 @@ export type TransportStream<R, W> = ReadableWritablePair<R, W> | Promise<Readabl
 
 export type TransportInput<R, W> = TransportStream<R, W> | (() => TransportStream<R, W>)
 
+export type StreamActivity = {
+  receivedAt: number
+  heartbeatIntervalMs: number
+}
+
 export type TransportType<R, W> = Disposer &
-  Partial<{ get openFailed(): boolean }> & {
+  Partial<{
+    get openFailed(): boolean
+    get streamActivity(): StreamActivity | undefined
+  }> & {
     [Symbol.asyncIterator](): AsyncIterator<R, R | null>
     get events(): EventEmitter<TransportEvents>
     getWritable: () => WritableStream<W>

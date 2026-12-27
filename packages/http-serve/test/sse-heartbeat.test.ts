@@ -61,3 +61,20 @@ describe('SSE heartbeat', () => {
     }
   })
 })
+
+test.each([1000, 0])('advertises the enabled heartbeat interval (%i)', async (interval) => {
+  const bridge = createServerBridge({ heartbeatIntervalMs: interval, allowedOrigin: '*' })
+  try {
+    const response = await bridge.handleRequest(createStreamPost('r1'))
+    expect(response.headers.get('enkaku-heartbeat-interval')).toBe(
+      interval ? String(interval) : null,
+    )
+    if (interval) {
+      expect(response.headers.get('Access-Control-Expose-Headers')).toContain(
+        'enkaku-heartbeat-interval',
+      )
+    }
+  } finally {
+    bridge.dispose()
+  }
+})

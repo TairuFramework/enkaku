@@ -1,7 +1,7 @@
 import { createTracer, EnkakuAttributeKeys, EnkakuSpanNames } from '@enkaku/otel'
 import type { AnyClientMessageOf, AnyServerMessageOf, ProtocolDefinition } from '@enkaku/protocol'
 import { EnkakuErrors, markTransportFailure } from '@enkaku/protocol'
-import { encodeMessage, Transport } from '@enkaku/transport'
+import { encodeMessage, type StreamActivity, Transport } from '@enkaku/transport'
 import {
   AttributeKeys,
   formatTraceparent,
@@ -117,6 +117,7 @@ export type TransportStream<Protocol extends ProtocolDefinition> = ReadableWrita
   AnyServerMessageOf<Protocol>,
   AnyClientMessageOf<Protocol>
 > & {
+  get streamActivity(): StreamActivity | undefined
   controller: ReadableStreamDefaultController<AnyServerMessageOf<Protocol>>
   send: (msg: AnyClientMessageOf<Protocol>) => Promise<void>
 }
@@ -136,6 +137,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   }
   const runtime = params.runtime ?? createRuntime({ fetch: params.fetch })
   const [readable, controller] = createReadable<AnyServerMessageOf<Protocol>>()
+  let activity: StreamActivity | undefined
   let sessionState: SSESessionState = { status: 'idle' }
   const abortController = new AbortController()
   const pendingPosts = new Map<string, Set<PendingPost>>()
@@ -312,6 +314,11 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
       return
     }
     const reader = body.getReader()
+    const header = response.headers.get('enkaku-heartbeat-interval')
+    const heartbeatIntervalMs = Number(header)
+    if (header != null && /^[1-9]\d*$/.test(header) && Number.isSafeInteger(heartbeatIntervalMs)) {
+      activity = { receivedAt: runtime.now(), heartbeatIntervalMs }
+    }
     const decoder = createEventDecoder(maxEventBytes, (text) => parser.feed(text))
 
     async function pump(): Promise<void> {
@@ -323,6 +330,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
             handleSSEDisconnect(new Error('SSE session ended by server'))
             return
           }
+          if (activity != null) activity.receivedAt = runtime.now()
           decoder.feed(value)
         }
       } catch (cause) {
@@ -334,6 +342,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
             : new Error('SSE session disconnected', { cause }),
         )
       } finally {
+        activity = undefined
         void reader.cancel().catch(() => {})
         reader.releaseLock()
       }
@@ -584,7 +593,15 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
     abortController.abort()
   })
 
-  return { controller, readable, writable, send: sendSerial }
+  return {
+    controller,
+    readable,
+    writable,
+    send: sendSerial,
+    get streamActivity() {
+      return activity == null || abortController.signal.aborted ? undefined : { ...activity }
+    },
+  }
 }
 
 export type ClientTransportParams = {
@@ -602,16 +619,20 @@ export class ClientTransport<Protocol extends ProtocolDefinition> extends Transp
   AnyServerMessageOf<Protocol>,
   AnyClientMessageOf<Protocol>
 > {
-  #send: (msg: AnyClientMessageOf<Protocol>) => Promise<void>
+  #httpStream: TransportStream<Protocol>
 
   constructor(params: ClientTransportParams) {
     const stream = createTransportStream<Protocol>(params)
     super({ stream })
-    this.#send = stream.send
+    this.#httpStream = stream
     void this._getStream()
   }
 
+  get streamActivity(): StreamActivity | undefined {
+    return this.#httpStream.streamActivity
+  }
+
   override write(value: AnyClientMessageOf<Protocol>): Promise<void> {
-    return this.#send(value)
+    return this.#httpStream.send(value)
   }
 }
