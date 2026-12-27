@@ -1,6 +1,6 @@
 {
   "name": "@enkaku/http-serve",
-  "version": "0.24.1",
+  "version": "0.24.2",
   "description": "HTTP transport for Enkaku RPC servers",
   "keywords": [
     "http",

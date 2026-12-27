@@ -220,8 +220,8 @@ catalogs:
       specifier: ^0.4.4
       version: 0.4.4
     '@kokuin/capability':
-      specifier: ^0.9.4
-      version: 0.9.4
+      specifier: ^0.9.5
+      version: 0.9.5
     '@kokuin/controller':
       specifier: ^0.9.8
       version: 0.9.8
@@ -235,8 +235,8 @@ catalogs:
       specifier: ^0.9.0
       version: 0.9.0
     '@kokuin/token':
-      specifier: ^0.9.5
-      version: 0.9.5
+      specifier: ^0.9.6
+      version: 0.9.6
     '@opentelemetry/api':
       specifier: ^1.10.0
       version: 1.10.0
@@ -373,7 +373,7 @@ importers:
         version: 0.9.5
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
         version: 0.4.9
@@ -432,7 +432,7 @@ importers:
     devDependencies:
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       electron:
         specifier: 'catalog:'
         version: 45.8.2(supports-color@8.1.1)
@@ -478,7 +478,7 @@ importers:
         version: link:../client
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
 
   packages/http-serve:
     dependencies:
@@ -493,7 +493,7 @@ importers:
         version: link:../transport
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
         version: 0.4.9
@@ -528,7 +528,7 @@ importers:
         version: link:../server
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
 
   packages/node-streams:
     dependencies:
@@ -547,7 +547,7 @@ importers:
         version: link:../server
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
 
   packages/otel:
     dependencies:
@@ -565,7 +565,7 @@ importers:
         version: link:../transport
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/error':
         specifier: 'catalog:'
         version: 0.1.1
@@ -620,13 +620,13 @@ importers:
         version: link:../protocol
       '@kokuin/capability':
         specifier: 'catalog:'
-        version: 0.9.4(@logtape/logtape@2.3.11)
+        version: 0.9.5(@logtape/logtape@2.3.11)
       '@kokuin/crypto':
         specifier: 'catalog:'
         version: 0.9.5
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
         version: 0.4.9
@@ -685,7 +685,7 @@ importers:
         version: link:../server
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
 
   packages/standalone:
     dependencies:
@@ -710,13 +710,13 @@ importers:
     devDependencies:
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
 
   packages/transport:
     dependencies:
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/async':
         specifier: 'catalog:'
         version: 0.4.9
@@ -752,7 +752,7 @@ importers:
         version: 0.9.0(@logtape/logtape@2.3.11)
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -825,10 +825,10 @@ importers:
         version: 2.2.0(hono@4.12.27)
       '@kokuin/capability':
         specifier: 'catalog:'
-        version: 0.9.4(@logtape/logtape@2.3.11)
+        version: 0.9.5(@logtape/logtape@2.3.11)
       '@kokuin/token':
         specifier: 'catalog:'
-        version: 0.9.5(@logtape/logtape@2.3.11)
+        version: 0.9.6(@logtape/logtape@2.3.11)
       '@opentelemetry/api':
         specifier: 'catalog:'
         version: 1.10.0
@@ -2685,8 +2685,8 @@ packages:
     resolution: {integrity: sha512-NxAc6gIGoFGjrUyN8gcTs5/wOb4xFecEECs3TA5tCzlF2RA8kyV9aA3+Sa/O0ZjF14Gas7l3dLJrRn3tGbqT8Q==}
     hasBin: true
 
-  '@kokuin/capability@0.9.4':
-    resolution: {integrity: sha512-MgSInN57M8ZGFxcobCGJhXZAQwi1YjfZAga+wmGOKgs6YeLff2nWh59s2XYM/fLxob+a5VvzrPUTG7t8/khhTg==}
+  '@kokuin/capability@0.9.5':
+    resolution: {integrity: sha512-Uc85HvZ6gxekU85Gz/O6ibSFSdkvQ4YMrbNRis+uvipi9JULrlr+lklxj18CFZIki63a1VNMKqyuB7Fd5PueEA==}
 
   '@kokuin/controller@0.9.8':
     resolution: {integrity: sha512-xeZiJJviEfB/FYfuPr2lfZTMEGFABtgKpvqy1LItt+fiQxdA4XATlGtQuMJlF5VVO8V145D8WS5m7X0g20qhNQ==}
@@ -2760,8 +2760,8 @@ packages:
   '@kokuin/otel@0.9.0':
     resolution: {integrity: sha512-AF6dQ4jIoTh67P6sZoNZd91YCmNp5IKVIcHkuU9Q+5ugYQxitPU1NyGAQvGYfn/WQuLRKeIDrkGi3M0LywMOKg==}
 
-  '@kokuin/token@0.9.5':
-    resolution: {integrity: sha512-ho6itErWSlWNJCgczqtBLt0axobPiqOBGPaynlpnGwqDHDOn00XFbVie0rrD+BUmhiOqewvVTN2qFpd4vuTKow==}
+  '@kokuin/token@0.9.6':
+    resolution: {integrity: sha512-ee9ZlgsIQMaVeAoQZqYsTFyAmk36WTzqokpkeAORG4ctIkOZD/h4HoC0BpS3DSdvn7gXT2o5rVfNWo2zV/0VQQ==}
 
   '@leichtgewicht/ip-codec@2.0.5':
     resolution: {integrity: sha512-Vo+PSpZG2/fmgmiNzYK9qWRh8h/CHrwD0mo1h1DzL4yzHNSfWYujGTYsWGreD000gcgmZ7K4Ys6Tx9TxtsKdDw==}
@@ -2936,10 +2936,6 @@ packages:
 
   '@noble/curves@2.5.0':
     resolution: {integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==}
-    engines: {node: '>= 20.19.0'}
-
-  '@noble/curves@2.5.1':
-    resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/curves@2.5.2':
@@ -6038,6 +6034,9 @@ packages:
 
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
+
+  fast-deep-equal@3.1.5:
+    resolution: {integrity: sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ==}
 
   fast-fifo@1.3.2:
     resolution: {integrity: sha512-/d9sfos4yxzpwkDkuN7k2SqFKtYNmCTzgfEpz82x34IM9/zc8KGxQoXg1liNC/izpRM/MBdt44Nmx41ZWqk+FQ==}
@@ -12953,10 +12952,10 @@ snapshots:
       - vite
       - vite-plus
 
-  '@kokuin/capability@0.9.4(@logtape/logtape@2.3.11)':
+  '@kokuin/capability@0.9.5(@logtape/logtape@2.3.11)':
     dependencies:
       '@kokuin/crypto': 0.9.5
-      '@kokuin/token': 0.9.5(@logtape/logtape@2.3.11)
+      '@kokuin/token': 0.9.6(@logtape/logtape@2.3.11)
       '@noble/hashes': 2.5.1
       '@sozai/bytes': 0.1.0
       '@sozai/error': 0.1.1
@@ -12966,7 +12965,7 @@ snapshots:
   '@kokuin/controller@0.9.8(@logtape/logtape@2.3.11)':
     dependencies:
       '@kokuin/crypto': 0.9.5
-      '@kokuin/token': 0.9.5(@logtape/logtape@2.3.11)
+      '@kokuin/token': 0.9.6(@logtape/logtape@2.3.11)
       '@noble/curves': 2.5.2
       '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.8.1
@@ -13023,7 +13022,7 @@ snapshots:
 
   '@kokuin/crypto@0.9.5':
     dependencies:
-      '@noble/curves': 2.5.1
+      '@noble/curves': 2.5.2
       '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.8.0
       '@sozai/cache': 0.1.0
@@ -13033,7 +13032,7 @@ snapshots:
     dependencies:
       '@kokuin/crypto': 0.9.5
       '@kokuin/otel': 0.9.0(@logtape/logtape@2.3.11)
-      '@kokuin/token': 0.9.5(@logtape/logtape@2.3.11)
+      '@kokuin/token': 0.9.6(@logtape/logtape@2.3.11)
       '@sozai/codec': 0.5.1
       '@sozai/lock': 0.1.2
       '@sozai/log': 0.4.0(@logtape/logtape@2.3.11)
@@ -13049,7 +13048,7 @@ snapshots:
     transitivePeerDependencies:
       - '@logtape/logtape'
 
-  '@kokuin/token@0.9.5(@logtape/logtape@2.3.11)':
+  '@kokuin/token@0.9.6(@logtape/logtape@2.3.11)':
     dependencies:
       '@kokuin/crypto': 0.9.5
       '@kokuin/otel': 0.9.0(@logtape/logtape@2.3.11)
@@ -13234,10 +13233,6 @@ snapshots:
   '@noble/curves@2.5.0':
     dependencies:
       '@noble/hashes': 2.5.0
-
-  '@noble/curves@2.5.1':
-    dependencies:
-      '@noble/hashes': 2.5.1
 
   '@noble/curves@2.5.2':
     dependencies:
@@ -14973,7 +14968,7 @@ snapshots:
 
   ajv@8.20.0:
     dependencies:
-      fast-deep-equal: 3.1.3
+      fast-deep-equal: 3.1.5
       fast-uri: 3.1.9
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
@@ -16404,6 +16399,8 @@ snapshots:
   extend@3.0.2: {}
 
   fast-deep-equal@3.1.3: {}
+
+  fast-deep-equal@3.1.5: {}
 
   fast-fifo@1.3.2: {}
 

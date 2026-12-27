@@ -1,5 +1,11 @@
 # @enkaku/http-serve
 
+## 0.24.2
+
+### Patch Changes
+
+- HTTP servers advertise the SSE heartbeat interval when enabled. Clients expose the last receive time and advertised interval through `streamActivity`, including reads that carry only a heartbeat.
+
 ## 0.24.1
 
 ### Patch Changes

@@ -98,6 +98,10 @@
     - client-reply-ids
     - input-checks
     - local-client-errors
+"@enkaku/client@0.24.3":
+  dir: packages/client
+  intents:
+    - stream-activity
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -169,6 +173,10 @@
     - http-fetch-error-status
     - http-fetch-reply-failures
     - input-checks
+"@enkaku/http-fetch@0.24.3":
+  dir: packages/http-fetch
+  intents:
+    - stream-activity
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -229,6 +237,10 @@
   dir: packages/http-serve
   intents:
     - unhandled-failures
+"@enkaku/http-serve@0.24.2":
+  dir: packages/http-serve
+  intents:
+    - stream-activity
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -530,3 +542,7 @@
   dir: packages/transport
   intents:
     - unhandled-failures
+"@enkaku/transport@0.24.2":
+  dir: packages/transport
+  intents:
+    - stream-activity
