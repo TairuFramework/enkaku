@@ -11,12 +11,19 @@ import { ServerErrors } from './error-registry.js'
 
 export type AccessDecision = { verifyDelegation: () => Promise<boolean> }
 
-function createAccessDecision(
-  serverID: string,
-  payload: ProcedureAccessPayload,
-  options?: DelegationChainOptions,
+type CreateAccessDecisionParams = {
+  serverID: string
+  payload: ProcedureAccessPayload
+  options?: DelegationChainOptions
+  verified?: boolean
+}
+
+function createAccessDecision({
+  serverID,
+  payload,
+  options,
   verified = false,
-): AccessDecision {
+}: CreateAccessDecisionParams): AccessDecision {
   let verification: Promise<boolean> | undefined = verified ? Promise.resolve(true) : undefined
   const verify = async (): Promise<boolean> => {
     if (payload.sub == null || normalizeDID(payload.sub) === normalizeDID(payload.iss)) return false
@@ -90,22 +97,36 @@ export function resolveEncryptionPolicy(
   return globalPolicy
 }
 
-export async function checkProcedureAccess(
-  serverID: string,
-  rules: AccessRules,
-  token: SignedToken<ProcedureAccessPayload>,
-  options?: DelegationChainOptions,
-): Promise<AccessDecision> {
-  const decision = createAccessDecision(serverID, token.payload, options)
-  return evaluateProcedureAccess(serverID, rules, token, decision)
+export type CheckProcedureAccessParams = {
+  serverID: string
+  rules: AccessRules
+  token: SignedToken<ProcedureAccessPayload>
+  options?: DelegationChainOptions
 }
 
-async function evaluateProcedureAccess(
-  serverID: string,
-  rules: AccessRules,
-  token: SignedToken<ProcedureAccessPayload>,
-  decision: AccessDecision,
-): Promise<AccessDecision> {
+export async function checkProcedureAccess({
+  serverID,
+  rules,
+  token,
+  options,
+}: CheckProcedureAccessParams): Promise<AccessDecision> {
+  const decision = createAccessDecision({ serverID, payload: token.payload, options })
+  return evaluateProcedureAccess({ serverID, rules, token, decision })
+}
+
+type EvaluateProcedureAccessParams = {
+  serverID: string
+  rules: AccessRules
+  token: SignedToken<ProcedureAccessPayload>
+  decision: AccessDecision
+}
+
+async function evaluateProcedureAccess({
+  serverID,
+  rules,
+  token,
+  decision,
+}: EvaluateProcedureAccessParams): Promise<AccessDecision> {
   const { verifyDelegation } = decision
   const payload = token.payload
   if (payload.prc == null) {
@@ -149,19 +170,26 @@ async function evaluateProcedureAccess(
   throw new Error('Access denied')
 }
 
-export async function checkClientToken(
-  serverID: string,
-  rules: AccessRules,
-  token: SignedToken,
-  options?: DelegationChainOptions,
-): Promise<AccessDecision> {
+export type CheckClientTokenParams = {
+  serverID: string
+  rules: AccessRules
+  token: SignedToken
+  options?: DelegationChainOptions
+}
+
+export async function checkClientToken({
+  serverID,
+  rules,
+  token,
+  options,
+}: CheckClientTokenParams): Promise<AccessDecision> {
   const payload = token.payload
   const procedure = (payload as ProcedureAccessPayload).prc
   if (procedure == null) {
     throw new Error('No procedure to check')
   }
 
-  const decision = createAccessDecision(serverID, payload, options)
+  const decision = createAccessDecision({ serverID, payload, options })
   const normalizedServerID = normalizeDID(serverID)
 
   if (normalizeDID(payload.iss) === normalizedServerID) {
@@ -180,16 +208,16 @@ export async function checkClientToken(
       permission: { act: procedure, res: serverID },
       payload,
     })
-    return createAccessDecision(serverID, payload, options, true)
+    return createAccessDecision({ serverID, payload, options, verified: true })
   }
 
   if (payload.aud == null || normalizeDID(payload.aud) !== normalizedServerID) {
     throw ServerErrors.create('INVALID_AUDIENCE', { message: 'Invalid audience' })
   }
-  return evaluateProcedureAccess(
+  return evaluateProcedureAccess({
     serverID,
     rules,
-    token as SignedToken<ProcedureAccessPayload>,
+    token: token as SignedToken<ProcedureAccessPayload>,
     decision,
-  )
+  })
 }

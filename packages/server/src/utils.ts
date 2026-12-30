@@ -13,12 +13,19 @@ import type {
   ServerEmitter,
 } from './types.js'
 
-export function emitHandlerError(
-  events: ServerEmitter,
-  category: HandlerErrorCategory,
-  error: CodedError,
-  payload: { typ: string } & Record<string, unknown>,
-): void {
+export type EmitHandlerErrorParams = {
+  events: ServerEmitter
+  category: HandlerErrorCategory
+  error: CodedError
+  payload: { typ: string } & Record<string, unknown>
+}
+
+export function emitHandlerError({
+  events,
+  category,
+  error,
+  payload,
+}: EmitHandlerErrorParams): void {
   events.fire('handlerError', {
     error,
     payload,
@@ -198,7 +205,7 @@ export async function executeHandler<Protocol extends ProtocolDefinition>(
         },
       )
     }
-    emitHandlerError(context.events, 'handler', error, payload)
+    emitHandlerError({ events: context.events, category: 'handler', error, payload })
   } finally {
     try {
       if (controller?.clientAborted === true && controller.signal.reason !== 'Close') {

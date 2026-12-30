@@ -74,6 +74,6 @@ export function handleEvent<
       })
     }
 
-    emitHandlerError(ctx.events, 'handler', error, msg.payload)
+    emitHandlerError({ events: ctx.events, category: 'handler', error, payload: msg.payload })
   })
 }
