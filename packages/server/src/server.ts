@@ -48,18 +48,10 @@ import {
 } from '@sozai/schema'
 
 import type { AccessDecision, AccessRules, EncryptionPolicy } from './access-control.js'
-import {
-  checkClientToken,
-  InvalidAudienceError,
-  resolveEncryptionPolicy,
-} from './access-control.js'
-import {
-  type CallOpener,
-  ExpiredMessageTokenError,
-  verifyCallMessage,
-  verifyMessageToken,
-} from './call-message.js'
+import { checkClientToken, resolveEncryptionPolicy } from './access-control.js'
+import { type CallOpener, verifyCallMessage, verifyMessageToken } from './call-message.js'
 import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
+import { ServerErrors } from './error-registry.js'
 import { ServerEventEmitter } from './events.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
 import { type EventMessageOf, handleEvent } from './handlers/event.js'
@@ -350,7 +342,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   type LaterPayload = AbortCallPayload | SendCallPayload<string, unknown>
 
-  function expiredTokenError(error: ExpiredMessageTokenError): HandlerError {
+  function expiredTokenError(error: Error): HandlerError {
     return new HandlerError(
       EnkakuErrors.params('TOKEN_EXPIRED', { message: error.message, cause: error.cause }),
     )
@@ -379,9 +371,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
     } catch (cause) {
       if (disposer.signal.aborted) return
+      const expired = EnkakuErrors.match(cause, 'TOKEN_EXPIRED')
       const error =
-        cause instanceof ExpiredMessageTokenError
-          ? expiredTokenError(cause)
+        expired != null
+          ? expiredTokenError(expired)
           : new HandlerError(
               EnkakuErrors.params('ACCESS_DENIED', {
                 cause,
@@ -1134,8 +1127,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               methods: params.methods,
             })
           } catch (cause) {
-            if (cause instanceof ExpiredMessageTokenError) {
-              expiry = expiredTokenError(cause)
+            const expired = EnkakuErrors.match(cause, 'TOKEN_EXPIRED')
+            if (expired != null) {
+              expiry = expiredTokenError(expired)
               throw cause
             }
 
@@ -1215,8 +1209,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             new HandlerError(
               EnkakuErrors.params('ACCESS_DENIED', {
                 cause,
-                message:
-                  cause instanceof InvalidAudienceError ? 'Invalid audience' : 'Access denied',
+                message: ServerErrors.match(cause, 'INVALID_AUDIENCE')
+                  ? 'Invalid audience'
+                  : 'Access denied',
               }),
             )
           recordSpanError(span, error, redacted)

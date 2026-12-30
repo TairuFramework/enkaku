@@ -7,6 +7,8 @@ import {
 } from '@kokuin/capability'
 import { normalizeDID, type SignedToken, TokenErrors } from '@kokuin/token'
 
+import { ServerErrors } from './error-registry.js'
+
 export type AccessDecision = { verifyDelegation: () => Promise<boolean> }
 
 function createAccessDecision(
@@ -147,12 +149,6 @@ async function evaluateProcedureAccess(
   throw new Error('Access denied')
 }
 
-export class InvalidAudienceError extends Error {
-  constructor() {
-    super('Invalid audience')
-  }
-}
-
 export async function checkClientToken(
   serverID: string,
   rules: AccessRules,
@@ -170,7 +166,7 @@ export async function checkClientToken(
 
   if (normalizeDID(payload.iss) === normalizedServerID) {
     if (payload.aud != null && normalizeDID(payload.aud) !== normalizedServerID) {
-      throw new InvalidAudienceError()
+      throw ServerErrors.create('INVALID_AUDIENCE', { message: 'Invalid audience' })
     }
     if (payload.exp != null) {
       assertNonExpired({ payload, atTime: options?.atTime })
@@ -188,7 +184,7 @@ export async function checkClientToken(
   }
 
   if (payload.aud == null || normalizeDID(payload.aud) !== normalizedServerID) {
-    throw new InvalidAudienceError()
+    throw ServerErrors.create('INVALID_AUDIENCE', { message: 'Invalid audience' })
   }
   return evaluateProcedureAccess(
     serverID,
