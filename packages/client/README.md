@@ -61,6 +61,7 @@ Any other reply fires `lateReply` with `rid: '(invalid)'`, `procedure: null` and
 `Client` accepts `verifyReply: boolean | ((procedure: string) => boolean)`, disabled by default.
 It requires a configured `serverID` and an already resolved signing identity satisfying `isSigningIdentity(identity)` from `@kokuin/token`.
 Missing configuration, an unsigned identity, or a promised identity causes a synchronous constructor error, even with a predicate.
+A `serverID` in the `did:peer:4` long form that cannot be decoded or is not canonical throws `EK02 INVALID_SERVER_ID`, also exported in `ClientErrors`.
 Resolve promised identities before constructing the client.
 `serverID` alone only sets the audience of outgoing signed requests. It does not authenticate replies.
 Pass `crypto` to verify replies with another `@kokuin/crypto` provider, such as `@kokuin/crypto-napi`. The default is strict noble.

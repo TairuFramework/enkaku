@@ -101,6 +101,7 @@ These errors contain no text from the response.
 
 An event message has no request ID. An unusable response to it errors the readable, and a reply with a request ID is ignored.
 A broken event on the shared SSE session, which includes one without a message payload or a string request ID, or an unreadable response when opening that session, also errors the readable.
+For a broken event, that error is `EK09 HTTP_RESPONSE_UNREADABLE` with the parsing failure as its `cause`.
 
 ## Response limits
 

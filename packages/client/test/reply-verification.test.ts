@@ -283,22 +283,42 @@ describe('reply authentication', () => {
     await observed
   })
 
-  test('rejects non-canonical configured peer4 documents', async () => {
+  test('refuses a non-canonical configured peer4 document at construction', async () => {
     const identity = await peerIdentity()
     const document = decodeMultibase(identity.longForm.slice(identity.id.length + 1))
     const encodedDocument = encodeMultibase(new Uint8Array([...document, 32]))
     const hash = encodeMultibase(multihashSHA256(new TextEncoder().encode(encodedDocument)))
     const serverID = `did:peer:4${hash}:${encodedDocument}`
     expect(decodePeer4({ longForm: serverID }).doc).toEqual(identity.doc)
-    const fixture = setup({ signer: identity, serverID })
-    const call = fixture.client.request('echo')
-    const rejected = expect(call).rejects.toMatchObject({
-      reason: 'REPLY_INVALID_SIGNATURE',
-      cause: { message: 'Non-canonical did:peer:4 long form' },
-    })
-    await fixture.write(await fixture.signed(await fixture.read()))
-    await rejected
-    expect(fixture.client.verifiedServerID).toBeUndefined()
+    expect(() => setup({ signer: identity, serverID })).toThrow(
+      expect.objectContaining({
+        code: 'EK02',
+        reason: 'INVALID_SERVER_ID',
+        cause: expect.objectContaining({ message: 'Non-canonical did:peer:4 long form' }),
+      }),
+    )
+  })
+
+  test('refuses a damaged long form serverID for a procedure selector', async () => {
+    const identity = await peerIdentity()
+    const serverID = identity.longForm.slice(0, -1)
+    expect(() => setup({ serverID, verifyReply: (procedure) => procedure === 'echo' })).toThrow(
+      expect.objectContaining({ code: 'EK02', reason: 'INVALID_SERVER_ID' }),
+    )
+    expect(() => setup({ serverID, verifyReply: false })).not.toThrow()
+  })
+
+  test('accepts short forms, long forms and other DID methods as serverID', async () => {
+    const identity = await peerIdentity()
+    for (const serverID of [
+      identity.id,
+      identity.longForm,
+      randomIdentity().id,
+      'did:kokuin:controller',
+      'did:example:server',
+    ]) {
+      expect(() => setup({ serverID })).not.toThrow()
+    }
   })
 
   test.each([

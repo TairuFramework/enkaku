@@ -23,4 +23,5 @@ export {
   type ServerAuthenticationErrorParams,
   type ServerAuthenticationReason,
 } from './error.js'
+export { ClientErrors } from './error-registry.js'
 export type { ClientEmitter, ClientEvents, ClientRequestStatus } from './events.js'

@@ -44,8 +44,6 @@ const HEADERS = { accept: 'application/json', 'content-type': 'application/json'
 
 export type FetchFunction = typeof globalThis.fetch
 
-class ResponseParsingError extends Error {}
-
 const PEER_RESET_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'])
 
 function isPeerReset(error: unknown): boolean {
@@ -293,7 +291,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         try {
           controller.enqueue(decodeEvent(event.data) as AnyServerMessageOf<Protocol>)
         } catch (cause) {
-          throw new ResponseParsingError('Failed to parse response', { cause })
+          throw HTTPTransportErrors.create('HTTP_RESPONSE_UNREADABLE', {
+            message: 'Failed to parse response',
+            cause,
+          })
         }
       },
       onError: (error) => {
@@ -335,11 +336,10 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         }
       } catch (cause) {
         handleSSEDisconnect(
-          cause instanceof ResponseLimitError ||
-            cause instanceof ResponseDecodingError ||
-            cause instanceof ResponseParsingError
+          cause instanceof ResponseLimitError || cause instanceof ResponseDecodingError
             ? cause
-            : new Error('SSE session disconnected', { cause }),
+            : (HTTPTransportErrors.match(cause, 'HTTP_RESPONSE_UNREADABLE') ??
+                new Error('SSE session disconnected', { cause })),
         )
       } finally {
         activity = undefined

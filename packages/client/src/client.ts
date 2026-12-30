@@ -47,6 +47,7 @@ import { writeTo } from '@sozai/stream'
 
 import { connectionFailure, toConnectionError } from './connection-error.js'
 import { ConnectionError, RequestError, RequestTimeoutError } from './error.js'
+import { ClientErrors } from './error-registry.js'
 import type { ClientEmitter, ClientEvents } from './events.js'
 import {
   checkReply,
@@ -491,7 +492,12 @@ export class Client<
       }
       try {
         this.#serverDocument = peerDocument(params.serverID)
-      } catch {}
+      } catch (cause) {
+        throw ClientErrors.create('INVALID_SERVER_ID', {
+          message: 'Reply verification requires a valid serverID',
+          cause,
+        })
+      }
     }
     this.#runtime = params.runtime ?? createRuntime()
     const { createMessage, resign } = getCreateMessage<Protocol>({
