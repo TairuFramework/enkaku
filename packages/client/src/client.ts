@@ -394,6 +394,20 @@ type AssertAvailableIDParams = {
   verifyReply: boolean
 }
 
+type NotifyAbortParams = {
+  rid: string
+  reason: unknown
+  header?: AnyHeader
+  owner?: AnyClientController
+}
+
+type EndSpanOnResultParams = {
+  span: Span
+  controller: AnyClientController
+  meta: { rid: string; procedure: string }
+  providedSignal?: AbortSignal
+}
+
 type WriteParams<Protocol extends ProtocolDefinition> = {
   payload: AnyClientPayloadOf<Protocol>
   header?: AnyHeader
@@ -605,12 +619,7 @@ export class Client<
     this.#pruneTombstones(at)
   }
 
-  #endSpanOnResult(
-    span: Span,
-    controller: AnyClientController,
-    meta: { rid: string; procedure: string },
-    providedSignal?: AbortSignal,
-  ): void {
+  #endSpanOnResult({ span, controller, meta, providedSignal }: EndSpanOnResultParams): void {
     controller.result.then(
       () => {
         this.#recordTerminal(meta, 'completed')
@@ -918,7 +927,12 @@ export class Client<
     }
     if ('receive' in controller && controller.abortSignal == null) {
       if (typ === 'receive') {
-        this.#notifyAbort(rid, error.reason, controller.header, controller)
+        this.#notifyAbort({
+          rid,
+          reason: error.reason,
+          header: controller.header,
+          owner: controller,
+        })
       }
       controller.fail?.(error)
     }
@@ -1115,12 +1129,7 @@ export class Client<
     return { done }
   }
 
-  #notifyAbort(
-    rid: string,
-    reason: unknown,
-    header?: AnyHeader,
-    owner?: AnyClientController,
-  ): void {
+  #notifyAbort({ rid, reason, header, owner }: NotifyAbortParams): void {
     void (async () => {
       try {
         await this.#write({
@@ -1164,7 +1173,7 @@ export class Client<
         rid,
         reason,
       })
-      this.#notifyAbort(rid, reason, controller.header, controller)
+      this.#notifyAbort({ rid, reason, header: controller.header, owner: controller })
       if (
         this.#abortCleanupTimeout === 0 ||
         signal.reason instanceof RequestTimeoutError ||
@@ -1208,17 +1217,17 @@ export class Client<
       : [config: { data: T['Data']; header?: AnyHeader }]
   ): Promise<void> {
     const config = args[0] ?? {}
-    return withSpan(
-      this.#tracer,
-      EnkakuSpanNames.CLIENT_CALL,
-      {
+    return withSpan({
+      tracer: this.#tracer,
+      name: EnkakuSpanNames.CLIENT_CALL,
+      options: {
         attributes: {
           [AttributeKeys.RPC_SYSTEM]: 'enkaku',
           [AttributeKeys.RPC_PROCEDURE]: procedure,
           [AttributeKeys.RPC_TYPE]: 'event',
         },
       },
-      async () => {
+      fn: async () => {
         const data = config.data
         const payload = data
           ? { typ: 'event', prc: procedure, data }
@@ -1249,7 +1258,7 @@ export class Client<
           this.#pendingEvents.delete(fail)
         }
       },
-    )
+    })
   }
 
   request<
@@ -1320,7 +1329,7 @@ export class Client<
       }),
     )
 
-    this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
+    this.#endSpanOnResult({ span, controller, meta: { rid, procedure }, providedSignal })
 
     const signal = this.#handleSignal(rid, controller, providedSignal)
 
@@ -1456,7 +1465,7 @@ export class Client<
       }),
     )
 
-    this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
+    this.#endSpanOnResult({ span, controller, meta: { rid, procedure }, providedSignal })
 
     const signal = this.#handleSignal(rid, controller, providedSignal)
 
@@ -1587,7 +1596,7 @@ export class Client<
       }),
     )
 
-    this.#endSpanOnResult(span, controller, { rid, procedure }, providedSignal)
+    this.#endSpanOnResult({ span, controller, meta: { rid, procedure }, providedSignal })
 
     const signal = this.#handleSignal(rid, controller, providedSignal)
 
