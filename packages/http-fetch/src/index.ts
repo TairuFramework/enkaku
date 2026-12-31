@@ -352,11 +352,11 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
   }
 
   function connectSSESession(msg: AnyClientMessageOf<Protocol>): Promise<string> {
-    return withSpan(
+    return withSpan({
       tracer,
-      EnkakuSpanNames.TRANSPORT_HTTP_SSE_CONNECT,
-      { attributes: { [EnkakuAttributeKeys.TRANSPORT_TYPE]: 'http-sse' } },
-      async (span) => {
+      name: EnkakuSpanNames.TRANSPORT_HTTP_SSE_CONNECT,
+      options: { attributes: { [EnkakuAttributeKeys.TRANSPORT_TYPE]: 'http-sse' } },
+      fn: async (span) => {
         const headers: Record<string, string> = {
           accept: 'text/event-stream',
           'content-type': 'application/json',
@@ -380,7 +380,7 @@ export function createTransportStream<Protocol extends ProtocolDefinition>(
         consumeSSEStream(res)
         return sessionID
       },
-    )
+    })
   }
 
   function getSessionID(): string | Promise<string> {

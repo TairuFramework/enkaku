@@ -29,6 +29,13 @@ export type ReactClientParams<
   client: Client<P, Definitions>
 }
 
+type ExecuteParams<Call extends RequestCall<unknown>> = {
+  procedure: string
+  cacheID?: string
+  param?: unknown
+  executeCall: () => Call
+}
+
 export class ReactClient<
   P extends ProtocolDefinition = ProtocolDefinition,
   Definitions extends ClientDefinitionsType<P> = ClientDefinitionsType<P>,
@@ -51,12 +58,12 @@ export class ReactClient<
     await this.#client.sendEvent(procedure, ...args)
   }
 
-  #execute<Call extends RequestCall<unknown>>(
-    procedure: string,
-    cacheID: string | undefined,
-    param: unknown | undefined,
-    executeCall: () => Call,
-  ): ReferencedCall<Call> {
+  #execute<Call extends RequestCall<unknown>>({
+    procedure,
+    cacheID,
+    param,
+    executeCall,
+  }: ExecuteParams<Call>): ReferencedCall<Call> {
     if (cacheID == null) {
       const call = executeCall()
       return [call, () => call.abort()]
@@ -101,8 +108,11 @@ export class ReactClient<
       : [config: { cacheID?: string; id?: string; param: T['Param']; signal?: AbortSignal }]
   ): ReferencedCall<RequestCall<T['Result']>> {
     const config = args[0] ?? {}
-    return this.#execute(procedure, config.cacheID, config.param, () => {
-      return this.#client.request(procedure, ...args)
+    return this.#execute({
+      procedure,
+      cacheID: config.cacheID,
+      param: config.param,
+      executeCall: () => this.#client.request(procedure, ...args),
     })
   }
 
@@ -116,8 +126,11 @@ export class ReactClient<
       : [config: { cacheID?: string; id?: string; param: T['Param']; signal?: AbortSignal }]
   ): ReferencedCall<StreamCall<T['Receive'], T['Result']>> {
     const config = args[0] ?? {}
-    return this.#execute(procedure, config.cacheID, config.param, () => {
-      return this.#client.createStream(procedure, ...args)
+    return this.#execute({
+      procedure,
+      cacheID: config.cacheID,
+      param: config.param,
+      executeCall: () => this.#client.createStream(procedure, ...args),
     })
   }
 
@@ -131,8 +144,11 @@ export class ReactClient<
       : [config: { cacheID?: string; id?: string; param: T['Param']; signal?: AbortSignal }]
   ): ReferencedCall<ChannelCall<T['Receive'], T['Send'], T['Result']>> {
     const config = args[0] ?? {}
-    return this.#execute(procedure, config.cacheID, config.param, () => {
-      return this.#client.createChannel(procedure, ...args)
+    return this.#execute({
+      procedure,
+      cacheID: config.cacheID,
+      param: config.param,
+      executeCall: () => this.#client.createChannel(procedure, ...args),
     })
   }
 }

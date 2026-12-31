@@ -21,16 +21,16 @@ export async function connectSocket(
   options: ConnectSocketOptions = {},
 ): Promise<Socket> {
   const { timeoutMs = DEFAULT_CONNECT_TIMEOUT_MS, signal } = options
-  return withSpan(
+  return withSpan({
     tracer,
-    EnkakuSpanNames.TRANSPORT_SOCKET_CONNECT,
-    {
+    name: EnkakuSpanNames.TRANSPORT_SOCKET_CONNECT,
+    options: {
       attributes: {
         [EnkakuAttributeKeys.TRANSPORT_TYPE]: 'socket',
         [AttributeKeys.NET_PEER_NAME]: path,
       },
     },
-    async () => {
+    fn: async () => {
       signal?.throwIfAborted()
       const socket = createConnection(path)
       return new Promise<Socket>((resolve, reject) => {
@@ -74,7 +74,7 @@ export async function connectSocket(
         }
       })
     },
-  )
+  })
 }
 
 const DEFAULT_HIGH_WATER_MARK = 1_048_576
