@@ -159,6 +159,8 @@ test('malformed SSE frames cancel the reader and let the next stream reconnect',
   try {
     await stream.send(message)
     const rejected = expect(reader.read()).rejects.toMatchObject({
+      code: 'EK09',
+      data: { reason: 'HTTP_RESPONSE_UNREADABLE' },
       message: 'Failed to parse response',
       cause: expect.any(Error),
     })

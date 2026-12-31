@@ -21,13 +21,13 @@ describe('access control: predicate variant', () => {
     const predicate = vi.fn(({ payload }: AllowContext) => payload.iss === clientSigner.id)
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: predicate },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
 
     expect(predicate).toHaveBeenCalledTimes(1)
@@ -44,13 +44,13 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: () => false },
         },
         token,
-      ),
+      }),
     ).rejects.toThrow('Access denied')
   })
 
@@ -65,9 +65,9 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': {
             allow: () => {
               throw new Error('predicate boom')
@@ -75,7 +75,7 @@ describe('access control: predicate variant', () => {
           },
         },
         token,
-      ),
+      }),
     ).rejects.toThrow('predicate boom')
   })
 
@@ -90,9 +90,9 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': {
             allow: async () => {
               throw new Error('predicate async boom')
@@ -100,7 +100,7 @@ describe('access control: predicate variant', () => {
           },
         },
         token,
-      ),
+      }),
     ).rejects.toThrow('predicate async boom')
   })
 
@@ -116,13 +116,13 @@ describe('access control: predicate variant', () => {
 
     const predicate = vi.fn<(ctx: AllowContext) => boolean>(() => true)
 
-    await checkClientToken(
-      serverSigner.id,
-      {
+    await checkClientToken({
+      serverID: serverSigner.id,
+      rules: {
         'enkaku:graph/*': { allow: predicate },
       },
       token,
-    )
+    })
 
     expect(predicate).toHaveBeenCalledTimes(1)
     const ctx = predicate.mock.calls[0]?.[0]
@@ -146,13 +146,13 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: () => true },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
   })
 
@@ -167,13 +167,13 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: async () => true },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
   })
 
@@ -210,13 +210,13 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/*': { allow: predicate },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
   })
 
@@ -235,13 +235,13 @@ describe('access control: predicate variant', () => {
     })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: predicate },
         },
         token,
-      ),
+      }),
     ).rejects.toThrow('Access denied')
   })
 
@@ -266,23 +266,23 @@ describe('access control: predicate variant', () => {
     }
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: predicate },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/test': { allow: allowList },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
   })
 
@@ -301,15 +301,15 @@ describe('access control: predicate variant', () => {
     const third = vi.fn(() => true)
 
     await expect(
-      checkClientToken(
-        serverSigner.id,
-        {
+      checkClientToken({
+        serverID: serverSigner.id,
+        rules: {
           'enkaku:graph/*': { allow: first },
           'enkaku:graph/test': { allow: second },
           '*': { allow: third },
         },
         token,
-      ),
+      }),
     ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
 
     expect(first).toHaveBeenCalledTimes(1)

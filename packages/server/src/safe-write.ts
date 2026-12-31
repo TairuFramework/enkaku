@@ -1,4 +1,4 @@
-import type { ProtocolDefinition, ServerTransportOf } from '@enkaku/protocol'
+import type { AnyServerMessageOf, ProtocolDefinition, ServerTransportOf } from '@enkaku/protocol'
 import { createUnsignedToken, type SigningIdentity } from '@kokuin/token'
 import { isBenignTeardownError } from '@sozai/async'
 
@@ -39,7 +39,7 @@ export async function safeWrite<Protocol extends ProtocolDefinition>(
       const { data: _data, ...outgoing } = token
       message = outgoing
     }
-    await transport.write(message as never)
+    await transport.write(message as AnyServerMessageOf<Protocol>)
     return
   } catch (error) {
     const controller = rid != null ? ctx.controllers[rid] : undefined

@@ -1,3 +1,4 @@
+import { EnkakuErrors } from '@enkaku/protocol'
 import type { CryptoProvider } from '@kokuin/crypto'
 import {
   assertTimeClaimsValid,
@@ -22,8 +23,6 @@ type VerifyMessageTokenParams = {
   methods?: MethodRegistry
 }
 
-export class ExpiredMessageTokenError extends Error {}
-
 export async function verifyMessageToken(params: VerifyMessageTokenParams): Promise<VerifiedToken> {
   const verified = await verifyToken({
     ...params,
@@ -35,7 +34,7 @@ export async function verifyMessageToken(params: VerifyMessageTokenParams): Prom
     assertTimeClaimsValid({ payload: verified.payload })
   } catch (cause) {
     if (TokenErrors.is(cause, 'TOKEN_EXPIRED')) {
-      throw new ExpiredMessageTokenError('Token expired', { cause })
+      throw EnkakuErrors.create('TOKEN_EXPIRED', { message: 'Token expired', cause })
     }
 
     throw cause

@@ -48,18 +48,10 @@ import {
 } from '@sozai/schema'
 
 import type { AccessDecision, AccessRules, EncryptionPolicy } from './access-control.js'
-import {
-  checkClientToken,
-  InvalidAudienceError,
-  resolveEncryptionPolicy,
-} from './access-control.js'
-import {
-  type CallOpener,
-  ExpiredMessageTokenError,
-  verifyCallMessage,
-  verifyMessageToken,
-} from './call-message.js'
+import { checkClientToken, resolveEncryptionPolicy } from './access-control.js'
+import { type CallOpener, verifyCallMessage, verifyMessageToken } from './call-message.js'
 import { HandlerError, InvocationRejectedError, ReplySigningIdentityError } from './error.js'
+import { ServerErrors } from './error-registry.js'
 import { ServerEventEmitter } from './events.js'
 import { type ChannelMessageOf, handleChannel } from './handlers/channel.js'
 import { type EventMessageOf, handleEvent } from './handlers/event.js'
@@ -301,7 +293,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     )
     recordSpanError(span, error, isRedacted(context, payload.prc))
     span.end()
-    emitHandlerError(events, 'invocation', error, payload)
+    emitHandlerError({ events, category: 'invocation', error, payload })
   }
 
   type RawPayload = { prc?: unknown; rid?: unknown; typ?: unknown }
@@ -350,7 +342,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
 
   type LaterPayload = AbortCallPayload | SendCallPayload<string, unknown>
 
-  function expiredTokenError(error: ExpiredMessageTokenError): HandlerError {
+  function expiredTokenError(error: Error): HandlerError {
     return new HandlerError(
       EnkakuErrors.params('TOKEN_EXPIRED', { message: error.message, cause: error.cause }),
     )
@@ -379,9 +371,10 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       })
     } catch (cause) {
       if (disposer.signal.aborted) return
+      const expired = EnkakuErrors.match(cause, 'TOKEN_EXPIRED')
       const error =
-        cause instanceof ExpiredMessageTokenError
-          ? expiredTokenError(cause)
+        expired != null
+          ? expiredTokenError(expired)
           : new HandlerError(
               EnkakuErrors.params('ACCESS_DENIED', {
                 cause,
@@ -389,7 +382,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               }),
             )
       logger.debug('failed to authenticate {typ} for {rid}', { typ, rid })
-      emitHandlerError(events, 'auth', error, message.payload)
+      emitHandlerError({ events, category: 'auth', error, payload: message.payload })
       return
     }
     if (replay != null) {
@@ -407,7 +400,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (!result.ok) {
         const error = replayError(result)
         logger.debug('rejected message for {rid}', { rid })
-        emitHandlerError(events, 'auth', error, message.payload)
+        emitHandlerError({ events, category: 'auth', error, payload: message.payload })
         return
       }
     }
@@ -441,7 +434,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             }),
           )
           logger.debug('issuer mismatch for {typ} for {rid}', { typ: payload.typ, rid })
-          emitHandlerError(events, 'auth', error, payload)
+          emitHandlerError({ events, category: 'auth', error, payload })
           return
         }
         deliver(verified == null ? message : (verified as ClientMessage<P>))
@@ -693,7 +686,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (message.payload.typ !== 'event') {
         call?.refuse(error, reply)
       }
-      emitHandlerError(events, 'limit', error, message.payload)
+      emitHandlerError({ events, category: 'limit', error, payload: message.payload })
       return
     }
 
@@ -704,7 +697,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (message.payload.typ !== 'event') {
         call?.refuse(error, reply)
       }
-      emitHandlerError(events, 'limit', error, message.payload)
+      emitHandlerError({ events, category: 'limit', error, payload: message.payload })
       return
     }
 
@@ -732,7 +725,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (message.payload.typ !== 'event') {
         call?.refuse(error, reply)
       }
-      emitHandlerError(events, 'handler', error, message.payload)
+      emitHandlerError({ events, category: 'handler', error, payload: message.payload })
     } else {
       if (call != null) call.started = true
       running[rid] = returned
@@ -760,7 +753,12 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             delete running[rid]
             call?.finish()
           }
-          emitHandlerError(events, 'handler', HandlerError.from(err), message.payload)
+          emitHandlerError({
+            events,
+            category: 'handler',
+            error: HandlerError.from(err),
+            payload: message.payload,
+          })
         })
     }
   }
@@ -804,7 +802,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
     if (message.payload.typ !== 'event') {
       call?.refuse(error, reply)
     }
-    emitHandlerError(events, 'encryption', error, message.payload)
+    emitHandlerError({ events, category: 'encryption', error, payload: message.payload })
   }
 
   function getParentContext(message: ProcessMessageOf<Protocol>) {
@@ -960,7 +958,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
       if (payload.typ !== 'event') {
         call?.refuse(error, reply)
       }
-      emitHandlerError(events, 'invocation', error, payload)
+      emitHandlerError({ events, category: 'invocation', error, payload })
       return
     } finally {
       if (invocationControllers.get(rid) === controller) invocationControllers.delete(rid)
@@ -1134,8 +1132,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
               methods: params.methods,
             })
           } catch (cause) {
-            if (cause instanceof ExpiredMessageTokenError) {
-              expiry = expiredTokenError(cause)
+            const expired = EnkakuErrors.match(cause, 'TOKEN_EXPIRED')
+            if (expired != null) {
+              expiry = expiredTokenError(expired)
               throw cause
             }
 
@@ -1181,18 +1180,18 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             if (call != null) call.reply = reply
           }
           authenticated?.(opener)
-          decision = await checkClientToken(
-            params.serverID,
-            params.access,
-            message as unknown as SignedToken,
-            {
+          decision = await checkClientToken({
+            serverID: params.serverID,
+            rules: params.access,
+            token: message as unknown as SignedToken,
+            options: {
               verifyToken: params.verifyToken,
               cache: params.cache,
               crypto: params.crypto,
               resolver: params.resolver,
               methods: params.methods,
             },
-          )
+          })
           const did = (message as unknown as SignedToken).payload.iss
           if (did != null) {
             span.setAttribute(EnkakuAttributeKeys.AUTH_DID, did)
@@ -1215,8 +1214,9 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             new HandlerError(
               EnkakuErrors.params('ACCESS_DENIED', {
                 cause,
-                message:
-                  cause instanceof InvalidAudienceError ? 'Invalid audience' : 'Access denied',
+                message: ServerErrors.match(cause, 'INVALID_AUDIENCE')
+                  ? 'Invalid audience'
+                  : 'Access denied',
               }),
             )
           recordSpanError(span, error, redacted)
@@ -1225,7 +1225,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
           if (message.payload.typ !== 'event') {
             call?.refuse(error, reply)
           }
-          emitHandlerError(events, 'auth', error, message.payload)
+          emitHandlerError({ events, category: 'auth', error, payload: message.payload })
           return
         }
 
@@ -1262,7 +1262,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
             if (message.payload.typ !== 'event') {
               call?.refuse(error, reply)
             }
-            emitHandlerError(events, 'auth', error, message.payload)
+            emitHandlerError({ events, category: 'auth', error, payload: message.payload })
             return
           }
         }
@@ -1404,7 +1404,7 @@ async function handleMessages<Protocol extends ProtocolDefinition>(
         const error = new HandlerError(
           EnkakuErrors.params('MESSAGE_TOO_LARGE', { message: 'Message exceeds maximum size' }),
         )
-        emitHandlerError(events, 'limit', error, msg.payload)
+        emitHandlerError({ events, category: 'limit', error, payload: msg.payload })
         return Promise.resolve(refuseFrame({ message: value, raw: msg.payload, error, call }))
       }
       switch (msg.payload.typ) {

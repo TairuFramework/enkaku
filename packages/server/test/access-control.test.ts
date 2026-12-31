@@ -17,7 +17,7 @@ describe('access control', () => {
     test('server signer can access all procedures', async () => {
       const signer = randomIdentity()
       const token = await signer.signToken({ payload: { prc: 'enkaku:test/test' } as Payload })
-      await expect(checkClientToken(signer.id, {}, token)).resolves.toEqual({
+      await expect(checkClientToken({ serverID: signer.id, rules: {}, token })).resolves.toEqual({
         verifyDelegation: expect.any(Function),
       })
     })
@@ -48,7 +48,9 @@ describe('access control', () => {
           cap: stringifyToken(delegation),
         } as unknown as Payload,
       })
-      await expect(checkClientToken(serverSigner.id, {}, token)).resolves.toEqual({
+      await expect(
+        checkClientToken({ serverID: serverSigner.id, rules: {}, token }),
+      ).resolves.toEqual({
         verifyDelegation: expect.any(Function),
       })
     })
@@ -62,7 +64,7 @@ describe('access control', () => {
         } as unknown as Payload,
       })
       await expect(async () => {
-        await checkClientToken(signer.id, {}, token)
+        await checkClientToken({ serverID: signer.id, rules: {}, token })
       }).rejects.toThrow('Invalid audience')
     })
 
@@ -75,7 +77,7 @@ describe('access control', () => {
         } as unknown as Payload,
       })
       await expect(async () => {
-        await checkClientToken(signer.id, {}, token)
+        await checkClientToken({ serverID: signer.id, rules: {}, token })
       }).rejects.toThrow('Invalid token: expired')
     })
   })
@@ -91,7 +93,11 @@ describe('access control', () => {
         } as unknown as Payload,
       })
       await expect(
-        checkClientToken(serverSigner.id, { 'enkaku:graph/test': { allow: true } }, token),
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': { allow: true } },
+          token,
+        }),
       ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
     })
   })
@@ -108,7 +114,11 @@ describe('access control', () => {
       })
       const config: AccessRule = { allow: true, encryption: 'required' }
       await expect(
-        checkClientToken(serverSigner.id, { 'enkaku:graph/test': config }, token),
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': config },
+          token,
+        }),
       ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
     })
 
@@ -126,7 +136,11 @@ describe('access control', () => {
         encryption: 'required',
       }
       await expect(
-        checkClientToken(serverSigner.id, { 'enkaku:graph/test': config }, token),
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': config },
+          token,
+        }),
       ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
     })
   })
@@ -142,11 +156,11 @@ describe('access control', () => {
         } as unknown as Payload,
       })
       await expect(
-        checkClientToken(
-          serverSigner.id,
-          { 'enkaku:graph/test': { allow: [clientSigner.id] } },
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': { allow: [clientSigner.id] } },
           token,
-        ),
+        }),
       ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
     })
 
@@ -178,11 +192,11 @@ describe('access control', () => {
         } as unknown as Payload,
       })
       await expect(
-        checkClientToken(
-          serverSigner.id,
-          { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
           token,
-        ),
+        }),
       ).resolves.toEqual({ verifyDelegation: expect.any(Function) })
     })
   })
@@ -219,12 +233,12 @@ describe('access control', () => {
 
       const verifyToken = vi.fn()
 
-      await checkClientToken(
-        serverSigner.id,
-        { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
+      await checkClientToken({
+        serverID: serverSigner.id,
+        rules: { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
         token,
-        { verifyToken },
-      )
+        options: { verifyToken },
+      })
 
       expect(verifyToken).toHaveBeenCalledTimes(1)
     })
@@ -263,12 +277,12 @@ describe('access control', () => {
       })
 
       await expect(
-        checkClientToken(
-          serverSigner.id,
-          { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
+        checkClientToken({
+          serverID: serverSigner.id,
+          rules: { 'enkaku:graph/test': { allow: [delegationSigner.id] } },
           token,
-          { verifyToken },
-        ),
+          options: { verifyToken },
+        }),
       ).rejects.toThrow('Token revoked')
     })
   })
@@ -292,12 +306,12 @@ describe('delegation decisions', () => {
     const token = await client.signToken({
       payload: { prc: 'ping', aud: serverID, sub: subject.id, cap: stringifyToken(cap) },
     })
-    const decision = await checkClientToken(
+    const decision = await checkClientToken({
       serverID,
-      { ping: { allow: async ({ verifyDelegation }) => !(await verifyDelegation()) } },
+      rules: { ping: { allow: async ({ verifyDelegation }) => !(await verifyDelegation()) } },
       token,
       options,
-    )
+    })
 
     return decision.verifyDelegation()
   }
