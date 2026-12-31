@@ -1,5 +1,11 @@
 # @enkaku/http-serve
 
+## 0.24.3
+
+### Patch Changes
+
+- Move to `@sozai/otel` 0.5, where `withSpan` takes one parameters object, and to the Kokuin packages that use it.
+
 ## 0.24.2
 
 ### Patch Changes

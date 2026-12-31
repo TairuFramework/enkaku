@@ -102,6 +102,11 @@
   dir: packages/client
   intents:
     - stream-activity
+"@enkaku/client@0.24.4":
+  dir: packages/client
+  intents:
+    - params-and-coded-client-errors
+    - span-params
 "@enkaku/electron@0.22.0":
   dir: packages/electron
   intents:
@@ -177,6 +182,11 @@
   dir: packages/http-fetch
   intents:
     - stream-activity
+"@enkaku/http-fetch@0.24.4":
+  dir: packages/http-fetch
+  intents:
+    - params-and-coded-client-errors
+    - span-params
 "@enkaku/http-serve@0.21.0":
   dir: packages/http-serve
   intents:
@@ -241,6 +251,10 @@
   dir: packages/http-serve
   intents:
     - stream-activity
+"@enkaku/http-serve@0.24.3":
+  dir: packages/http-serve
+  intents:
+    - span-params
 "@enkaku/message@0.22.0":
   dir: packages/message
   intents:
@@ -277,6 +291,10 @@
   dir: packages/otel
   intents:
     - kokuin-0-6-floor
+"@enkaku/otel@0.23.4":
+  dir: packages/otel
+  intents:
+    - span-params
 "@enkaku/protocol@0.21.0":
   dir: packages/protocol
   intents:
@@ -336,6 +354,10 @@
   dir: packages/protocol
   intents:
     - client-reply-checks
+"@enkaku/protocol@0.24.3":
+  dir: packages/protocol
+  intents:
+    - span-params
 "@enkaku/react@0.21.0":
   dir: packages/react
   intents:
@@ -365,6 +387,10 @@
   intents:
     - coded-errors
     - react-receive-latest-errors
+"@enkaku/react@0.24.1":
+  dir: packages/react
+  intents:
+    - span-params
 "@enkaku/server@0.21.0":
   dir: packages/server
   intents:
@@ -464,6 +490,12 @@
   dir: packages/server
   intents:
     - server-invalid-message-text
+"@enkaku/server@0.24.3":
+  dir: packages/server
+  intents:
+    - coded-token-errors
+    - params-and-coded-client-errors
+    - span-params
 "@enkaku/socket@0.21.0":
   dir: packages/socket
   intents:
@@ -484,6 +516,10 @@
   dir: packages/socket
   intents:
     - coded-errors
+"@enkaku/socket@0.24.1":
+  dir: packages/socket
+  intents:
+    - span-params
 "@enkaku/standalone@0.21.0":
   dir: packages/standalone
   intents:
@@ -513,6 +549,10 @@
   dir: packages/standalone
   intents:
     - coded-errors
+"@enkaku/standalone@0.24.1":
+  dir: packages/standalone
+  intents:
+    - span-params
 "@enkaku/transport@0.21.0":
   dir: packages/transport
   intents:
@@ -546,3 +586,7 @@
   dir: packages/transport
   intents:
     - stream-activity
+"@enkaku/transport@0.24.3":
+  dir: packages/transport
+  intents:
+    - span-params

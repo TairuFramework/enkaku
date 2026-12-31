@@ -32,7 +32,7 @@
     "@docusaurus/faster": "catalog:",
     "@docusaurus/preset-classic": "catalog:",
     "@docusaurus/theme-mermaid": "catalog:",
-    "@mdx-js/react": "^3.1.1",
+    "@mdx-js/react": "catalog:",
     "@orama/plugin-docusaurus-v3": "catalog:",
     "clsx": "^2.1.1",
     "docusaurus-plugin-typedoc": "catalog:",

@@ -1,5 +1,11 @@
 # @enkaku/otel
 
+## 0.23.4
+
+### Patch Changes
+
+- Move to `@sozai/otel` 0.5, where `withSpan` takes one parameters object, and to the Kokuin packages that use it.
+
 ## 0.23.3
 
 ## 0.23.2
